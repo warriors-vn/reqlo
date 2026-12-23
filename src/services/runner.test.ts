@@ -624,3 +624,28 @@ describe("waitBetweenRequests", () => {
     }
   });
 });
+
+describe("runSingleRequest — script and Extract writes together", () => {
+  it("keeps a script's variables when an Extract rule writes afterwards", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ id: 7 })),
+    );
+    const deps = makeDeps();
+    await runSingleRequest(
+      makeRequest({
+        postResponseScript: { enabled: true, source: `env.set("fromScript", "s");` },
+        extracts: [{ id: "x", enabled: true, path: "id", variableName: "fromExtract" }],
+      }),
+      makeEnv(),
+      NO_ANCESTORS,
+      deps,
+    );
+
+    const written = deps.updateEnvironment.mock.lastCall![1].variables;
+    expect(Object.fromEntries(written.map((v) => [v.key, v.value]))).toEqual({
+      fromScript: "s",
+      fromExtract: "7",
+    });
+  });
+});

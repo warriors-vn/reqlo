@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { handleProxyRequest } from "@/services/proxy-handler";
+import { handleProxyRequest, isPrivateHost } from "@/services/proxy-handler";
+import { fetchViaProxy } from "@/services/proxy-client";
 import {
   decodeUpstreamHeaders,
   encodeUpstreamHeaders,
@@ -569,5 +570,52 @@ describe("upstream header encoding", () => {
       const sent = (fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body;
       expect(new TextDecoder().decode(sent as ArrayBuffer)).toBe("0123456789");
     });
+  });
+});
+
+describe("isPrivateHost — localhost spellings", () => {
+  it.each(["localhost", "localhost.", "app.localhost", "app.localhost."])("blocks %s", (host) => {
+    expect(isPrivateHost(host)).toBe(true);
+  });
+
+  it("leaves a public name that merely contains it alone", () => {
+    expect(isPrivateHost("localhost.example.com")).toBe(false);
+    expect(isPrivateHost("notlocalhost")).toBe(false);
+  });
+});
+
+describe("headers describing the person using reqlo", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** Sends through the real client and handler, with `added` standing in for
+   * what a browser and CDN put on the request in between. */
+  async function forwarded(typed: Record<string, string>, added: Record<string, string>) {
+    const upstream = vi.fn(async (_url: URL, _init: RequestInit) => new Response("ok"));
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_url: string, init: RequestInit) => {
+        const headers = new Headers(init.headers);
+        for (const [name, value] of Object.entries(added)) headers.append(name, value);
+        vi.stubGlobal("fetch", upstream);
+        return handleProxyRequest({
+          request: new Request("https://app.reqlo.dev/api/proxy", { headers }),
+        });
+      }),
+    );
+    await fetchViaProxy("https://api.example.com/", { headers: typed });
+    return Object.fromEntries(new Headers(upstream.mock.calls[0][1].headers).entries());
+  }
+
+  it("aren't forwarded when added on the way in", async () => {
+    const headers = await forwarded(
+      { "x-custom": "1" },
+      { "cf-connecting-ip": "203.0.113.7", "x-forwarded-for": "203.0.113.7", "sec-ch-ua": "x" },
+    );
+    expect(headers).toEqual({ "x-custom": "1" });
+  });
+
+  it("are forwarded when the user typed them", async () => {
+    const headers = await forwarded({ "X-Forwarded-For": "10.1.1.1" }, { "x-real-ip": "1.2.3.4" });
+    expect(headers).toEqual({ "x-forwarded-for": "10.1.1.1" });
   });
 });

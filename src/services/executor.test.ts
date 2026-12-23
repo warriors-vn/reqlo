@@ -766,3 +766,52 @@ describe("executeRequest — the proxy's answer vs. the target's", () => {
     });
   });
 });
+
+describe("executeRequest — API key in the recorded URL", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const apiKey = (key: string) =>
+    ({ type: "api-key", addTo: "query", key, value: "SECRET" }) as const;
+
+  function stubOk() {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("ok", { headers: { [PROXIED_HEADER]: "1" } })),
+    );
+  }
+
+  it("masks a key inherited from the collection", async () => {
+    stubOk();
+    const collection = {
+      id: "c",
+      workspaceId: "ws-1",
+      name: "C",
+      position: 0,
+      createdAt: 0,
+      defaults: { auth: apiKey("k"), headers: [], queryParams: [], variables: [] },
+    };
+    const result = await executeRequest(makeRequest({ auth: { type: "inherit" } }), null, {
+      collection,
+      folders: [],
+    });
+    expect(result.resolvedUrl).toBe("https://api.example.com?k=•••");
+  });
+
+  it.each(["{{name}}", "api key"])("masks a key named %s", async (key) => {
+    stubOk();
+    const environment = {
+      id: "e",
+      workspaceId: "ws-1",
+      name: "E",
+      createdAt: 0,
+      variables: [{ id: "v", key: "name", value: "token", enabled: true }],
+    };
+    const result = await executeRequest(
+      makeRequest({ auth: apiKey(key) }),
+      environment,
+      NO_ANCESTORS,
+    );
+    expect(result.resolvedUrl).toContain("•••");
+    expect(result.resolvedUrl).not.toContain("SECRET");
+  });
+});

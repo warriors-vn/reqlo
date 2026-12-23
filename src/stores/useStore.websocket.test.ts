@@ -307,3 +307,25 @@ describe("failure reporting", () => {
     expect(session().status).toBe("connecting");
   });
 });
+
+describe("reconnecting before the old socket has finished closing", () => {
+  it("ignores the old socket's late close", () => {
+    seed(makeWsRequest());
+    const { connectWebSocket, disconnectWebSocket } = useStore.getState();
+    connectWebSocket(WS_ID);
+    const old = FakeSocket.instances.at(-1)!;
+    old.open();
+    old.close = () => {}; // the closing handshake is still in flight
+    disconnectWebSocket(WS_ID);
+
+    connectWebSocket(WS_ID);
+    const current = FakeSocket.instances.at(-1)!;
+    expect(current).not.toBe(old);
+    current.open();
+    const eventsBefore = useStore.getState().wsSessions[WS_ID].events;
+    old.onclose?.({ code: 1006, reason: "", wasClean: false } as CloseEvent);
+
+    expect(useStore.getState().wsSessions[WS_ID].status).toBe("open");
+    expect(useStore.getState().wsSessions[WS_ID].events).toBe(eventsBefore);
+  });
+});

@@ -207,3 +207,22 @@ describe("findMissingHostVariables", () => {
     expect(findMissingHostVariables("/users", "/users", ["bodyVar"])).toEqual([]);
   });
 });
+
+describe("basic auth encoding", () => {
+  it("encodes non-Latin-1 credentials as UTF-8 instead of throwing", () => {
+    const request = normalizeApiRequest({
+      id: "r",
+      workspaceId: "ws-1",
+      name: "Req",
+      method: "GET",
+      url: "https://api.example.com",
+      auth: { type: "basic", username: "tuấn", password: "mật khẩu" },
+      createdAt: 0,
+      updatedAt: 0,
+    });
+    const { resolvedHeaders } = buildResolvedRequestArtifacts(request, null, NO_ANCESTORS);
+    expect(resolvedHeaders.Authorization).toBe(
+      `Basic ${Buffer.from("tuấn:mật khẩu", "utf8").toString("base64")}`,
+    );
+  });
+});

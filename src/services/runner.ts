@@ -95,8 +95,15 @@ export async function runSingleRequest(
     value,
   }));
   const scriptEnvironmentDropped = scriptUpdates.length > 0 && !environment;
+  // Extract rules below write the whole variables list too, so they have to
+  // start from what the script just left, not from the pre-send environment.
+  let currentEnvironment = environment;
   if (environment && scriptUpdates.length) {
-    await upsertEnvironmentVariables(environment, scriptUpdates, deps.updateEnvironment);
+    currentEnvironment = await upsertEnvironmentVariables(
+      environment,
+      scriptUpdates,
+      deps.updateEnvironment,
+    );
   }
 
   const responseExcerpt = getExecutionResultExcerpt(result);
@@ -114,7 +121,7 @@ export async function runSingleRequest(
     const outcome = await applyExtractRules(
       request,
       result.body,
-      environment,
+      currentEnvironment,
       deps.updateEnvironment,
     );
     extractedVariables = outcome.extracted;
@@ -224,14 +231,16 @@ async function applyExtractRules(
 }
 
 /** Upserts `{key,value}` pairs into an environment's variables by key — shared
- * by Extract rule writes and pre-request script `environment` patches. */
+ * by Extract rule writes and script `environment` patches. Returns the
+ * environment as written. */
 async function upsertEnvironmentVariables(
   environment: Environment,
   updates: { key: string; value: string }[],
   updateEnvironment: RunSingleRequestDeps["updateEnvironment"],
-): Promise<void> {
-  const nextVariables = mergeEnvironmentVariables(environment.variables, updates);
-  await updateEnvironment(environment.id, { variables: nextVariables });
+): Promise<Environment> {
+  const variables = mergeEnvironmentVariables(environment.variables, updates);
+  await updateEnvironment(environment.id, { variables });
+  return { ...environment, variables };
 }
 
 export type RunTarget = { type: "collection" | "folder"; id: string };

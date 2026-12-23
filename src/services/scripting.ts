@@ -194,16 +194,27 @@ async function runScript(
         // the helpers below are just sugar over it. Everything is collected
         // rather than aborting the script: one failing check shouldn't hide
         // the results of the ones after it.
+        //
+        // An async fn's outcome is only known once its promise settles, so its
+        // entry starts out failed and the host drains the job queue before
+        // reading the results.
         function test(name, fn) {
+          const entry = { name: String(name), passed: false, message: "" };
+          __tests__.push(entry);
+          const pass = () => { entry.passed = true; entry.message = ""; };
+          const fail = (e) => {
+            entry.message = (e && e.message) ? String(e.message) : String(e);
+          };
           try {
-            fn();
-            __tests__.push({ name: String(name), passed: true, message: "" });
+            const returned = fn();
+            if (returned && typeof returned.then === "function") {
+              entry.message = "The async test never finished.";
+              returned.then(pass, fail);
+            } else {
+              pass();
+            }
           } catch (e) {
-            __tests__.push({
-              name: String(name),
-              passed: false,
-              message: (e && e.message) ? String(e.message) : String(e),
-            });
+            fail(e);
           }
         }
 
@@ -253,16 +264,18 @@ async function runScript(
             ? e.message
             : e;
         }
-        try {
-          return JSON.stringify(envelope);
-        } catch (_) {
-          // A thrown/returned value that can't be serialized shouldn't take the
-          // tests and logs down with it.
-          envelope.thrown = String(envelope.thrown);
-          envelope.value = undefined;
-          envelope.unserializable = true;
-          return JSON.stringify(envelope);
-        }
+        return function () {
+          try {
+            return JSON.stringify(envelope);
+          } catch (_) {
+            // A thrown/returned value that can't be serialized shouldn't take
+            // the tests and logs down with it.
+            envelope.thrown = String(envelope.thrown);
+            envelope.value = undefined;
+            envelope.unserializable = true;
+            return JSON.stringify(envelope);
+          }
+        };
       })();
     `;
 
@@ -273,8 +286,27 @@ async function runScript(
       return { error: describeVmError(dumped) };
     }
 
-    const raw = vm.dump(evalResult.value);
-    evalResult.value.dispose();
+    const finish = evalResult.value;
+
+    // Promise callbacks only run when the host asks for them. Bounded by the
+    // same deadline as the script itself.
+    const jobs = vm.runtime.executePendingJobs();
+    if (jobs.error) {
+      const dumped = vm.dump(jobs.error);
+      jobs.error.dispose();
+      finish.dispose();
+      return { error: describeVmError(dumped) };
+    }
+
+    const finished = vm.callFunction(finish, vm.undefined);
+    finish.dispose();
+    if (finished.error) {
+      const dumped = vm.dump(finished.error);
+      finished.error.dispose();
+      return { error: describeVmError(dumped) };
+    }
+    const raw = vm.dump(finished.value);
+    finished.value.dispose();
 
     let envelope: HarnessEnvelope;
     try {
@@ -284,7 +316,13 @@ async function runScript(
     }
 
     const result: ScriptResult = {};
-    if (envelope.tests?.length) result.tests = envelope.tests;
+    if (envelope.tests?.length) {
+      // Hitting the time limit inside an async test rejects its promise with
+      // QuickJS's bare "interrupted" instead of ending the script.
+      result.tests = envelope.tests.map((t) =>
+        t.message === "interrupted" ? { ...t, message: timeoutAwareMessage(t.message) } : t,
+      );
+    }
     if (envelope.logs?.length) result.logs = envelope.logs;
 
     if (envelope.threw) return { ...result, error: describeVmError(envelope.thrown) };

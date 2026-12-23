@@ -86,7 +86,10 @@ function sendFile(res, path, info, { immutable }) {
     // never reaches anyone who has already loaded the app.
     "cache-control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
   });
-  createReadStream(path).pipe(res);
+  createReadStream(path)
+    // The file can vanish between stat and read (a deploy replacing dist/).
+    .on("error", () => res.destroy())
+    .pipe(res);
 }
 
 /** Node's IncomingMessage → a WHATWG Request, so the proxy handler stays the
@@ -135,7 +138,14 @@ async function sendWebResponse(res, webResponse) {
 
 const server = createServer((req, res) => {
   void (async () => {
-    const path = new URL(req.url ?? "/", "http://localhost").pathname;
+    let path;
+    try {
+      path = new URL(req.url ?? "/", "http://localhost").pathname;
+    } catch {
+      // "//" and friends parse as a URL with an empty host.
+      res.writeHead(400, { "content-type": "text/plain" }).end("Bad request.");
+      return;
+    }
 
     if (path === "/api/proxy") {
       try {
@@ -171,9 +181,16 @@ const server = createServer((req, res) => {
       return;
     }
     sendFile(res, SHELL, shellInfo, { immutable: false });
-  })();
+  })().catch((error) => {
+    // An unhandled rejection ends the process, so nothing a single request
+    // does may get past here.
+    console.error(error);
+    if (res.headersSent) res.destroy();
+    else res.writeHead(500, { "content-type": "text/plain" }).end("Internal server error.");
+  });
 });
 
 server.listen(PORT, HOST, () => {
-  console.log(`reqlo listening on http://${HOST}:${PORT} (serving ${CLIENT_DIR})`);
+  // The bound port, not PORT: PORT=0 asks the OS to pick a free one.
+  console.log(`reqlo listening on http://${HOST}:${server.address().port} (serving ${CLIENT_DIR})`);
 });
