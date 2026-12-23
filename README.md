@@ -116,6 +116,7 @@ Testing
     npm run lint         # eslint
     npm run test         # vitest (unit + component)
     npm run test:e2e     # playwright (end-to-end smoke)
+    npm run test:e2e:node # the same specs against the production Node build
     npm run build        # production build
     npm run check:bundle-size
 

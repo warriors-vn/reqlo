@@ -1,6 +1,13 @@
 import { defineConfig, devices } from "@playwright/test";
 import { FIXTURE_PORT } from "./e2e/fixture";
 
+// `npm run test:e2e:node` runs the same specs against the production Node build
+// (what the Docker image serves). Bundled workers and the prerendered shell only
+// exist there, so the dev server can't catch them breaking. It uses its own port
+// so a running dev server is never mistaken for it.
+const nodeBuild = process.env.REQLO_E2E_TARGET === "node";
+const APP_ORIGIN = nodeBuild ? "http://localhost:8090" : "http://localhost:8080";
+
 // A smoke suite, not a full E2E pass — three flows the unit and component
 // test layers structurally can't see: wiring across the real app shell
 // (Sidebar → command palette → Workspace → ResponseViewer), driven by a
@@ -18,7 +25,7 @@ export default defineConfig({
   // through a real browser, not a fast unit test.
   timeout: 60_000,
   use: {
-    baseURL: "http://localhost:8080",
+    baseURL: APP_ORIGIN,
     trace: "retain-on-failure",
   },
   projects: [
@@ -29,8 +36,8 @@ export default defineConfig({
   ],
   webServer: [
     {
-      command: "npm run dev",
-      url: "http://localhost:8080",
+      command: nodeBuild ? "npm run build:node && PORT=8090 npm start" : "npm run dev",
+      url: APP_ORIGIN,
       reuseExistingServer: !process.env.CI,
       // A cold CI runner (fresh npm ci, no Vite dep-optimization cache) booting
       // a dev server for a Monaco/quickjs-heavy app can take a while before its

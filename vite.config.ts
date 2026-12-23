@@ -32,6 +32,20 @@ import { defineConfig } from "@lovable.dev/vite-tanstack-config";
 // a complete app, not a degraded one.
 const selfHostedNodeBuild = process.env.REQLO_TARGET === "node";
 
+// Vite shares one worker cache across the client and server builds and emits
+// everything in it from both, so Monaco's browser-only workers would add ~1.1MB
+// to the deployed Cloudflare Worker. Drop them from the server output.
+const dropWorkersFromServerBuild = {
+  name: "reqlo:drop-workers-from-server-build",
+  enforce: "post" as const,
+  applyToEnvironment: (environment: { name: string }) => environment.name !== "client",
+  generateBundle(_options: unknown, bundle: Record<string, unknown>) {
+    for (const fileName of Object.keys(bundle)) {
+      if (/\.worker-[\w-]+\.js$/.test(fileName)) delete bundle[fileName];
+    }
+  },
+};
+
 export default defineConfig({
   ...(selfHostedNodeBuild ? { cloudflare: false as const } : {}),
   tanstackStart: {
@@ -39,6 +53,10 @@ export default defineConfig({
     ...(selfHostedNodeBuild ? { spa: { enabled: true } } : {}),
   },
   vite: {
+    plugins: [dropWorkersFromServerBuild],
+    // Monaco's workers are created with `{ type: "module" }`, and the GraphQL
+    // one code-splits, which Vite's default "iife" worker format can't build.
+    worker: { format: "es" },
     server: {
       // Generated output — without this, `vitest --coverage` or a Playwright
       // run fires hundreds of "page reload" events and reloads any open reqlo
