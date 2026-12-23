@@ -80,11 +80,15 @@ export const createWebSocketSlice: SliceCreator<WebSocketSlice> = (set, get) => 
       },
     }));
 
+    // A socket that was told to close can report it long after a reconnect
+    // replaced it; its events must not land on the new connection's state.
+    const isCurrent = () => sockets.get(requestId) === session;
     const session = new WebSocketSession({
       url,
       subprotocols,
       handlers: {
         onStatus: (status) => {
+          if (!isCurrent()) return;
           set((s) => {
             const current = s.wsSessions[requestId];
             if (!current) return s;
@@ -101,6 +105,7 @@ export const createWebSocketSlice: SliceCreator<WebSocketSlice> = (set, get) => 
           });
         },
         onEvent: (event) => {
+          if (!isCurrent()) return;
           set((s) => {
             const current = s.wsSessions[requestId];
             if (!current) return s;
