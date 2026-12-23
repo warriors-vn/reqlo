@@ -5,7 +5,12 @@ import {
   type AssertionKind,
   type AssertionOperator,
 } from "@/services/db";
-import { evaluateAssertions } from "@/services/assertions";
+import {
+  effectiveOperator,
+  evaluateAssertions,
+  OPERATOR_LABELS,
+  OPERATORS_BY_KIND,
+} from "@/services/assertions";
 import type { ExecutionResult } from "@/services/execution";
 import { CheckCircle2, XCircle, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -37,10 +42,12 @@ export function RequestAssertionEditor({ request, result }: Props) {
   return (
     <div className="space-y-3">
       <p className="text-2xs text-muted-foreground">
-        A structured check, not a script — "status is 200" or "body has field X" covers most of what
-        people reach for Postman's test scripts for. Rules run after every Send. For anything these
-        can't express, the Script tab's post-response phase runs real{" "}
-        <code className="font-mono">test()</code> calls; their results show below.
+        A structured check, not a script — "status is 200", "body has field X", a header or the
+        response time covers most of what people reach for Postman's test scripts for. A status rule
+        also decides whether the collection runner counts the request as passed, so an expected 404
+        can pass. Rules run after every Send. For anything these can't express, the Script tab's
+        post-response phase runs real <code className="font-mono">test()</code> calls; their results
+        show below.
       </p>
 
       {!!result?.scriptTests?.length && (
@@ -106,6 +113,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
 
       {request.assertions.map((rule) => {
         const outcome = result ? outcomeByRuleId.get(rule.id) : undefined;
+        const operator = effectiveOperator(rule);
         return (
           <div
             key={rule.id}
@@ -120,59 +128,78 @@ export function RequestAssertionEditor({ request, result }: Props) {
               />
               <select
                 value={rule.kind}
-                onChange={(event) => update(rule.id, { kind: event.target.value as AssertionKind })}
+                aria-label="What to check"
+                onChange={(event) => {
+                  const kind = event.target.value as AssertionKind;
+                  const allowed = OPERATORS_BY_KIND[kind];
+                  update(rule.id, {
+                    kind,
+                    operator: allowed.includes(rule.operator) ? rule.operator : allowed[0],
+                  });
+                }}
                 className="h-8 rounded-lg border border-border/80 bg-background px-2 text-xs outline-none"
               >
                 <option value="status">Status</option>
                 <option value="jsonBody">Body field</option>
+                <option value="header">Header</option>
+                <option value="responseTime">Response time</option>
               </select>
 
-              {rule.kind === "status" ? (
-                <>
-                  <span className="text-2xs text-muted-foreground">is</span>
-                  <input
-                    value={rule.expected}
-                    onChange={(event) => update(rule.id, { expected: event.target.value })}
-                    placeholder="200"
-                    inputMode="numeric"
-                    className="h-8 w-20 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
-                  />
-                </>
-              ) : (
-                <>
-                  <input
-                    value={rule.path}
-                    onChange={(event) => update(rule.id, { path: event.target.value })}
-                    placeholder="data.id"
-                    spellCheck={false}
-                    className="h-8 flex-1 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
-                  />
-                  <select
-                    value={rule.operator}
-                    onChange={(event) =>
-                      update(rule.id, { operator: event.target.value as AssertionOperator })
-                    }
-                    className="h-8 rounded-lg border border-border/80 bg-background px-2 text-xs outline-none"
-                  >
-                    <option value="exists">exists</option>
-                    <option value="equals">equals</option>
-                    <option value="contains">contains</option>
-                  </select>
-                  {rule.operator !== "exists" && (
-                    <input
-                      value={rule.expected}
-                      onChange={(event) => update(rule.id, { expected: event.target.value })}
-                      placeholder="expected value"
-                      className="h-8 flex-1 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
-                    />
+              {(rule.kind === "jsonBody" || rule.kind === "header") && (
+                <input
+                  value={rule.path}
+                  onChange={(event) => update(rule.id, { path: event.target.value })}
+                  placeholder={rule.kind === "header" ? "content-type" : "data.id"}
+                  aria-label={rule.kind === "header" ? "Header name" : "Body field path"}
+                  spellCheck={false}
+                  className="h-8 flex-1 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
+                />
+              )}
+
+              <select
+                value={operator}
+                aria-label="Comparison"
+                onChange={(event) =>
+                  update(rule.id, { operator: event.target.value as AssertionOperator })
+                }
+                className="h-8 rounded-lg border border-border/80 bg-background px-2 text-xs outline-none"
+              >
+                {OPERATORS_BY_KIND[rule.kind].map((option) => (
+                  <option key={option} value={option}>
+                    {OPERATOR_LABELS[option]}
+                  </option>
+                ))}
+              </select>
+
+              {operator !== "exists" && (
+                <input
+                  value={rule.expected}
+                  onChange={(event) => update(rule.id, { expected: event.target.value })}
+                  placeholder={
+                    rule.kind === "status"
+                      ? "200"
+                      : rule.kind === "responseTime"
+                        ? "500"
+                        : "expected value"
+                  }
+                  aria-label="Expected value"
+                  inputMode={
+                    rule.kind === "status" || rule.kind === "responseTime" ? "numeric" : undefined
+                  }
+                  className={cn(
+                    "h-8 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background",
+                    rule.kind === "status" || rule.kind === "responseTime" ? "w-20" : "flex-1",
                   )}
-                </>
+                />
+              )}
+              {rule.kind === "responseTime" && (
+                <span className="text-2xs text-muted-foreground">ms</span>
               )}
 
               <button
                 onClick={() => remove(rule.id)}
                 aria-label={
-                  rule.kind === "jsonBody" && rule.path
+                  (rule.kind === "jsonBody" || rule.kind === "header") && rule.path
                     ? `Remove rule for ${rule.path}`
                     : "Remove test rule"
                 }

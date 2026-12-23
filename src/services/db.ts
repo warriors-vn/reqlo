@@ -107,16 +107,19 @@ export interface ExtractRule {
   enabled: boolean;
 }
 
-export type AssertionKind = "status" | "jsonBody";
-export type AssertionOperator = "equals" | "exists" | "contains";
+export type AssertionKind = "status" | "jsonBody" | "header" | "responseTime";
+export type AssertionOperator =
+  "equals" | "notEquals" | "exists" | "contains" | "lessThan" | "greaterThan";
 
 export interface AssertionRule {
   id: string;
   enabled: boolean;
   kind: AssertionKind;
-  /** Dot/bracket path into the JSON body — only used when kind is "jsonBody". */
+  /** Dot/bracket path into the JSON body for "jsonBody", the header name for
+   * "header"; unused by the other kinds. */
   path: string;
-  /** Ignored when kind is "status" (status checks are always an equality check). */
+  /** Which operators apply depends on the kind (see assertions.ts); one that
+   * doesn't is read as the kind's default rather than failing the rule. */
   operator: AssertionOperator;
   expected: string;
 }
