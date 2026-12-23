@@ -7,15 +7,20 @@ import {
   type Folder,
   type HistoryEntry,
   type KV,
+  type AssertionRule,
   createDefaultRequestDefaults,
 } from "@/services/db";
+import { evaluateAssertions } from "@/services/assertions";
+import type { ExecutionResult } from "@/services/execution";
 import { NO_ANCESTORS } from "@/services/inheritance";
 import { PROXIED_HEADER, PROXY_TARGET_HEADER } from "@/services/proxy-constants";
 import {
   collectRequestsInTreeOrder,
+  outcomePassed,
   partitionRunnableRequests,
   runSingleRequest,
   waitBetweenRequests,
+  type RunSingleRequestOutcome,
 } from "@/services/runner";
 import { MAX_RESPONSE_RENDER_LENGTH } from "@/lib/response-body-view";
 
@@ -647,5 +652,49 @@ describe("runSingleRequest — script and Extract writes together", () => {
       fromScript: "s",
       fromExtract: "7",
     });
+  });
+});
+
+describe("outcomePassed", () => {
+  const statusRule = (expected: string): AssertionRule => ({
+    id: "s",
+    enabled: true,
+    kind: "status",
+    path: "",
+    operator: "equals",
+    expected,
+  });
+  const outcomeFor = (status: number, rules: AssertionRule[]) => {
+    const result = {
+      status,
+      ok: status >= 200 && status < 300,
+      durationMs: 1,
+      headers: {},
+      body: "",
+      responseKind: "text",
+    } as unknown as ExecutionResult;
+    return {
+      result,
+      assertionOutcomes: evaluateAssertions(rules, result),
+      extractedVariables: [],
+      extractFailures: [],
+      noActiveEnvironment: false,
+    } as unknown as RunSingleRequestOutcome;
+  };
+
+  it("fails a 4xx with no rules, as before", () => {
+    expect(outcomePassed(outcomeFor(404, []))).toBe(false);
+  });
+
+  it("passes a 4xx that a status rule expects", () => {
+    expect(outcomePassed(outcomeFor(404, [statusRule("404")]))).toBe(true);
+  });
+
+  it("fails a 2xx when the status rule expected an error", () => {
+    expect(outcomePassed(outcomeFor(200, [statusRule("404")]))).toBe(false);
+  });
+
+  it("ignores a disabled status rule", () => {
+    expect(outcomePassed(outcomeFor(404, [{ ...statusRule("404"), enabled: false }]))).toBe(false);
   });
 });

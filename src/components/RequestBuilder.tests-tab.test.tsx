@@ -159,6 +159,42 @@ describe("RequestBuilder — the Tests tab counts script tests alongside rules",
   });
 });
 
+describe("RequestAssertionEditor — kinds and operators", () => {
+  it("offers each kind's own operators and keeps a valid one when switching", async () => {
+    const request = seedRequest({ assertions: [statusRule] });
+    const user = userEvent.setup();
+    render(<Wrapper requestId={request.id} result={makeResult({ durationMs: 40 })} />);
+    await user.click(screen.getByRole("tab", { name: /^Tests/ }));
+
+    const operatorOptions = () =>
+      Array.from(
+        (screen.getByRole("combobox", { name: "Comparison" }) as HTMLSelectElement).options,
+      ).map((option) => option.value);
+    expect(operatorOptions()).toEqual(["equals", "notEquals", "lessThan", "greaterThan"]);
+
+    await user.selectOptions(screen.getByRole("combobox", { name: "What to check" }), "header");
+    expect(operatorOptions()).toEqual(["exists", "equals", "notEquals", "contains"]);
+    // "equals" is valid for headers too, so it's kept.
+    expect(useStore.getState().requests[0].assertions[0]).toMatchObject({
+      kind: "header",
+      operator: "equals",
+    });
+    expect(screen.getByRole("textbox", { name: "Header name" })).toBeInTheDocument();
+
+    await user.selectOptions(
+      screen.getByRole("combobox", { name: "What to check" }),
+      "responseTime",
+    );
+    expect(useStore.getState().requests[0].assertions[0]).toMatchObject({
+      kind: "responseTime",
+      operator: "lessThan",
+    });
+    expect(screen.queryByRole("textbox", { name: "Header name" })).not.toBeInTheDocument();
+    // The seeded expected value is "200": 40ms is under it.
+    expect(screen.getByText("Response time is less than 200")).toBeInTheDocument();
+  });
+});
+
 describe("RequestScriptEditor — the two phases are separate slots", () => {
   it("writes the enabled flag to postResponseScript, not preRequestScript", async () => {
     const request = seedRequest();
