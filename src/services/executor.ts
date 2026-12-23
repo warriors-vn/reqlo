@@ -3,6 +3,7 @@ import {
   applyPreRequestScript,
   buildResolvedRequestArtifacts,
   findMissingHostVariables,
+  resolveTemplate,
   setHeader,
 } from "@/features/code-snippets/utils/request-resolver";
 import { fetchClientCredentialsToken, refreshOAuth2Token } from "@/services/oauth2";
@@ -170,7 +171,7 @@ export async function executeRequest(
     preScriptLogs = scriptOutcome.scriptLogs;
 
     const { url, resolvedHeaders: headers, serializedBody } = resolved;
-    resolvedUrl = maskQueryCredential(url, effectiveReq.auth);
+    resolvedUrl = maskQueryCredential(url, resolved.resolvedRequest.auth, resolved.envMap);
     unresolvedVariables = resolved.unresolvedVariables.length
       ? resolved.unresolvedVariables
       : undefined;
@@ -289,11 +290,20 @@ export async function executeRequest(
 }
 
 /** An API key sent as a query parameter is a credential; history is stored,
- * searched and exported, so its value never goes in there. */
-export function maskQueryCredential(url: string, auth: ApiRequest["auth"]): string {
-  if (auth.type !== "api-key" || auth.addTo !== "query" || !auth.key) return url;
-  const name = encodeURIComponent(auth.key).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return url.replace(new RegExp(`([?&]${name}=)[^&#]*`, "g"), "$1•••");
+ * searched and exported, so its value never goes in there. `auth` has to be
+ * the one actually sent, with "inherit" already followed to its source. */
+function maskQueryCredential(
+  url: string,
+  auth: ApiRequest["auth"],
+  envMap: Map<string, string>,
+): string {
+  if (auth.type !== "api-key" || auth.addTo !== "query") return url;
+  const key = resolveTemplate(auth.key ?? "", envMap);
+  if (!key) return url;
+  // Encoded by URLSearchParams because that's what built the URL — it differs
+  // from encodeURIComponent on spaces and a few punctuation marks.
+  const name = new URLSearchParams([[key, ""]]).toString().replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return url.replace(new RegExp(`([?&]${name})[^&#]*`, "g"), "$1•••");
 }
 
 function joinLogs(...groups: (ScriptLogEntry[] | undefined)[]): ScriptLogEntry[] | undefined {
