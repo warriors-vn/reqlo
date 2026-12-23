@@ -38,15 +38,27 @@ declare global {
 // of whether the importing module is ever reachable there, which defeated the
 // `import.meta.env.SSR` guard in the lazy editor wrappers and put ~600KB of
 // dead worker code in the Cloudflare Worker bundle.
+//
+// Each `new Worker(new URL(...))` has to stay a single expression: that exact
+// shape is what Vite recognizes and bundles. With the URL held in a variable
+// it copies the worker file as-is, bare imports included, and the browser
+// can't load it, so Monaco falls back to running on the main thread.
 self.MonacoEnvironment = {
   getWorker(_workerId: string, label: string) {
-    const url =
-      label === "json"
-        ? new URL("monaco-editor/esm/vs/language/json/json.worker.js", import.meta.url)
-        : label === "graphql"
-          ? new URL("monaco-graphql/esm/graphql.worker.js", import.meta.url)
-          : new URL("monaco-editor/esm/vs/editor/editor.worker.js", import.meta.url);
-    return new Worker(url, { type: "module" });
+    if (label === "json") {
+      return new Worker(
+        new URL("monaco-editor/esm/vs/language/json/json.worker.js", import.meta.url),
+        { type: "module" },
+      );
+    }
+    if (label === "graphql") {
+      return new Worker(new URL("monaco-graphql/esm/graphql.worker.js", import.meta.url), {
+        type: "module",
+      });
+    }
+    return new Worker(new URL("monaco-editor/esm/vs/editor/editor.worker.js", import.meta.url), {
+      type: "module",
+    });
   },
 };
 
