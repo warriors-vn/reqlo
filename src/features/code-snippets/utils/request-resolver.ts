@@ -204,6 +204,16 @@ export function resolveRequestDrafts(
   };
 }
 
+/** btoa only takes Latin-1 and throws on anything past it, so credentials go
+ * through UTF-8 first — what RFC 7617 recommends and curl sends. */
+function encodeBasicCredentials(username: string, password: string): string {
+  let binary = "";
+  for (const byte of new TextEncoder().encode(`${username}:${password}`)) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary);
+}
+
 export function applyResolvedAuth(
   request: ApiRequest,
   envMap: Map<string, string>,
@@ -216,7 +226,7 @@ export function applyResolvedAuth(
       const username = resolveTemplate(request.auth.username ?? "", envMap, misses);
       const password = resolveTemplate(request.auth.password ?? "", envMap, misses);
       if (username || password)
-        setHeader(headers, "Authorization", `Basic ${btoa(`${username}:${password}`)}`);
+        setHeader(headers, "Authorization", `Basic ${encodeBasicCredentials(username, password)}`);
       return;
     }
     case "bearer": {
