@@ -15,7 +15,11 @@ import {
   type ExecutionResult,
 } from "@/services/execution";
 import { resolveExtractPath, stringifyExtractedValue } from "@/services/extract";
-import { evaluateAssertions, type AssertionOutcome } from "@/services/assertions";
+import {
+  evaluateAssertions,
+  hasStatusAssertion,
+  type AssertionOutcome,
+} from "@/services/assertions";
 import { isTooLargeToParse } from "@/lib/response-body-view";
 import type { RequestAncestors } from "@/services/inheritance";
 import { mergeGlobalsIntoEnvironment } from "@/features/code-snippets/utils/request-resolver";
@@ -322,7 +326,9 @@ export function waitBetweenRequests(ms: number, signal: AbortSignal): Promise<vo
 }
 
 /** Whether a request counts as passed: it got a good response, no script
- * failed, and every assertion and script test held. */
+ * failed, and every assertion and script test held. A request with its own
+ * status rule gets a pass for the status that rule expects, 4xx and 5xx
+ * included, instead of for any 2xx. */
 export function outcomePassed(outcome: RunSingleRequestOutcome | undefined): boolean {
   if (!outcome) return false;
   return (
@@ -331,7 +337,7 @@ export function outcomePassed(outcome: RunSingleRequestOutcome | undefined): boo
     // A post-response script that couldn't run leaves its tests unanswered,
     // which is not the same as them passing.
     !outcome.result.postScriptError &&
-    outcome.result.ok &&
+    (outcome.result.ok || hasStatusAssertion(outcome.assertionOutcomes.map((o) => o.rule))) &&
     outcome.assertionOutcomes.every((o) => o.passed) &&
     (outcome.result.scriptTests ?? []).every((test) => test.passed)
   );
