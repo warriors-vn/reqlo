@@ -1,4 +1,9 @@
-import { PROXY_ERROR_HEADER, PROXY_TARGET_HEADER } from "@/services/proxy-constants";
+import {
+  CLIENT_INFO_HEADERS,
+  PROXY_ERROR_HEADER,
+  PROXY_KEEP_HEADERS_HEADER,
+  PROXY_TARGET_HEADER,
+} from "@/services/proxy-constants";
 
 /**
  * Thrown when /api/proxy answered without the marker header — meaning nothing
@@ -45,6 +50,8 @@ export function fetchViaProxy(
   signal?: AbortSignal,
 ): Promise<Response> {
   const headers = new Headers(init.headers);
+  const keep = CLIENT_INFO_HEADERS.filter((name) => headers.has(name));
+  if (keep.length) headers.set(PROXY_KEEP_HEADERS_HEADER, keep.join(","));
   // Resolved against the page origin so a relative target ("/health") arrives
   // as something the server can actually parse — new URL() on the server has
   // no origin to resolve it against.

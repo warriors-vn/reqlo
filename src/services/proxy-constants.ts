@@ -10,6 +10,28 @@ export const PROXY_TARGET_HEADER = "x-reqlo-proxy-target";
  * instead of following it. Anything else (or absent) follows, as before. */
 export const PROXY_FOLLOW_REDIRECTS_HEADER = "x-reqlo-follow-redirects";
 
+/** Headers a CDN or reverse proxy in front of reqlo adds to describe the
+ * person using it. Not forwarded unless the user typed one themselves. */
+export const CLIENT_INFO_HEADERS = [
+  "cf-connecting-ip",
+  "cf-connecting-ipv6",
+  "cf-ipcountry",
+  "cf-ray",
+  "cf-visitor",
+  "forwarded",
+  "true-client-ip",
+  "via",
+  "x-forwarded-for",
+  "x-forwarded-host",
+  "x-forwarded-port",
+  "x-forwarded-proto",
+  "x-real-ip",
+];
+
+/** Which CLIENT_INFO_HEADERS the user set on the request, comma-separated.
+ * By the time the proxy sees them, one added on the way in looks the same. */
+export const PROXY_KEEP_HEADERS_HEADER = "x-reqlo-keep-headers";
+
 /** Set by /api/proxy on every response it ever returns, success or error —
  * how the client tells "reqlo's proxy actually ran" apart from a plain 404
  * from a deployment (e.g. the static-nginx Docker image) that has no server

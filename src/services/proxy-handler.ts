@@ -5,10 +5,12 @@
 // here touches the router, so neither host has to pull the other's runtime in.
 
 import {
+  CLIENT_INFO_HEADERS,
   encodeUpstreamHeaders,
   PROXIED_HEADER,
   PROXY_ERROR_HEADER,
   PROXY_FOLLOW_REDIRECTS_HEADER,
+  PROXY_KEEP_HEADERS_HEADER,
   PROXY_TARGET_HEADER,
   UPSTREAM_HEADERS_HEADER,
 } from "@/services/proxy-constants";
@@ -18,6 +20,7 @@ import {
 const STRIPPED_REQUEST_HEADERS = [
   PROXY_TARGET_HEADER,
   PROXY_FOLLOW_REDIRECTS_HEADER,
+  PROXY_KEEP_HEADERS_HEADER,
   "origin",
   "referer",
   "cookie",
@@ -37,6 +40,17 @@ const STRIPPED_RESPONSE_HEADERS = [
   "transfer-encoding",
   "connection",
 ];
+
+function buildForwardHeaders(incoming: Headers): Headers {
+  const headers = new Headers(incoming);
+  const keep = new Set((incoming.get(PROXY_KEEP_HEADERS_HEADER) ?? "").split(","));
+  for (const name of STRIPPED_REQUEST_HEADERS) headers.delete(name);
+  for (const name of CLIENT_INFO_HEADERS) if (!keep.has(name)) headers.delete(name);
+  // Sec-* is reserved for the browser, so these only ever describe the hop to
+  // reqlo (sec-fetch-site: same-origin, sec-ch-ua) and never the user's intent.
+  for (const name of [...headers.keys()]) if (name.startsWith("sec-")) headers.delete(name);
+  return headers;
+}
 
 /** Extracts the embedded IPv4 address from an IPv4-mapped IPv6 literal, in
  * either its dotted (`::ffff:127.0.0.1`) or all-hex (`::ffff:7f00:1`) form —
@@ -109,8 +123,13 @@ function blocksPrivateTargets(): boolean {
  * are unwrapped to their embedded IPv4 address and re-checked.
  */
 export function isPrivateHost(hostname: string): boolean {
-  const h = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-  if (h === "localhost") return true;
+  // The trailing dot of a fully-qualified name ("localhost.") resolves to the
+  // same place.
+  const h = hostname
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.$/, "");
+  if (h === "localhost" || h.endsWith(".localhost")) return true;
 
   const mapped = ipv4MappedToDotted(h);
   if (mapped) return isBlockedIpv4(mapped);
@@ -258,8 +277,7 @@ export async function handleProxyRequest({ request }: { request: Request }): Pro
   }
 
   const followRedirects = request.headers.get(PROXY_FOLLOW_REDIRECTS_HEADER) !== "0";
-  const forwardHeaders = new Headers(request.headers);
-  for (const key of STRIPPED_REQUEST_HEADERS) forwardHeaders.delete(key);
+  const forwardHeaders = buildForwardHeaders(request.headers);
 
   // Buffered rather than streamed through (`request.body` + `duplex: "half"`,
   // which is what this did before it followed redirects): a stream can only be
