@@ -258,3 +258,33 @@ describe("response.json()", () => {
     expect((await run(`response.json();`, html)).error).toBeTruthy();
   });
 });
+
+describe("runPostResponseScript — async tests", () => {
+  it("reports what the promise settled to, in declaration order", async () => {
+    const result = await run(`
+      test("rejects", async () => { await null; expect(1).toBe(2); });
+      test("resolves", async () => { await null; expect(1).toBe(1); });
+      test("sync", () => {});
+    `);
+    expect(result.error).toBeUndefined();
+    expect(result.tests).toEqual([
+      { name: "rejects", passed: false, message: "expected 2 but got 1" },
+      { name: "resolves", passed: true, message: "" },
+      { name: "sync", passed: true, message: "" },
+    ]);
+  });
+
+  it("fails a test whose promise never settles", async () => {
+    const result = await run(`test("hangs", () => new Promise(() => {}));`);
+    expect(result.tests).toEqual([
+      { name: "hangs", passed: false, message: "The async test never finished." },
+    ]);
+  });
+
+  it("applies the time limit to async code too", async () => {
+    const result = await run(`test("spins", async () => { await null; while (true) {} });`);
+    expect(result.tests).toEqual([
+      { name: "spins", passed: false, message: "Script timed out after 2s." },
+    ]);
+  });
+});
