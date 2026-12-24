@@ -48,8 +48,8 @@ export function FormDataEditor({ rows, onChange }: Props) {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-[24px] border border-border/75 bg-[color-mix(in_oklab,var(--surface-elevated)_85%,transparent)] p-2 shadow-[0_18px_60px_rgba(15,23,42,0.05)] backdrop-blur-xl">
-        <div className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] gap-2 px-2 pb-2 text-3xs font-medium uppercase tracking-[0.18em] text-muted-foreground/80">
+      <div className="rounded-xl border border-border/75 bg-[color-mix(in_oklab,var(--surface-elevated)_85%,transparent)] p-2 backdrop-blur-xl">
+        <div className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] gap-2 px-2 pb-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground/80">
           <div />
           <div>Status</div>
           <div>Key</div>
@@ -134,7 +134,7 @@ function FormDataEditorRow({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -6 }}
       transition={{ duration: 0.16 }}
-      className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] items-center gap-2 rounded-[20px] border border-border/70 bg-background/80 p-2 shadow-[0_10px_30px_rgba(15,23,42,0.04)]"
+      className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] items-center gap-2 rounded-xl border border-border/70 bg-background/80 p-2"
     >
       {/* Decoration, not a control: it has no action of its own — dragging is
           handled by the row — so it must not be a focusable button that
@@ -183,7 +183,7 @@ function FormDataEditorRow({
         placeholder="field"
         aria-label="Field name"
         className={cn(
-          "h-10 rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+          "h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
           !row.enabled && "opacity-55",
         )}
       />
@@ -195,7 +195,7 @@ function FormDataEditorRow({
             placeholder="value"
             aria-label={`Value for ${fieldLabel(row)}`}
             className={cn(
-              "h-10 w-full rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+              "h-9 w-full rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
               !row.enabled && "opacity-55",
             )}
             onKeyDown={(event) => {
@@ -245,7 +245,7 @@ function FormDataEditorRow({
         onChange={(event) => onChange({ contentType: event.target.value || undefined })}
         placeholder={row.kind === "file" ? "override type" : "optional"}
         aria-label={`Content type for ${fieldLabel(row)}`}
-        className="h-10 rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background"
+        className="h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background"
       />
       <div className="flex items-center justify-end gap-1">
         <button

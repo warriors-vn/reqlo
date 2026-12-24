@@ -89,7 +89,7 @@ export function AdvancedBodyEditor({ request }: Props) {
           transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
         >
           {request.bodyType === "none" && (
-            <div className="rounded-[24px] border border-dashed border-border bg-muted/25 px-4 py-10 text-center text-sm text-muted-foreground">
+            <div className="rounded-xl border border-dashed border-border bg-muted/25 px-4 py-10 text-center text-sm text-muted-foreground">
               No body will be sent for this request. Switch to any body mode and your draft will
               remain preserved.
             </div>
@@ -183,7 +183,7 @@ export function AdvancedBodyEditor({ request }: Props) {
 
       <div
         className={cn(
-          "rounded-2xl border px-3 py-2 text-2xs",
+          "rounded-xl border px-3 py-2 text-2xs",
           validation?.tone === "error"
             ? "border-destructive/25 bg-destructive/5 text-destructive"
             : "border-border/80 bg-background/60 text-muted-foreground",

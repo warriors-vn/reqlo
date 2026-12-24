@@ -134,7 +134,7 @@ export function CodeSnippetPanel({ request, environment }: Props) {
             className="absolute inset-y-0 left-0 z-30 flex w-3 -translate-x-1/2 items-center justify-center text-muted-foreground/60 transition hover:text-foreground"
             aria-label="Resize code snippet panel"
           >
-            <span className="flex h-16 w-2 items-center justify-center rounded-full bg-[var(--surface-elevated)]/70 shadow-[0_12px_32px_rgba(15,23,42,0.08)] backdrop-blur-xl">
+            <span className="flex h-16 w-2 items-center justify-center rounded-full bg-[var(--surface-elevated)]/70 backdrop-blur-xl">
               <GripVertical className="h-3.5 w-3.5" />
             </span>
           </button>
@@ -242,7 +242,7 @@ function PanelSurface({
       <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/45 bg-[var(--surface-elevated)]/40 px-4 py-3 backdrop-blur-xl">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <div className="grid h-9 w-9 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-foreground shadow-[0_10px_24px_rgba(15,23,42,0.08)]">
+            <div className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-foreground">
               <Code2 className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -250,7 +250,7 @@ function PanelSurface({
               <div className="truncate text-2xs text-muted-foreground">{requestSummary}</div>
             </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-3xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
             <span className="rounded-full border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-2 py-1 text-foreground/80">
               {activeMeta.family}
             </span>
@@ -267,7 +267,7 @@ function PanelSurface({
           <button
             type="button"
             onClick={onToggleFullscreen}
-            className="grid h-9 w-9 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+            className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
             title={fullscreen ? "Exit fullscreen" : "Open fullscreen"}
           >
             {fullscreen ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
@@ -276,7 +276,7 @@ function PanelSurface({
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="grid h-9 w-9 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+              className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
               title="Collapse snippets"
             >
               <ChevronRight className="h-4 w-4" />
@@ -286,7 +286,7 @@ function PanelSurface({
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="grid h-9 w-9 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+              className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
               title="Close fullscreen"
             >
               <ChevronRight className="h-4 w-4 rotate-180" />
@@ -299,11 +299,11 @@ function PanelSurface({
         <Select value={selectedLanguage} onValueChange={onSelectLanguage}>
           <SelectTrigger
             aria-label="Snippet language"
-            className="h-10 min-w-[220px] rounded-2xl border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 text-xs shadow-sm"
+            className="h-9 min-w-[220px] rounded-xl border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 text-xs shadow-sm"
           >
             <SelectValue placeholder="Choose language" />
           </SelectTrigger>
-          <SelectContent className="rounded-2xl border-[var(--border)]/60 bg-[var(--surface-elevated)]/92 backdrop-blur-2xl">
+          <SelectContent className="rounded-xl border-[var(--border)]/60 bg-[var(--surface-elevated)]/92 backdrop-blur-2xl">
             {snippetGenerators.map((generator) => (
               <SelectItem
                 key={generator.meta.id}
@@ -326,7 +326,7 @@ function PanelSurface({
         <button
           type="button"
           onClick={onCopy}
-          className="inline-flex h-10 items-center gap-2 rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 px-3.5 text-xs font-semibold text-foreground shadow-sm transition hover:bg-[var(--surface-elevated)]"
+          className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 px-3.5 text-xs font-semibold text-foreground shadow-sm transition hover:bg-[var(--surface-elevated)]"
         >
           {copied ? (
             <Check className="h-4 w-4 text-[var(--status-success)]" />
@@ -339,7 +339,7 @@ function PanelSurface({
           </kbd>
         </button>
 
-        <div className="ml-auto rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-3 py-2 text-2xs text-muted-foreground shadow-sm">
+        <div className="ml-auto rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-3 py-2 text-2xs text-muted-foreground shadow-sm">
           {hasRequest ? "Live updates enabled" : "Waiting for an active request"}
         </div>
       </div>
@@ -374,7 +374,7 @@ function CollapsedRail({
         <button
           type="button"
           onClick={onExpand}
-          className="grid h-11 w-11 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 text-foreground shadow-[0_14px_28px_rgba(15,23,42,0.08)] transition hover:bg-[var(--surface-elevated)]"
+          className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 text-foreground transition hover:bg-[var(--surface-elevated)]"
           title="Expand code snippet panel (⌘⇧C)"
         >
           <Code2 className="h-4 w-4" />
@@ -383,7 +383,7 @@ function CollapsedRail({
           type="button"
           onClick={onExpand}
           aria-label="Expand code snippet panel"
-          className="grid h-9 w-9 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+          className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
         >
           <ChevronLeft className="h-4 w-4" />
         </button>
@@ -396,7 +396,7 @@ function CollapsedRail({
         <button
           type="button"
           onClick={onCopy}
-          className="grid h-9 w-9 place-items-center rounded-2xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+          className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
           title="Copy current snippet"
         >
           {copied ? (

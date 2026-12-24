@@ -70,10 +70,10 @@ export function TextCodeEditor({
   );
 
   return (
-    <div className="overflow-hidden rounded-[22px] border border-border/80 bg-background/80 shadow-[0_16px_40px_rgba(15,23,42,0.06)] backdrop-blur-sm">
+    <div className="overflow-hidden rounded-xl border border-border/80 bg-background/80 backdrop-blur-sm">
       <div className="flex items-center justify-between border-b border-border/70 bg-[color-mix(in_oklab,var(--surface)_88%,transparent)] px-3 py-2">
         <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-          <span className="rounded-full bg-muted px-2 py-0.5 font-medium uppercase tracking-[0.16em]">
+          <span className="rounded-full bg-muted px-2 py-0.5 font-medium uppercase tracking-wider">
             {language}
           </span>
           {validation && (

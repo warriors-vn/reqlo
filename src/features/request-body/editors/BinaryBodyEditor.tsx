@@ -13,7 +13,7 @@ export function BinaryBodyEditor({ value, onChange }: Props) {
   const file = value.file;
 
   return (
-    <div className="rounded-[24px] border border-border/75 bg-background/80 p-4 shadow-[0_16px_44px_rgba(15,23,42,0.05)] backdrop-blur-sm">
+    <div className="rounded-xl border border-border/75 bg-background/80 p-4 backdrop-blur-sm">
       <input
         ref={inputRef}
         type="file"
@@ -42,10 +42,10 @@ export function BinaryBodyEditor({ value, onChange }: Props) {
           </button>
         )}
       </div>
-      <div className="mt-4 rounded-2xl border border-border/70 bg-muted/30 p-4">
+      <div className="mt-4 rounded-xl border border-border/70 bg-muted/30 p-4">
         {file ? (
           <div className="flex items-start gap-3">
-            <div className="grid h-10 w-10 place-items-center rounded-2xl bg-accent text-foreground">
+            <div className="grid h-9 w-9 place-items-center rounded-xl bg-accent text-foreground">
               <FileArchive className="h-4 w-4" />
             </div>
             <div className="min-w-0 space-y-1">

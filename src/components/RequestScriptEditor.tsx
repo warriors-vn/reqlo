@@ -76,7 +76,7 @@ export function RequestScriptEditor({ request }: Props) {
         ))}
       </div>
 
-      <div className="flex items-start justify-between gap-4 rounded-[24px] border border-border/80 bg-background/70 p-4">
+      <div className="flex items-start justify-between gap-4 rounded-xl border border-border/80 bg-background/70 p-4">
         <div>
           <div className="text-sm font-semibold tracking-tight">
             {phase === "pre" ? "Pre-request script" : "Post-response script"}

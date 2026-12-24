@@ -32,7 +32,7 @@ export function RequestExtractEditor({ request, result }: Props) {
       </p>
 
       {request.extracts.length === 0 && (
-        <div className="rounded-[24px] border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-2xs leading-5 text-muted-foreground">
           No extract rules yet. Nothing is saved after sending this request.
         </div>
       )}
@@ -106,7 +106,7 @@ function LastResponsePreview({
   }
 
   return (
-    <div className="rounded-[24px] border border-border/80 bg-background/70 p-4 shadow-[0_10px_32px_rgba(15,23,42,0.04)]">
+    <div className="rounded-xl border border-border/80 bg-background/70 p-4">
       <div className="text-sm font-semibold tracking-tight">Last response preview</div>
       <div className="mt-3 space-y-2 text-2xs">
         {request.extracts

@@ -13,9 +13,9 @@ export function HistoryComparePanel({ left, right }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-[24px] border border-border/80 bg-background/70 p-4 shadow-[0_18px_60px_rgba(15,23,42,0.05)] backdrop-blur-xl">
+      <div className="rounded-xl border border-border/80 bg-background/70 p-4 backdrop-blur-xl">
         <div className="flex items-start gap-3">
-          <div className="grid h-10 w-10 place-items-center rounded-2xl border border-border/70 bg-background/70 text-primary shadow-sm">
+          <div className="grid h-9 w-9 place-items-center rounded-xl border border-border/70 bg-background/70 text-primary shadow-sm">
             <GitCompareArrows className="h-4 w-4" />
           </div>
           <div>
@@ -31,9 +31,9 @@ export function HistoryComparePanel({ left, right }: Props) {
       {sections.map((section) => (
         <div
           key={section.title}
-          className="overflow-hidden rounded-[24px] border border-border/80 bg-[color-mix(in_oklab,var(--surface-elevated)_84%,transparent)] shadow-[0_18px_60px_rgba(15,23,42,0.05)] backdrop-blur-xl"
+          className="overflow-hidden rounded-xl border border-border/80 bg-[color-mix(in_oklab,var(--surface-elevated)_84%,transparent)] backdrop-blur-xl"
         >
-          <div className="border-b border-border/70 px-4 py-3 text-2xs font-semibold uppercase tracking-[0.18em] text-muted-foreground">
+          <div className="border-b border-border/70 px-4 py-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             {section.title}
           </div>
           {section.description ? (

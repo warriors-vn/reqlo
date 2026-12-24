@@ -4,6 +4,8 @@ import { pickFile, useStore } from "@/stores/useStore";
 import { IS_MAC } from "@/core/commands/shortcuts";
 import { applyTheme, getStoredTheme, setStoredTheme, type Theme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Callout, SectionLabel } from "@/components/ui/surface";
 import { getStorageStatus, type StorageStatus } from "@/services/db";
 
 const THEME_OPTIONS: { value: Theme; label: string }[] = [
@@ -44,7 +46,7 @@ export function SettingsModal() {
     <Overlay open={open} onClose={close} title="Settings" subtitle="Reqlo workspace preferences">
       <div className="space-y-5 text-xs">
         <Section label="Appearance">
-          <div className="flex gap-1 rounded-lg border border-border bg-background p-1">
+          <div className="flex gap-1 rounded-lg border border-border/80 bg-muted/40 p-1">
             {THEME_OPTIONS.map((option) => (
               <button
                 key={option.value}
@@ -54,10 +56,10 @@ export function SettingsModal() {
                   applyTheme(option.value);
                 }}
                 className={cn(
-                  "flex-1 rounded-md px-2 py-1 text-2xs font-medium transition-colors",
+                  "h-7 flex-1 rounded-md px-2 text-2xs font-medium transition-colors",
                   theme === option.value
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    ? "bg-background text-foreground shadow-sm"
+                    : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 {option.label}
@@ -81,34 +83,36 @@ export function SettingsModal() {
 
         <Section label="Backup & restore">
           <div className="space-y-2">
-            <button
-              onClick={() => void exportActiveWorkspace()}
-              className="rounded-lg border border-border px-3 py-1.5 text-2xs font-medium text-foreground hover:bg-accent"
-            >
-              Export workspace backup
-            </button>
-            <button
-              onClick={() => void useStore.getState().restoreWorkspaceBackup()}
-              className="rounded-lg border border-border px-3 py-1.5 text-2xs font-medium text-foreground hover:bg-accent"
-            >
-              Restore workspace backup
-            </button>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" size="sm" onClick={() => void exportActiveWorkspace()}>
+                Export workspace backup
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void useStore.getState().restoreWorkspaceBackup()}
+              >
+                Restore workspace backup
+              </Button>
+            </div>
             <p className="text-2xs leading-5 text-muted-foreground">
               Export creates a backup file, leaving out tokens, passwords and keys typed directly
               into requests. Restore replaces the current workspace, including requests,
               environments, and history, and keeps a copy you can undo.
             </p>
             {storage?.persistent === false && (
-              <p className="rounded-lg border border-border bg-muted/30 px-3 py-2 text-2xs leading-5 text-muted-foreground">
+              <Callout>
                 Your browser hasn't promised to keep this data. Export a backup now and then — it's
                 the only copy until you do.
-              </p>
+              </Callout>
             )}
           </div>
         </Section>
 
         <Section label="Danger zone">
-          <button
+          <Button
+            variant="destructive-soft"
+            size="sm"
             onClick={async () => {
               const confirmed = await useStore.getState().requestConfirm({
                 title: "Erase all local data?",
@@ -122,10 +126,9 @@ export function SettingsModal() {
               localStorage.removeItem("reqlo:recent-commands");
               window.location.reload();
             }}
-            className="rounded-lg border border-destructive/30 bg-destructive/5 px-3 py-1.5 text-2xs font-medium text-destructive hover:bg-destructive/10"
           >
             Reset local workspace
-          </button>
+          </Button>
         </Section>
       </div>
     </Overlay>
@@ -135,10 +138,8 @@ export function SettingsModal() {
 function Section({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div>
-      <div className="mb-1.5 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-        {label}
-      </div>
-      <div className="space-y-1 rounded-lg border border-border bg-[var(--surface)] p-3">
+      <SectionLabel className="mb-1.5">{label}</SectionLabel>
+      <div className="space-y-1.5 rounded-xl border border-border/80 bg-muted/20 p-3">
         {children}
       </div>
     </div>

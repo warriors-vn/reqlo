@@ -3,6 +3,10 @@ import { Overlay } from "./Overlay";
 import { useStore } from "@/stores/useStore";
 import { parseCurl } from "@/services/curl";
 import { MethodBadge } from "./MethodBadge";
+import { Button } from "@/components/ui/button";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { SectionLabel } from "@/components/ui/surface";
+import { cn } from "@/lib/utils";
 
 const PLACEHOLDER = `curl -X POST https://api.example.com/v1/items \\
   -H 'Content-Type: application/json' \\
@@ -45,6 +49,16 @@ export function ImportCurlModal() {
       title="Import cURL"
       subtitle="Paste a cURL command"
       maxW="max-w-2xl"
+      footer={
+        <>
+          <Button variant="outline" size="sm" onClick={close}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={submit} disabled={!preview?.url}>
+            Import
+          </Button>
+        </>
+      }
     >
       <div className="space-y-3">
         <textarea
@@ -54,14 +68,12 @@ export function ImportCurlModal() {
           placeholder={PLACEHOLDER}
           aria-label="cURL command"
           spellCheck={false}
-          className="block h-40 w-full resize-none rounded-lg border border-border bg-background p-3 font-mono text-xs leading-relaxed outline-none focus:border-foreground/20"
+          className={cn(fieldVariants({ size: "area" }), "block h-40 resize-none font-mono")}
         />
 
         {preview && preview.url && (
-          <div className="rounded-lg border border-border bg-[var(--surface)] p-3">
-            <div className="mb-2 text-3xs uppercase tracking-wider text-muted-foreground">
-              Preview
-            </div>
+          <div className="rounded-xl border border-border/80 bg-muted/20 p-3">
+            <SectionLabel className="mb-2">Preview</SectionLabel>
             <div className="flex items-center gap-2 text-xs">
               <MethodBadge method={preview.method} className="w-12 text-right" />
               <span className="truncate font-mono">{preview.url}</span>
@@ -103,22 +115,6 @@ export function ImportCurlModal() {
             {blockedReason}
           </p>
         )}
-
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            onClick={close}
-            className="rounded-lg border border-border bg-[var(--surface)] px-3 py-1.5 text-xs font-medium hover:bg-accent"
-          >
-            Cancel
-          </button>
-          <button
-            onClick={submit}
-            disabled={!preview?.url}
-            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:opacity-50"
-          >
-            Import
-          </button>
-        </div>
       </div>
     </Overlay>
   );

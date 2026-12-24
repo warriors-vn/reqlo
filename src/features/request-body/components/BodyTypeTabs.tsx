@@ -9,7 +9,7 @@ interface Props {
 
 export function BodyTypeTabs({ value, onChange }: Props) {
   return (
-    <div className="flex flex-wrap items-center gap-1 rounded-2xl border border-border/80 bg-background/70 p-1 shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_8%,transparent)]">
+    <div className="flex flex-wrap items-center gap-1 rounded-xl border border-border/80 bg-background/70 p-1 shadow-[inset_0_1px_0_color-mix(in_oklab,var(--foreground)_8%,transparent)]">
       {BODY_TYPE_OPTIONS.map((item) => (
         <button
           key={item.id}
@@ -22,7 +22,7 @@ export function BodyTypeTabs({ value, onChange }: Props) {
           {value === item.id && (
             <motion.span
               layoutId="body-type-pill"
-              className="absolute inset-0 rounded-[11px] bg-accent shadow-[0_8px_24px_rgba(15,23,42,0.08)]"
+              className="absolute inset-0 rounded-lg bg-accent"
               transition={{ type: "spring", stiffness: 320, damping: 28 }}
             />
           )}

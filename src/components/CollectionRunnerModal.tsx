@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { CheckCircle2, Loader2, RotateCcw, Square, XCircle } from "lucide-react";
 import { Overlay } from "@/components/Overlay";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { Callout, EmptyState } from "@/components/ui/surface";
 import { useStore } from "@/stores/useStore";
 import {
   clampDelay,
@@ -215,18 +219,16 @@ export function CollectionRunnerModal() {
         )}
 
         {stoppedEarly && (
-          <p className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-2xs text-muted-foreground">
-            Stopped at the first failure — the requests below it didn&apos;t run.
-          </p>
+          <Callout>Stopped at the first failure — the requests below it didn&apos;t run.</Callout>
         )}
 
         {skippedWebSockets > 0 && (
-          <p className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-2 text-2xs text-muted-foreground">
+          <Callout>
             {skippedWebSockets} WebSocket request
             {skippedWebSockets > 1 ? "s were" : " was"} skipped — a run sends one request and checks
             one response, which a connection isn&apos;t. Open{" "}
             {skippedWebSockets > 1 ? "them" : "it"} to connect.
-          </p>
+          </Callout>
         )}
 
         <div className="max-h-[50vh] space-y-1.5 overflow-auto">
@@ -234,9 +236,7 @@ export function CollectionRunnerModal() {
             <RunRowView key={row.requestId} row={row} />
           ))}
           {rows.length === 0 && (
-            <div className="rounded-xl border border-dashed border-border bg-muted/20 px-3 py-8 text-center text-2xs text-muted-foreground">
-              Nothing to run — this collection has no requests yet.
-            </div>
+            <EmptyState>Nothing to run — this collection has no requests yet.</EmptyState>
           )}
         </div>
 
@@ -251,7 +251,7 @@ export function CollectionRunnerModal() {
               value={options.delayMs}
               onChange={(e) => changeOptions({ delayMs: clampDelay(Number(e.target.value)) })}
               aria-label="Delay between requests in milliseconds"
-              className="h-7 w-20 rounded-lg border border-border/80 bg-background/80 px-2 font-mono disabled:opacity-50"
+              className={cn(fieldVariants({ size: "sm" }), "w-20 px-2 font-mono")}
             />
             <span className="text-muted-foreground">ms</span>
           </label>
@@ -261,6 +261,7 @@ export function CollectionRunnerModal() {
               disabled={running}
               checked={options.stopOnFailure}
               onChange={(e) => changeOptions({ stopOnFailure: e.target.checked })}
+              className="h-3.5 w-3.5 accent-[var(--primary)]"
             />
             <span>Stop at the first failure</span>
           </label>
@@ -268,23 +269,15 @@ export function CollectionRunnerModal() {
         </div>
 
         {running && (
-          <button
-            type="button"
-            onClick={() => useStore.getState().stopRun()}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-destructive/40 bg-destructive/10 px-3.5 text-xs font-medium text-destructive transition hover:bg-destructive/15"
-          >
-            <Square className="size-3 fill-current" /> Stop
-          </button>
+          <Button variant="destructive-soft" onClick={() => useStore.getState().stopRun()}>
+            <Square className="fill-current" /> Stop
+          </Button>
         )}
 
         {!running && runnerTarget && rows.length > 0 && (
-          <button
-            type="button"
-            onClick={() => useStore.getState().startRun(runnerTarget)}
-            className="inline-flex h-9 items-center gap-2 rounded-xl border border-border/80 bg-background/80 px-3.5 text-xs font-medium transition hover:border-foreground/15 hover:bg-accent"
-          >
-            <RotateCcw className="size-3.5" /> Run again
-          </button>
+          <Button variant="outline" onClick={() => useStore.getState().startRun(runnerTarget)}>
+            <RotateCcw /> Run again
+          </Button>
         )}
       </div>
     </Overlay>

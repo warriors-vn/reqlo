@@ -14,6 +14,7 @@ import {
 import type { ExecutionResult } from "@/services/execution";
 import { CheckCircle2, XCircle, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { fieldVariants } from "@/components/ui/field-variants";
 
 interface Props {
   request: ApiRequest;
@@ -106,7 +107,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
       )}
 
       {request.assertions.length === 0 && (
-        <div className="rounded-[24px] border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-2xs leading-5 text-muted-foreground">
           No test rules yet. Nothing is checked after sending this request.
         </div>
       )}
@@ -137,7 +138,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
                     operator: allowed.includes(rule.operator) ? rule.operator : allowed[0],
                   });
                 }}
-                className="h-8 rounded-lg border border-border/80 bg-background px-2 text-xs outline-none"
+                className={cn(fieldVariants({ size: "sm" }), "w-auto px-2")}
               >
                 <option value="status">Status</option>
                 <option value="jsonBody">Body field</option>
@@ -162,7 +163,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
                 onChange={(event) =>
                   update(rule.id, { operator: event.target.value as AssertionOperator })
                 }
-                className="h-8 rounded-lg border border-border/80 bg-background px-2 text-xs outline-none"
+                className={cn(fieldVariants({ size: "sm" }), "w-auto px-2")}
               >
                 {OPERATORS_BY_KIND[rule.kind].map((option) => (
                   <option key={option} value={option}>

@@ -6,6 +6,8 @@ import { useStore } from "@/stores/useStore";
 import type { ApiRequest } from "@/services/db";
 import type { WebSocketEvent, WebSocketStatus } from "@/services/websocket";
 import { WS_EVENT_LIMIT, type WsSessionState } from "@/stores/slices/websocket";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { fieldVariants } from "@/components/ui/field-variants";
 
 type DirectionFilter = "all" | "sent" | "received" | "system";
 
@@ -110,7 +112,7 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Filter messages…"
-            className="h-7 w-40 rounded-md border border-border bg-background px-2 text-2xs outline-none focus-ring placeholder:text-muted-foreground/60"
+            className={cn(fieldVariants({ size: "sm" }), "h-7 w-40 px-2 text-2xs")}
           />
           <div className="flex items-center gap-1 rounded-lg border border-border/70 p-0.5">
             {(["all", "sent", "received", "system"] as const).map((item) => (
@@ -133,7 +135,7 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
             onClick={() => clearWebSocketLog(request.id)}
             disabled={events.length === 0}
             title="Clear the message log"
-            className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2 text-2xs font-medium transition hover:bg-accent disabled:opacity-40 focus-ring"
+            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-7 px-2 text-2xs")}
           >
             <Eraser className="h-3 w-3" aria-hidden /> Clear
           </button>
@@ -194,12 +196,15 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
             rows={2}
             spellCheck={false}
             placeholder={isOpen ? `Message to send — ⌘↵ to send` : "Connect to send a message"}
-            className="min-h-[46px] flex-1 resize-y rounded-lg border border-border bg-background px-3 py-2 font-mono text-xs outline-none focus-ring placeholder:text-muted-foreground/60"
+            className={cn(
+              fieldVariants({ size: "area" }),
+              "min-h-[46px] flex-1 resize-y font-mono",
+            )}
           />
           <button
             onClick={submit}
             disabled={!isOpen || !composer.trim()}
-            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-primary px-4 text-xs font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:opacity-50 focus-ring"
+            className={buttonVariants()}
           >
             <Send className="h-3.5 w-3.5" aria-hidden /> Send
           </button>

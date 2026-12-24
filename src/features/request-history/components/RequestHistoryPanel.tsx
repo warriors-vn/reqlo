@@ -21,6 +21,8 @@ import type {
   HistoryMethodFilter,
   HistoryStatusFilter,
 } from "@/features/request-history/types";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { buttonVariants } from "@/components/ui/button-variants";
 
 const METHOD_FILTERS: HistoryMethodFilter[] = [
   "ALL",
@@ -221,17 +223,17 @@ export function RequestHistoryPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-[24px] border border-border/80 bg-background/70 p-3 shadow-[0_18px_60px_rgba(15,23,42,0.05)] backdrop-blur-xl">
+      <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-background/70 p-3 backdrop-blur-xl">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <label className="relative flex-1">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
             <input
               autoFocus={open}
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="Search by URL, method, status, environment, response excerpt…"
               aria-label="Search history"
-              className="h-11 w-full rounded-2xl border border-border/80 bg-background/80 pl-10 pr-4 text-sm outline-none transition focus:border-foreground/15"
+              className={cn(fieldVariants(), "pl-9")}
             />
           </label>
           <div className="flex flex-wrap items-center gap-2">
@@ -239,7 +241,7 @@ export function RequestHistoryPanel() {
               value={method}
               aria-label="Filter by method"
               onChange={(event) => setMethod(event.target.value as HistoryMethodFilter)}
-              className="h-11 rounded-2xl border border-border/80 bg-background/80 px-3 text-xs outline-none"
+              className={cn(fieldVariants(), "w-auto")}
             >
               {METHOD_FILTERS.map((value) => (
                 <option key={value} value={value}>
@@ -251,7 +253,7 @@ export function RequestHistoryPanel() {
               value={status}
               aria-label="Filter by status"
               onChange={(event) => setStatus(event.target.value as HistoryStatusFilter)}
-              className="h-11 rounded-2xl border border-border/80 bg-background/80 px-3 text-xs outline-none"
+              className={cn(fieldVariants(), "w-auto")}
             >
               {STATUS_FILTERS.map((value) => (
                 <option key={value} value={value}>
@@ -259,10 +261,7 @@ export function RequestHistoryPanel() {
                 </option>
               ))}
             </select>
-            <button
-              onClick={resetFilters}
-              className="inline-flex h-11 items-center gap-2 rounded-2xl border border-border/80 px-3 text-xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-            >
+            <button onClick={resetFilters} className={buttonVariants({ variant: "outline" })}>
               <Eraser className="h-3.5 w-3.5" /> Reset
             </button>
           </div>
@@ -300,7 +299,7 @@ export function RequestHistoryPanel() {
               onClick={() => void exportHistoryAsHar()}
               disabled={history.length === 0}
               title="Save every recorded execution as a HAR file — the format browser devtools and HAR viewers read"
-              className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-1.5 font-medium transition hover:bg-accent disabled:opacity-40"
+              className={buttonVariants({ variant: "outline", size: "sm" })}
             >
               <Download className="h-3.5 w-3.5" /> Export as HAR
             </button>
@@ -320,7 +319,7 @@ export function RequestHistoryPanel() {
       )}
 
       {compareMode && compareEntries.length < 2 && (
-        <div className="rounded-[24px] border border-dashed border-border bg-background/60 px-4 py-4 text-sm text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-4 text-sm text-muted-foreground">
           Select {2 - compareEntries.length} more history{" "}
           {compareEntries.length === 1 ? "entry" : "entries"} to compare snapshots, headers, JSON
           fields, and textual response bodies.
@@ -328,14 +327,14 @@ export function RequestHistoryPanel() {
       )}
 
       {filteredHistory.length === 0 ? (
-        <div className="rounded-[24px] border border-dashed border-border bg-muted/20 px-4 py-14 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-14 text-center text-sm text-muted-foreground">
           No history matches yet. Send a request to build a local timeline.
         </div>
       ) : (
         <div
           ref={scrollerRef}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          className="max-h-[62vh] overflow-auto rounded-[26px] border border-border/80 bg-[color-mix(in_oklab,var(--surface-elevated)_82%,transparent)] shadow-[0_20px_80px_rgba(15,23,42,0.06)] backdrop-blur-xl"
+          className="max-h-[62vh] overflow-auto rounded-xl border border-border/80 bg-[color-mix(in_oklab,var(--surface-elevated)_82%,transparent)] backdrop-blur-xl"
         >
           <div style={{ height: virtualRows.totalHeight, position: "relative" }}>
             <div

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Info } from "lucide-react";
+import { fieldLabelClass, fieldVariants } from "@/components/ui/field-variants";
+import { Callout } from "@/components/ui/surface";
 import { Overlay } from "@/components/Overlay";
 import { KeyValueGrid } from "@/features/request-body/components/KeyValueGrid";
 import { TemplateInput } from "@/components/TemplateInput";
@@ -122,7 +123,7 @@ export function CollectionSettingsModal() {
             <div
               role="tablist"
               aria-label={`${node.name} settings sections`}
-              className="flex flex-wrap gap-1 rounded-full border border-border/70 bg-muted/40 p-1"
+              className="flex flex-wrap gap-1 rounded-lg border border-border/80 bg-muted/40 p-1"
             >
               {TABS.map((item) => (
                 <button
@@ -131,7 +132,7 @@ export function CollectionSettingsModal() {
                   aria-selected={tab === item.id}
                   onClick={() => setTab(item.id)}
                   className={cn(
-                    "rounded-full px-3 py-1.5 text-xs font-medium transition",
+                    "h-7 rounded-md px-3 text-2xs font-medium transition",
                     tab === item.id
                       ? "bg-background text-foreground shadow-sm"
                       : "text-muted-foreground hover:text-foreground",
@@ -141,7 +142,7 @@ export function CollectionSettingsModal() {
                 </button>
               ))}
             </div>
-            <span className="text-xs text-muted-foreground">
+            <span className="text-2xs text-muted-foreground">
               {inheritingCount === 0
                 ? "No request here is set to inherit yet"
                 : `${inheritingCount} request${inheritingCount === 1 ? "" : "s"} inheriting`}
@@ -156,13 +157,13 @@ export function CollectionSettingsModal() {
                     key={item.value}
                     onClick={() => setAuthType(item.value)}
                     className={cn(
-                      "rounded-xl border p-3 text-left transition",
+                      "rounded-lg border p-3 text-left transition",
                       defaults.auth.type === item.value
                         ? "border-primary bg-primary/5"
                         : "border-border/70 hover:border-border",
                     )}
                   >
-                    <div className="text-sm font-medium text-foreground">{item.label}</div>
+                    <div className="text-xs font-medium text-foreground">{item.label}</div>
                     <div className="mt-1 text-3xs text-muted-foreground">{item.description}</div>
                   </button>
                 ))}
@@ -203,16 +204,14 @@ export function CollectionSettingsModal() {
                     value={defaults.auth.value ?? ""}
                     onChange={(value) => setAuth({ value })}
                   />
-                  <label className="space-y-1">
-                    <span className="text-3xs font-medium uppercase tracking-wide text-muted-foreground">
-                      Add to
-                    </span>
+                  <label className="block space-y-1">
+                    <span className={fieldLabelClass}>Add to</span>
                     <select
                       value={defaults.auth.addTo ?? "header"}
                       onChange={(event) =>
                         setAuth({ addTo: event.target.value as "header" | "query" })
                       }
-                      className="h-9 w-full rounded-lg border border-border/70 bg-background px-2 text-sm"
+                      className={fieldVariants()}
                     >
                       <option value="header">Header</option>
                       <option value="query">Query param</option>
@@ -297,24 +296,13 @@ function LabeledInput({
   onChange: (value: string) => void;
 }) {
   return (
-    <label className="space-y-1">
-      <span className="text-3xs font-medium uppercase tracking-wide text-muted-foreground">
-        {label}
-      </span>
-      <TemplateInput
-        value={value}
-        onChange={onChange}
-        className="h-9 w-full rounded-lg border border-border/70 bg-background px-2 text-sm"
-      />
+    <label className="block space-y-1">
+      <span className={fieldLabelClass}>{label}</span>
+      <TemplateInput value={value} onChange={onChange} className={fieldVariants()} />
     </label>
   );
 }
 
 function Note({ children }: { children: React.ReactNode }) {
-  return (
-    <p className="flex gap-2 rounded-lg border border-border/60 bg-muted/30 p-3 text-xs leading-relaxed text-muted-foreground">
-      <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-      <span>{children}</span>
-    </p>
-  );
+  return <Callout>{children}</Callout>;
 }

@@ -84,7 +84,7 @@ export function OnboardingChecklist({
   return (
     <div className="rounded-xl border border-border/80 bg-background/70 p-2.5">
       <div className="mb-1.5 flex items-center justify-between">
-        <span className="text-3xs font-semibold uppercase tracking-[0.16em] text-muted-foreground/80">
+        <span className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground/80">
           Getting started
         </span>
         <div className="flex items-center gap-1.5">

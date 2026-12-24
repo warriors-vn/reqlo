@@ -25,6 +25,8 @@ import { authForType } from "@/lib/auth-type";
 import { cn } from "@/lib/utils";
 import { maskPreview } from "@/lib/mask";
 import { TemplateInput } from "@/components/TemplateInput";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { buttonVariants } from "@/components/ui/button-variants";
 
 interface Props {
   request: ApiRequest;
@@ -104,7 +106,7 @@ export function RequestAuthEditor({ request }: Props) {
   return (
     <div className="space-y-4">
       {request.auth.type === "inherit" && (
-        <div className="rounded-2xl border border-border/80 bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+        <div className="rounded-xl border border-border/80 bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
           {inheritedAuth.inheritedFrom ? (
             <>
               Inheriting{" "}
@@ -134,9 +136,9 @@ export function RequestAuthEditor({ request }: Props) {
               type="button"
               onClick={() => setType(authType.value)}
               className={cn(
-                "rounded-2xl border px-3 py-3 text-left transition",
+                "rounded-xl border px-3 py-3 text-left transition",
                 active
-                  ? "border-primary/25 bg-primary/8 shadow-[0_10px_24px_rgba(99,102,241,0.08)]"
+                  ? "border-primary/25 bg-primary/8"
                   : "border-border/80 bg-background/70 hover:border-foreground/15 hover:bg-accent/30",
               )}
             >
@@ -148,7 +150,7 @@ export function RequestAuthEditor({ request }: Props) {
       </div>
 
       {request.auth.type === "none" && (
-        <div className="rounded-[24px] border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-sm text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-2xs leading-5 text-muted-foreground">
           This request will be sent without any auth headers or auth query parameters.
         </div>
       )}
@@ -161,7 +163,7 @@ export function RequestAuthEditor({ request }: Props) {
               onChange={(username) => setAuth({ username })}
               placeholder="demo"
               autoComplete="off"
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 text-sm outline-none transition focus:border-foreground/15"
+              className={fieldVariants()}
             />
           </Field>
           <Field label="Password">
@@ -171,7 +173,7 @@ export function RequestAuthEditor({ request }: Props) {
               onChange={(password) => setAuth({ password })}
               placeholder="••••••••"
               autoComplete="off"
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 text-sm outline-none transition focus:border-foreground/15"
+              className={fieldVariants()}
             />
           </Field>
         </div>
@@ -185,7 +187,7 @@ export function RequestAuthEditor({ request }: Props) {
             onChange={(token) => setAuth({ token })}
             placeholder="Bearer token"
             autoComplete="off"
-            className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+            className={cn(fieldVariants(), "font-mono")}
           />
         </Field>
       )}
@@ -196,7 +198,7 @@ export function RequestAuthEditor({ request }: Props) {
             <select
               value={request.auth.addTo ?? "header"}
               onChange={(event) => setAuth({ addTo: event.target.value as "header" | "query" })}
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 text-sm outline-none transition focus:border-foreground/15"
+              className={fieldVariants()}
             >
               <option value="header">Header</option>
               <option value="query">Query Param</option>
@@ -208,7 +210,7 @@ export function RequestAuthEditor({ request }: Props) {
               onChange={(key) => setAuth({ key })}
               placeholder="X-API-Key"
               autoComplete="off"
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+              className={cn(fieldVariants(), "font-mono")}
             />
           </Field>
           <Field label="Value" hint="Resolved before sending and snippet generation">
@@ -218,7 +220,7 @@ export function RequestAuthEditor({ request }: Props) {
               onChange={(value) => setAuth({ value })}
               placeholder="{{API_KEY}}"
               autoComplete="off"
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+              className={cn(fieldVariants(), "font-mono")}
             />
           </Field>
         </div>
@@ -233,7 +235,7 @@ export function RequestAuthEditor({ request }: Props) {
                 onChange={(event) =>
                   setOAuth2({ grantType: event.target.value as OAuth2Config["grantType"] })
                 }
-                className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 text-sm outline-none transition focus:border-foreground/15"
+                className={fieldVariants()}
               >
                 <option value="authorization_code">Authorization Code (PKCE)</option>
                 <option value="client_credentials">Client Credentials</option>
@@ -244,7 +246,7 @@ export function RequestAuthEditor({ request }: Props) {
                 <input
                   readOnly
                   value={getOAuth2RedirectUri()}
-                  className="h-10 w-full rounded-xl border border-border/80 bg-muted/30 px-3 font-mono text-sm text-muted-foreground outline-none"
+                  className={cn(fieldVariants(), "bg-muted/30 font-mono text-muted-foreground")}
                 />
                 <button
                   type="button"
@@ -252,7 +254,7 @@ export function RequestAuthEditor({ request }: Props) {
                     void copyTextToClipboard(getOAuth2RedirectUri());
                     toast.success("Redirect URI copied");
                   }}
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/80 text-muted-foreground transition hover:border-foreground/15 hover:text-foreground"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/80 text-muted-foreground transition hover:border-foreground/15 hover:text-foreground"
                   aria-label="Copy redirect URI"
                 >
                   <Copy className="size-4" />
@@ -268,7 +270,7 @@ export function RequestAuthEditor({ request }: Props) {
                 onChange={(authUrl) => setOAuth2({ authUrl })}
                 placeholder="https://provider.example.com/oauth/authorize"
                 autoComplete="off"
-                className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+                className={cn(fieldVariants(), "font-mono")}
               />
             </Field>
           )}
@@ -279,7 +281,7 @@ export function RequestAuthEditor({ request }: Props) {
               onChange={(tokenUrl) => setOAuth2({ tokenUrl })}
               placeholder="https://provider.example.com/oauth/token"
               autoComplete="off"
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+              className={cn(fieldVariants(), "font-mono")}
             />
           </Field>
 
@@ -290,7 +292,7 @@ export function RequestAuthEditor({ request }: Props) {
                 onChange={(clientId) => setOAuth2({ clientId })}
                 placeholder="{{CLIENT_ID}}"
                 autoComplete="off"
-                className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+                className={cn(fieldVariants(), "font-mono")}
               />
             </Field>
             <Field label="Client Secret" hint="Optional for public clients">
@@ -300,7 +302,7 @@ export function RequestAuthEditor({ request }: Props) {
                 onChange={(clientSecret) => setOAuth2({ clientSecret })}
                 placeholder="{{CLIENT_SECRET}}"
                 autoComplete="off"
-                className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+                className={cn(fieldVariants(), "font-mono")}
               />
             </Field>
           </div>
@@ -311,17 +313,17 @@ export function RequestAuthEditor({ request }: Props) {
               onChange={(scope) => setOAuth2({ scope })}
               placeholder="read write"
               autoComplete="off"
-              className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+              className={cn(fieldVariants(), "font-mono")}
             />
           </Field>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-dashed border-border bg-muted/10 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-muted/10 px-4 py-3">
             <TokenStatus token={oauth2.cachedToken} environmentId={environment?.id ?? null} />
             <button
               type="button"
               onClick={() => void handleGetToken()}
               disabled={isFetchingToken}
-              className="inline-flex h-9 items-center gap-2 rounded-xl bg-primary px-3.5 text-sm font-medium text-primary-foreground transition hover:bg-primary/90 disabled:opacity-60"
+              className={buttonVariants()}
             >
               {isFetchingToken && <Loader2 className="size-4 animate-spin" />}
               Get New Access Token
@@ -330,7 +332,7 @@ export function RequestAuthEditor({ request }: Props) {
         </div>
       )}
 
-      <div className="rounded-[24px] border border-border/80 bg-background/70 p-4 shadow-[0_10px_32px_rgba(15,23,42,0.04)]">
+      <div className="rounded-xl border border-border/80 bg-background/70 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold tracking-tight">Resolved auth preview</div>
@@ -338,7 +340,7 @@ export function RequestAuthEditor({ request }: Props) {
               {environment ? `Environment: ${environment.name}` : "No environment selected"}
             </div>
           </div>
-          <span className="rounded-full bg-muted px-2.5 py-1 text-3xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+          <span className="rounded-full bg-muted px-2.5 py-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
             {request.auth.type}
           </span>
         </div>

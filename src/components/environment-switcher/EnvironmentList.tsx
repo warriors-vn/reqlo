@@ -1,6 +1,8 @@
 import { Check, Globe, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Environment, KV } from "@/services/db";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { buttonVariants } from "@/components/ui/button-variants";
 
 interface Props {
   environments: Environment[];
@@ -33,7 +35,7 @@ export function EnvironmentList({
   const globalsEnabledCount = globals.filter((item) => item.enabled && item.key.trim()).length;
 
   return (
-    <aside className="space-y-4 rounded-[28px] border border-border/80 bg-background/55 p-4 shadow-[0_18px_60px_rgba(15,23,42,0.04)]">
+    <aside className="space-y-4 rounded-xl border border-border/80 bg-background/55 p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-sm font-semibold tracking-tight">Workspace environments</div>
@@ -41,7 +43,7 @@ export function EnvironmentList({
             {environments.length} total · {activeEnvId ? "1 active" : "No active env"}
           </div>
         </div>
-        <div className="grid h-10 w-10 place-items-center rounded-2xl bg-primary/10 text-primary">
+        <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary/10 text-primary">
           <Globe className="h-4 w-4" />
         </div>
       </div>
@@ -51,9 +53,9 @@ export function EnvironmentList({
           type="button"
           onClick={onSelectGlobals}
           className={cn(
-            "flex w-full items-center gap-2 rounded-2xl border p-2 text-left transition",
+            "flex w-full items-center gap-2 rounded-xl border p-2 text-left transition",
             viewingGlobals
-              ? "border-primary/25 bg-primary/8 shadow-[0_10px_24px_rgba(99,102,241,0.08)]"
+              ? "border-primary/25 bg-primary/8"
               : "border-border/70 bg-background/60 hover:border-foreground/10 hover:bg-accent/20",
           )}
         >
@@ -79,9 +81,9 @@ export function EnvironmentList({
             <div
               key={environment.id}
               className={cn(
-                "flex items-center gap-2 rounded-2xl border p-2 transition",
+                "flex items-center gap-2 rounded-xl border p-2 transition",
                 selected
-                  ? "border-primary/25 bg-primary/8 shadow-[0_10px_24px_rgba(99,102,241,0.08)]"
+                  ? "border-primary/25 bg-primary/8"
                   : "border-border/70 bg-background/60 hover:border-foreground/10 hover:bg-accent/20",
               )}
             >
@@ -116,14 +118,14 @@ export function EnvironmentList({
         })}
 
         {environments.length === 0 && (
-          <div className="rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-xs text-muted-foreground">
+          <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-2xs leading-5 text-muted-foreground">
             No environments yet. Create one to start resolving templates like {"{{BASE_URL}}"}.
           </div>
         )}
       </div>
 
-      <div className="rounded-[24px] border border-dashed border-border bg-background/65 p-3">
-        <div className="text-2xs font-medium uppercase tracking-[0.18em] text-muted-foreground">
+      <div className="rounded-xl border border-dashed border-border bg-background/65 p-3">
+        <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
           New environment
         </div>
         <input
@@ -137,13 +139,9 @@ export function EnvironmentList({
           }}
           placeholder="Environment name"
           aria-label="New environment name"
-          className="mt-2 h-10 w-full rounded-2xl border border-border/80 bg-background/80 px-3 text-sm outline-none transition focus:border-foreground/15"
+          className={cn(fieldVariants(), "mt-2")}
         />
-        <button
-          type="button"
-          onClick={onCreate}
-          className="mt-2 inline-flex h-10 w-full items-center justify-center gap-2 rounded-2xl bg-primary px-3 text-xs font-semibold text-primary-foreground transition hover:opacity-90"
-        >
+        <button type="button" onClick={onCreate} className={cn(buttonVariants(), "mt-2 w-full")}>
           <Plus className="h-3.5 w-3.5" /> Create environment
         </button>
         <p className="mt-2 text-2xs leading-5 text-muted-foreground">

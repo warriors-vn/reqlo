@@ -61,9 +61,9 @@ export function HistoryRow({
         // and derives total scroll height from it, so a row that grows to fit a
         // long name would drift every row below it out of its slot and break
         // both the scrollbar and arrow-key scroll-into-view.
-        "group mb-2 h-[96px] overflow-hidden rounded-[22px] border px-3 py-3 transition",
+        "group mb-2 h-[96px] overflow-hidden rounded-xl border px-3 py-3 transition",
         selected
-          ? "border-primary/25 bg-accent/55 shadow-[0_16px_42px_rgba(99,102,241,0.10)]"
+          ? "border-primary/25 bg-accent/55"
           : "border-border/70 bg-background/80 hover:border-foreground/10 hover:bg-accent/30",
       )}
       onClick={onSelect}

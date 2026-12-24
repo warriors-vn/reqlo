@@ -8,6 +8,8 @@ interface Props {
   title: string;
   subtitle?: string;
   children: React.ReactNode;
+  /** Action row pinned under the scrolling body (Cancel / primary action). */
+  footer?: React.ReactNode;
   /** Tailwind max-w utility */
   maxW?: string;
 }
@@ -15,7 +17,15 @@ interface Props {
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-export function Overlay({ open, onClose, title, subtitle, children, maxW = "max-w-lg" }: Props) {
+export function Overlay({
+  open,
+  onClose,
+  title,
+  subtitle,
+  children,
+  footer,
+  maxW = "max-w-lg",
+}: Props) {
   const panelRef = useRef<HTMLDivElement | null>(null);
 
   // `role="dialog" aria-modal="true"` is advisory — on its own it doesn't stop
@@ -118,6 +128,11 @@ export function Overlay({ open, onClose, title, subtitle, children, maxW = "max-
               </button>
             </div>
             <div className="max-h-[70vh] overflow-auto p-4">{children}</div>
+            {footer && (
+              <div className="flex flex-wrap items-center justify-end gap-2 border-t border-border px-4 py-3">
+                {footer}
+              </div>
+            )}
           </motion.div>
         </motion.div>
       )}

@@ -5,6 +5,9 @@ import {
   type ApiRequest,
   type WebSocketMessageDraft,
 } from "@/services/db";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { cn } from "@/lib/utils";
 
 /**
  * The WebSocket request's own settings: the subprotocols offered during the
@@ -72,7 +75,10 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
                 ],
               })
             }
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-2xs font-medium transition hover:bg-accent focus-ring"
+            className={cn(
+              buttonVariants({ variant: "outline", size: "sm" }),
+              "h-7 px-2.5 text-2xs",
+            )}
           >
             <Plus className="h-3 w-3" aria-hidden /> Add
           </button>
@@ -93,7 +99,7 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
                     onChange={(e) => updateDraft(draft.id, { name: e.target.value })}
                     placeholder="Name"
                     aria-label="Message name"
-                    className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs outline-none focus-ring"
+                    className={cn(fieldVariants({ size: "sm" }), "h-7 flex-1 px-2")}
                   />
                   <select
                     value={draft.contentType}
@@ -103,7 +109,10 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
                       })
                     }
                     aria-label="Message format"
-                    className="h-7 cursor-pointer rounded-md border border-border bg-background px-2 text-2xs outline-none focus-ring"
+                    className={cn(
+                      fieldVariants({ size: "sm" }),
+                      "h-7 w-auto cursor-pointer px-2 text-2xs",
+                    )}
                   >
                     <option value="json">JSON</option>
                     <option value="text">Text</option>

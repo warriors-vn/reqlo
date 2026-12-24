@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Overlay } from "./Overlay";
 import { useStore } from "@/stores/useStore";
+import { Button } from "@/components/ui/button";
+import { fieldVariants } from "@/components/ui/field-variants";
 
 /** Renders text-input prompts requested imperatively via requestPrompt() — the
  * styled replacement for window.prompt() used by command-palette actions that
@@ -25,8 +27,18 @@ export function PromptDialog() {
       open={request !== null}
       onClose={() => resolvePrompt(null)}
       title={request?.title ?? ""}
+      footer={
+        <>
+          <Button variant="outline" size="sm" onClick={() => resolvePrompt(null)}>
+            Cancel
+          </Button>
+          <Button size="sm" onClick={submit} disabled={!value.trim()}>
+            {request?.confirmLabel ?? "Save"}
+          </Button>
+        </>
+      }
     >
-      <div className="space-y-3">
+      <div>
         <input
           autoFocus
           value={value}
@@ -37,25 +49,8 @@ export function PromptDialog() {
               submit();
             }
           }}
-          className="block w-full rounded-lg border border-border bg-background px-3 py-2 text-sm outline-none focus:border-foreground/20"
+          className={fieldVariants()}
         />
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <button
-            type="button"
-            onClick={() => resolvePrompt(null)}
-            className="rounded-lg border border-border bg-[var(--surface)] px-3 py-1.5 text-xs font-medium hover:bg-accent"
-          >
-            Cancel
-          </button>
-          <button
-            type="button"
-            onClick={submit}
-            disabled={!value.trim()}
-            className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm transition hover:opacity-90 disabled:opacity-50"
-          >
-            {request?.confirmLabel ?? "Save"}
-          </button>
-        </div>
       </div>
     </Overlay>
   );

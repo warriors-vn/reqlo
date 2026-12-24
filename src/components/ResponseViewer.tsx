@@ -343,7 +343,7 @@ export function ResponseViewer({
           <TabsContent value="body" className="mt-0 flex min-h-0 flex-1 flex-col">
             {result.error ? (
               <div className="p-4">
-                <div className="rounded-2xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+                <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
                   {result.error}
                 </div>
               </div>

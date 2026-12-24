@@ -1,6 +1,7 @@
 import { Timer } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
+import { fieldVariants } from "@/components/ui/field-variants";
 
 function formatTimeoutBadge(timeoutMs: number) {
   if (timeoutMs % 1000 === 0) return `${timeoutMs / 1000}s`;
@@ -45,7 +46,7 @@ export function TimeoutControl({
           onChange={(event) => onChange(Math.max(0, Number(event.target.value) || 0))}
           placeholder="No timeout"
           inputMode="numeric"
-          className="h-9 w-full rounded-lg border border-border/80 bg-background/80 px-3 font-mono text-xs outline-none transition focus:border-foreground/15"
+          className={cn(fieldVariants(), "font-mono")}
         />
       </PopoverContent>
     </Popover>

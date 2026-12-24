@@ -35,6 +35,7 @@ import { mergeGlobalsIntoEnvironment } from "@/features/code-snippets/utils/requ
 import type { ExecutionResult } from "@/services/execution";
 import { pruneStaleKeys } from "@/lib/prune-stale-keys";
 import { toast } from "sonner";
+import { buttonVariants } from "@/components/ui/button-variants";
 
 export function Workspace() {
   const {
@@ -436,13 +437,13 @@ function EmptyState() {
       <div className="flex items-center gap-2">
         <button
           onClick={() => createRequest(collections[0]?.id ?? null)}
-          className="rounded-lg bg-primary px-3 py-1.5 text-xs font-semibold text-primary-foreground shadow-sm hover:opacity-90"
+          className={buttonVariants({ size: "sm" })}
         >
           New request
         </button>
         <button
           onClick={() => openOverlay("palette")}
-          className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium hover:bg-accent"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
         >
           Search <kbd className="ml-1 font-mono text-3xs text-muted-foreground">⌘K</kbd>
         </button>

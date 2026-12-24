@@ -1,5 +1,7 @@
 import { useStore } from "@/stores/useStore";
 import type { ApiRequest } from "@/services/db";
+import { fieldVariants } from "@/components/ui/field-variants";
+import { cn } from "@/lib/utils";
 
 interface Props {
   request: ApiRequest;
@@ -14,7 +16,7 @@ export function RequestMockEditor({ request }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4 rounded-[24px] border border-border/80 bg-background/70 p-4">
+      <div className="flex items-start justify-between gap-4 rounded-xl border border-border/80 bg-background/70 p-4">
         <div>
           <div className="text-sm font-semibold tracking-tight">Mock this request</div>
           <p className="mt-1 text-2xs text-muted-foreground">
@@ -40,7 +42,7 @@ export function RequestMockEditor({ request }: Props) {
             value={mock.status}
             onChange={(event) => setMock({ status: Number(event.target.value) || 0 })}
             inputMode="numeric"
-            className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+            className={cn(fieldVariants(), "font-mono")}
           />
         </Field>
         <Field label="Content-Type">
@@ -49,7 +51,7 @@ export function RequestMockEditor({ request }: Props) {
             onChange={(event) => setMock({ contentType: event.target.value })}
             placeholder="application/json"
             spellCheck={false}
-            className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+            className={cn(fieldVariants(), "font-mono")}
           />
         </Field>
         <Field label="Delay (ms)">
@@ -57,7 +59,7 @@ export function RequestMockEditor({ request }: Props) {
             value={mock.delayMs}
             onChange={(event) => setMock({ delayMs: Math.max(0, Number(event.target.value) || 0) })}
             inputMode="numeric"
-            className="h-10 w-full rounded-xl border border-border/80 bg-background/80 px-3 font-mono text-sm outline-none transition focus:border-foreground/15"
+            className={cn(fieldVariants(), "font-mono")}
           />
         </Field>
       </div>
@@ -68,7 +70,7 @@ export function RequestMockEditor({ request }: Props) {
           onChange={(event) => setMock({ body: event.target.value })}
           spellCheck={false}
           rows={10}
-          className="w-full resize-y rounded-xl border border-border/80 bg-background/80 px-3 py-2 font-mono text-xs outline-none transition focus:border-foreground/15"
+          className={cn(fieldVariants({ size: "area" }), "resize-y font-mono")}
         />
       </Field>
     </div>

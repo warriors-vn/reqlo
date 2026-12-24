@@ -22,7 +22,7 @@ export function RequestPreviewPanel({
 }: Props) {
   return (
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px]">
-      <div className="rounded-[28px] border border-border/80 bg-background/70 p-4 shadow-[0_18px_60px_rgba(15,23,42,0.05)]">
+      <div className="rounded-xl border border-border/80 bg-background/70 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold tracking-tight">Active request preview</div>
@@ -54,14 +54,14 @@ export function RequestPreviewPanel({
             />
           </div>
         ) : (
-          <div className="mt-4 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-8 text-sm text-muted-foreground">
+          <div className="mt-4 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-2xs leading-5 text-muted-foreground">
             Open a request tab to preview how environment variables affect the final URL, auth,
             headers, and query params.
           </div>
         )}
       </div>
 
-      <div className="rounded-[28px] border border-border/80 bg-background/70 p-4 shadow-[0_18px_60px_rgba(15,23,42,0.05)]">
+      <div className="rounded-xl border border-border/80 bg-background/70 p-4">
         <div>
           <div className="text-sm font-semibold tracking-tight">Detected template keys</div>
           <div className="text-2xs text-muted-foreground">
@@ -77,7 +77,7 @@ export function RequestPreviewPanel({
                 <span
                   key={token}
                   className={cn(
-                    "rounded-full border px-2.5 py-1 text-3xs font-medium uppercase tracking-[0.14em]",
+                    "rounded-full border px-2.5 py-1 text-3xs font-medium uppercase tracking-wider",
                     resolved
                       ? "border-primary/20 bg-primary/10 text-primary"
                       : "border-border bg-muted/40 text-muted-foreground",
@@ -92,7 +92,7 @@ export function RequestPreviewPanel({
             })}
           </div>
         ) : (
-          <div className="mt-4 rounded-2xl border border-dashed border-border bg-muted/20 px-4 py-8 text-sm text-muted-foreground">
+          <div className="mt-4 rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-2xs leading-5 text-muted-foreground">
             {activeRequest
               ? "The active request does not reference any {{TEMPLATE_KEYS}} yet."
               : "No active request selected."}
@@ -105,7 +105,7 @@ export function RequestPreviewPanel({
 
 function PreviewRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid gap-2 rounded-2xl border border-border/70 bg-background/70 px-3 py-2 md:grid-cols-[96px_1fr]">
+    <div className="grid gap-2 rounded-xl border border-border/70 bg-background/70 px-3 py-2 md:grid-cols-[96px_1fr]">
       <span className="text-2xs font-medium text-muted-foreground">{label}</span>
       <span className="truncate font-mono text-2xs text-foreground/90">{value}</span>
     </div>

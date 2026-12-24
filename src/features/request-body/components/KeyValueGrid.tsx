@@ -75,7 +75,7 @@ export function KeyValueGrid({
     <div className="space-y-2">
       <div
         className={cn(
-          "grid gap-2 px-2 text-3xs font-medium uppercase tracking-[0.18em] text-muted-foreground/80",
+          "grid gap-2 px-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground/80",
           gridTemplate,
         )}
       >
@@ -103,7 +103,7 @@ export function KeyValueGrid({
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16 }}
               className={cn(
-                "grid items-center gap-2 rounded-2xl border border-border/70 bg-background/75 p-2 shadow-[0_8px_30px_rgba(15,23,42,0.03)] backdrop-blur",
+                "grid items-center gap-2 rounded-xl border border-border/70 bg-background/75 p-2 backdrop-blur",
                 gridTemplate,
               )}
             >
@@ -125,7 +125,7 @@ export function KeyValueGrid({
                   onChange={(v) => updateRow(row.id, { key: v })}
                   placeholder={keyLabel}
                   className={cn(
-                    "h-10 rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+                    "h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
                     !row.enabled && "opacity-55",
                   )}
                 />
@@ -136,7 +136,7 @@ export function KeyValueGrid({
                   placeholder={keyLabel}
                   aria-label={keyLabel}
                   className={cn(
-                    "h-10 rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+                    "h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
                     !row.enabled && "opacity-55",
                   )}
                 />
@@ -150,7 +150,7 @@ export function KeyValueGrid({
                     placeholder={valueLabel}
                     autoComplete="off"
                     className={cn(
-                      "h-10 w-full rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+                      "h-9 w-full rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
                       row.secret && "pr-9",
                       !row.enabled && "opacity-55",
                     )}
@@ -170,7 +170,7 @@ export function KeyValueGrid({
                     aria-label={valueLabel}
                     autoComplete="off"
                     className={cn(
-                      "h-10 w-full rounded-xl border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+                      "h-9 w-full rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
                       row.secret && "pr-9",
                       !row.enabled && "opacity-55",
                     )}

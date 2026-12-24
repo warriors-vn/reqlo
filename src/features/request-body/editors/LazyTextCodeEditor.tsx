@@ -29,7 +29,7 @@ function EditorFallback({ minHeight }: { minHeight?: number }) {
   return (
     <div
       style={{ minHeight: minHeight ?? 280 }}
-      className="grid place-items-center rounded-[22px] border border-border/80 bg-background/80 text-xs text-muted-foreground"
+      className="grid place-items-center rounded-xl border border-border/80 bg-background/80 text-xs text-muted-foreground"
     >
       Loading editor…
     </div>
