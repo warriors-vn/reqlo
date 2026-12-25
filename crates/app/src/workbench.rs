@@ -2,6 +2,7 @@
 //! response on the right.
 
 mod run;
+mod tabs;
 
 use std::collections::{HashMap, HashSet};
 
@@ -70,6 +71,8 @@ pub struct Workbench {
     run_flight: Option<InFlight>,
     /// What Run Again runs.
     last_run_target: Option<Main>,
+    /// The requests open as tabs, in order.
+    tabs: Vec<String>,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
     /// A Get New Access Token in progress, and the auth form showing it.
@@ -165,6 +168,7 @@ impl Workbench {
             run_generation: 0,
             run_flight: None,
             last_run_target: None,
+            tabs: Vec::new(),
             in_flight: None,
             token_job: None,
             responses: HashMap::new(),
@@ -182,6 +186,8 @@ impl Workbench {
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.refresh_env_select(window, cx);
         this.restore_runner_options(window, cx);
+        this.restore_tabs();
+        this.prune_tabs();
         if let Some(id) = this.store.setting("openRequest").ok().flatten()
             && this.data.requests.iter().any(|r| r.id == id)
         {
@@ -209,6 +215,7 @@ impl Workbench {
             self.active_env = None;
         }
         self.refresh_env_select(window, cx);
+        self.prune_tabs();
         cx.notify();
     }
 
@@ -290,6 +297,7 @@ impl Workbench {
         match &main {
             Main::Request(id) => {
                 let Some(request) = self.request(id).cloned() else { return };
+                self.add_tab(id);
                 let ancestors = self.ancestors_of(&request);
                 let auth_from = inherit::resolve_auth(&request.auth, &ancestors).1;
                 self.editor.update(cx, |e, cx| e.load(&request, ancestors.contributions(), auth_from, window, cx));
@@ -1367,6 +1375,7 @@ impl Workbench {
         self.data.workspace = ws;
         self.active_env = self.store.setting(&format!("activeEnvironment:{id}")).ok().flatten();
         self.main = Main::Empty;
+        self.restore_tabs();
         self.reload(window, cx);
     }
 
@@ -2184,6 +2193,8 @@ impl Render for Workbench {
             Main::Runner => self.runner.clone().into_any_element(),
             _ => self.render_settings(cx).into_any_element(),
         };
+        let tabs = self.render_tabs(cx);
+        let main = v_flex().size_full().children(tabs).child(div().flex_1().min_h_0().child(main));
         let theme = cx.theme();
         div().size_full().bg(theme.background).text_color(theme.foreground).child(
             h_resizable("workbench")
