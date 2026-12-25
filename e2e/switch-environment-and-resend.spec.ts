@@ -18,11 +18,9 @@ test("a variable's value changes what a request resolves to after switching envi
   await expect(page.getByRole("dialog")).toHaveCount(0);
 
   const createEnvironment = async (todoId: string) => {
-    // exact: true — Workspace's empty-tabs state has its own "Search ⌘K"
-    // button, a substring superset match that Playwright's default
-    // name-matching would also resolve, causing a strict-mode violation if
-    // it's still mounted for a moment after the curl import opens a tab.
-    await page.getByRole("button", { name: "⌘K", exact: true }).click();
+    // The sidebar's ⌘K button, by its aria-label. exact: true keeps it from
+    // also matching any other button whose name merely contains the phrase.
+    await page.getByRole("button", { name: "Open command palette", exact: true }).click();
     await page.getByPlaceholder("Search commands, requests…").fill("Create Environment");
     await page.getByRole("option", { name: "Create Environment" }).click();
 
