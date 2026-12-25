@@ -1,9 +1,10 @@
 //! The open request: method, URL, and its Params / Headers / Body / Auth /
-//! Extract / Tests tabs.
+//! Extract / Scripts / Tests tabs.
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
     notification::Notification,
@@ -16,7 +17,8 @@ use std::rc::Rc;
 use gpui_kit::{prelude::*, *};
 use reqlo_core::check;
 use reqlo_core::file;
-use reqlo_core::model::{ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv};
+use reqlo_core::model::{ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv, ScriptConfig};
+use reqlo_core::script::{LogLevel, Outcome as ScriptOutcome};
 
 use crate::assertion_editor::{AssertionEditor, AssertionEvent, Received};
 
@@ -34,11 +36,26 @@ enum TabKind {
     Body,
     Auth,
     Extract,
+    Scripts,
     Tests,
 }
 
-const TABS: [TabKind; 6] =
-    [TabKind::Params, TabKind::Headers, TabKind::Body, TabKind::Auth, TabKind::Extract, TabKind::Tests];
+const TABS: [TabKind; 7] = [
+    TabKind::Params,
+    TabKind::Headers,
+    TabKind::Body,
+    TabKind::Auth,
+    TabKind::Extract,
+    TabKind::Scripts,
+    TabKind::Tests,
+];
+
+/// Which of a request's two scripts.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Phase {
+    Pre,
+    Post,
+}
 
 pub struct RequestEditor {
     request: ApiRequest,
@@ -56,6 +73,10 @@ pub struct RequestEditor {
     auth: Entity<AuthEditor>,
     extracts: Entity<KvEditor>,
     assertions: Entity<AssertionEditor>,
+    pre_script: Entity<EditorState>,
+    post_script: Entity<EditorState>,
+    /// What each script did the last time it ran.
+    script_runs: [Option<ScriptOutcome>; 2],
     /// The last response to this request, for the Extract and Tests tabs.
     last: Option<Rc<Received>>,
     /// Headers and params inherited from the collection and folders, shown
@@ -85,6 +106,13 @@ fn code_editor(window: &mut Window, cx: &mut Context<RequestEditor>) -> Entity<E
     cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true))
 }
 
+fn script_editor(placeholder: &str, window: &mut Window, cx: &mut Context<RequestEditor>) -> Entity<EditorState> {
+    let placeholder = placeholder.to_owned();
+    cx.new(|cx| {
+        EditorState::new(window, cx).language("javascript").line_number(true).soft_wrap(true).placeholder(placeholder)
+    })
+}
+
 impl RequestEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let methods: Vec<SharedString> = HttpMethod::ALL.iter().map(|m| m.as_str().into()).collect();
@@ -106,6 +134,20 @@ impl RequestEditor {
             KvEditor::new("extracts", &[], "data.token", "TOKEN", window, cx).columns("JSON path", "Variable")
         });
         let assertions = cx.new(|_| AssertionEditor::new());
+        let pre_script = script_editor(
+            "// Runs before sending. Read request.url, request.headers, environment.\n\
+             // environment.ts = Date.now();\n\
+             // return { headers: { \"X-Signature\": sign(request.body) } };",
+            window,
+            cx,
+        );
+        let post_script = script_editor(
+            "// Runs after the response arrives.\n\
+             // test(\"is ok\", () => expect(response.status).toBe(200));\n\
+             // environment.token = response.json().token;",
+            window,
+            cx,
+        );
 
         let mut subs = vec![
             cx.subscribe_in(&method, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
@@ -142,7 +184,7 @@ impl RequestEditor {
         for kv in [&params, &headers, &url_encoded, &extracts] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
-        for editor in [&body_text, &graphql_vars] {
+        for editor in [&body_text, &graphql_vars, &pre_script, &post_script] {
             subs.push(cx.subscribe_in(editor, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -166,6 +208,9 @@ impl RequestEditor {
             auth,
             extracts,
             assertions,
+            pre_script,
+            post_script,
+            script_runs: [None, None],
             last: None,
             inherited_headers: Vec::new(),
             inherited_params: Vec::new(),
@@ -184,6 +229,7 @@ impl RequestEditor {
         cx: &mut Context<Self>,
     ) {
         self.loading = true;
+        let same = self.request.id == request.id;
         self.request = request.clone();
         (self.inherited_headers, self.inherited_params) = inherited;
         self.name.update(cx, |s, cx| s.set_value(request.name.clone(), window, cx));
@@ -213,6 +259,12 @@ impl RequestEditor {
             .collect();
         self.extracts.update(cx, |s, cx| s.set_items(&extracts, window, cx));
         self.assertions.update(cx, |s, cx| s.set_items(&request.assertions, window, cx));
+        let (pre, post) = (request.pre_request_script.source.clone(), request.post_response_script.source.clone());
+        self.pre_script.update(cx, |s, cx| s.set_value(pre, window, cx));
+        self.post_script.update(cx, |s, cx| s.set_value(post, window, cx));
+        if !same {
+            self.script_runs = [None, None];
+        }
         self.loading = false;
         cx.notify();
     }
@@ -222,6 +274,12 @@ impl RequestEditor {
         self.last = response.map(|r| Rc::new(Received::of(r)));
         let last = self.last.clone();
         self.assertions.update(cx, |s, cx| s.set_last(last, cx));
+        cx.notify();
+    }
+
+    /// What a script did when it last ran, for the Scripts and Tests tabs.
+    pub fn set_script_run(&mut self, phase: Phase, outcome: Option<ScriptOutcome>, cx: &mut Context<Self>) {
+        self.script_runs[phase as usize] = outcome;
         cx.notify();
     }
 
@@ -280,6 +338,8 @@ impl RequestEditor {
             .map(|kv| ExtractRule { id: kv.id, path: kv.key, variable_name: kv.value, enabled: kv.enabled })
             .collect();
         r.assertions = self.assertions.read(cx).items(cx);
+        r.pre_request_script.source = self.pre_script.read(cx).value().to_string();
+        r.post_response_script.source = self.post_script.read(cx).value().to_string();
         let auth: Auth = self.auth.read(cx).auth();
         r.auth = Auth { oauth2: r.auth.oauth2.take().filter(|_| auth.kind == reqlo_core::AuthType::Oauth2), ..auth };
         r.updated_at = reqlo_core::now_ms();
@@ -468,6 +528,116 @@ impl RequestEditor {
             .into_any_element()
     }
 
+    fn script_config(&self, phase: Phase) -> &ScriptConfig {
+        match phase {
+            Phase::Pre => &self.request.pre_request_script,
+            Phase::Post => &self.request.post_response_script,
+        }
+    }
+
+    fn render_script(&self, phase: Phase, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let (muted, danger, warning, border) = (theme.muted_foreground, theme.danger, theme.warning, theme.border);
+        let mono = theme.mono_font_family.clone();
+        let (title, editor) = match phase {
+            Phase::Pre => ("Pre-request", &self.pre_script),
+            Phase::Post => ("Post-response", &self.post_script),
+        };
+        let enabled = self.script_config(phase).enabled;
+        let output = self.script_runs[phase as usize].as_ref().map(|run| {
+            let tests = (phase == Phase::Post && !run.tests.is_empty()).then(|| {
+                let passed = run.tests.iter().filter(|t| t.passed).count();
+                div().text_xs().text_color(muted).child(format!("{passed}/{} tests passed", run.tests.len()))
+            });
+            v_flex()
+                .id(("script-output", phase as usize))
+                .gap_0p5()
+                .p_2()
+                .rounded_md()
+                .border_1()
+                .border_color(border)
+                .text_xs()
+                .font_family(mono.clone())
+                .children(run.logs.iter().map(|log| {
+                    let color = match log.level {
+                        LogLevel::Error => danger,
+                        LogLevel::Warn => warning,
+                        LogLevel::Log | LogLevel::Info => theme.foreground,
+                    };
+                    div().text_color(color).child(log.text.clone())
+                }))
+                .children(run.error.as_ref().map(|e| div().text_color(danger).child(format!("Error: {e}"))))
+                .children(tests)
+                .when(run.logs.is_empty() && run.error.is_none() && run.tests.is_empty(), |el| {
+                    el.child(div().text_color(muted).child("Ran without output."))
+                })
+        });
+        v_flex()
+            .gap_1p5()
+            .child(h_flex().gap_2().child(
+                Checkbox::new(("script-on", phase as usize)).checked(enabled).label(title).on_click(cx.listener(
+                    move |this, checked: &bool, _, cx| {
+                        match phase {
+                            Phase::Pre => this.request.pre_request_script.enabled = *checked,
+                            Phase::Post => this.request.post_response_script.enabled = *checked,
+                        }
+                        this.changed(cx);
+                    },
+                )),
+            ))
+            .child(div().h(px(120.)).opacity(if enabled { 1. } else { 0.6 }).child(Editor::new(editor).h_full()))
+            .children(output)
+    }
+
+    fn render_scripts(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        v_flex()
+            .gap_4()
+            .child(self.render_script(Phase::Pre, cx))
+            .child(self.render_script(Phase::Post, cx))
+            .child(div().text_xs().text_color(muted).child(
+                "Scripts run in a sandbox with no network or file access, for up to 2 seconds. Variables set on \
+                 `environment` are saved to the active environment; console.log output shows here.",
+            ))
+            .into_any_element()
+    }
+
+    /// The post-response script's tests, under the assertion rules.
+    fn render_script_tests(&self, cx: &App) -> Option<impl IntoElement> {
+        let run = self.script_runs[Phase::Post as usize].as_ref()?;
+        if run.tests.is_empty() {
+            return None;
+        }
+        let theme = cx.theme();
+        let (muted, danger, success, border) = (theme.muted_foreground, theme.danger, theme.success, theme.border);
+        Some(
+            v_flex()
+                .mt_4()
+                .gap_1()
+                .child(div().text_xs().text_color(muted).child("From the post-response script"))
+                .children(run.tests.iter().map(|t| {
+                    h_flex()
+                        .gap_2()
+                        .px_1()
+                        .py_0p5()
+                        .border_t_1()
+                        .border_color(border)
+                        .text_sm()
+                        .child(
+                            div().w(px(16.)).text_color(if t.passed { success } else { danger }).child(if t.passed {
+                                "✓"
+                            } else {
+                                "✗"
+                            }),
+                        )
+                        .child(div().flex_1().truncate().child(t.name.clone()))
+                        .when(!t.passed, |el| {
+                            el.child(div().flex_1().truncate().text_color(danger).child(t.message.clone()))
+                        })
+                })),
+        )
+    }
+
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let note = |text: &'static str| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
@@ -524,13 +694,26 @@ impl Render for RequestEditor {
             TabKind::Body => self.render_body(cx),
             TabKind::Auth => self.auth.clone().into_any_element(),
             TabKind::Extract => self.render_extract(cx),
-            TabKind::Tests => self.assertions.clone().into_any_element(),
+            TabKind::Scripts => self.render_scripts(cx),
+            TabKind::Tests => {
+                v_flex().child(self.assertions.clone()).children(self.render_script_tests(cx)).into_any_element()
+            }
         };
         let extract_n = check::active_extracts(&self.request.extracts).count();
-        let tests_label = match self.assertions.read(cx).outcomes(cx).filter(|o| !o.is_empty()) {
-            Some(o) => format!("Tests {}/{}", o.iter().filter(|o| o.passed).count(), o.len()),
-            None => format!("Tests{}", count(self.assertions.read(cx).enabled_count())),
+        let mut results: Vec<bool> =
+            self.assertions.read(cx).outcomes(cx).unwrap_or_default().iter().map(|o| o.passed).collect();
+        if let Some(run) = &self.script_runs[Phase::Post as usize] {
+            results.extend(run.tests.iter().map(|t| t.passed));
+        }
+        let tests_label = if results.is_empty() {
+            format!("Tests{}", count(self.assertions.read(cx).enabled_count()))
+        } else {
+            format!("Tests {}/{}", results.iter().filter(|p| **p).count(), results.len())
         };
+        let scripts_on = [&self.request.pre_request_script, &self.request.post_response_script]
+            .iter()
+            .filter(|s| s.enabled && !s.source.trim().is_empty())
+            .count();
         let theme = cx.theme();
 
         v_flex()
@@ -591,6 +774,7 @@ impl Render for RequestEditor {
                             Tab::new().label("Body"),
                             Tab::new().label("Auth"),
                             Tab::new().label(format!("Extract{}", count(extract_n))),
+                            Tab::new().label(format!("Scripts{}", count(scripts_on))),
                             Tab::new().label(tests_label),
                         ])
                         .on_click(cx.listener(|this, ix: &usize, _, cx| {

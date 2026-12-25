@@ -15,6 +15,7 @@ pub mod postman;
 pub mod postman_export;
 pub mod redact;
 pub mod resolve;
+pub mod script;
 pub mod snippet;
 pub mod template;
 

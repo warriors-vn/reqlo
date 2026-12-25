@@ -9,6 +9,7 @@ publish.workspace = true
 base64 = "0.23.1"
 form_urlencoded = "1.2.3"
 percent-encoding = "2.3.2"
+rquickjs = "0.15.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { version = "1.0.157", features = ["preserve_order"] }
 serde_yaml_ng = "0.10.0"

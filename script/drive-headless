@@ -6,6 +6,8 @@
 #
 # Lines in steps.txt are driver commands (click label:Send, type ..., key enter,
 # wait 300, ...). A line "shot NAME" saves out-dir/NAME.png.
+# A line "pause SECONDS" makes the runner itself wait, so a later shot sees
+# what earlier waits let the app draw.
 # Builds the app with the driver feature first. Needs Xvfb (set XVFB=/path if it is
 # not on PATH), xwd and ffmpeg. Data goes to a throwaway dir unless
 # REQLO_DATA is set.
@@ -44,6 +46,7 @@ sleep 2
 while IFS= read -r line || [[ -n $line ]]; do
   case "$line" in
     "" | \#*) ;;
+    pause\ *) sleep "${line#pause }" ;;
     shot\ *)
       name=${line#shot }
       sleep 0.4

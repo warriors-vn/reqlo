@@ -18,7 +18,7 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::export::Export;
 use reqlo_core::import::{self, Source};
 use reqlo_core::model::*;
-use reqlo_core::{Ancestors, check, inherit, redact, resolve};
+use reqlo_core::{Ancestors, check, inherit, redact, resolve, script};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
@@ -27,7 +27,7 @@ use crate::curl_import::CurlImport;
 use crate::history_view::{HistoryEvent, HistoryView, saved_response};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
-use crate::request_editor::{RequestEditor, RequestEvent};
+use crate::request_editor::{Phase, RequestEditor, RequestEvent};
 use crate::response_view::ResponseView;
 use crate::theme::method_color;
 
@@ -55,7 +55,8 @@ pub struct Workbench {
     editor: Entity<RequestEditor>,
     response: Entity<ResponseView>,
     history: Entity<HistoryView>,
-    in_flight: Option<(String, InFlight)>,
+    /// The request being sent; no handle yet while its pre-request script runs.
+    in_flight: Option<(String, Option<InFlight>)>,
     responses: HashMap<String, Response>,
     env_select: Entity<Choice>,
     collapsed: HashSet<String>,
@@ -373,7 +374,9 @@ impl Workbench {
             RequestEvent::ShowCode => self.show_code(window, cx),
             RequestEvent::Cancel => {
                 if let Some((id, flight)) = self.in_flight.take() {
-                    flight.cancel();
+                    if let Some(flight) = flight {
+                        flight.cancel();
+                    }
                     let cancelled = Response { error: Some("Cancelled.".into()), ..Response::default() };
                     self.finish(id, cancelled, window, cx);
                 }
@@ -392,27 +395,130 @@ impl Workbench {
         }
         self.persist(&request, window, cx);
         let ancestors = self.ancestors_of(&request);
-        let prepared =
-            match resolve::prepare(&request, &ancestors, Some(&self.data.workspace), self.active_environment()) {
-                Ok(p) => p,
-                Err(e) => return self.notify_error(e.to_string(), window, cx),
-            };
+        let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        let pre = &request.pre_request_script;
+        if !pre.enabled || pre.source.trim().is_empty() {
+            return self.dispatch(request, ancestors, vars, Vec::new(), window, cx);
+        }
+
+        // The script sees the request as it would go out without it.
+        let prepared = match resolve::prepare_with(&request, &ancestors, &vars, reqlo_core::now_ms()) {
+            Ok(p) => p,
+            Err(e) => return self.notify_error(e.to_string(), window, cx),
+        };
+        let text_body = matches!(
+            request.body_type,
+            BodyType::Json | BodyType::Xml | BodyType::Raw | BodyType::UrlEncoded | BodyType::Graphql
+        );
+        let context = script::RequestContext {
+            method: prepared.method.as_str().to_owned(),
+            url: prepared.url.clone(),
+            headers: prepared.headers.iter().cloned().collect(),
+            body: prepared.body.clone().filter(|_| text_body).and_then(|b| String::from_utf8(b).ok()),
+            environment: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        };
+        let source = pre.source.clone();
+        let id = request.id.clone();
+        self.in_flight = Some((id.clone(), None));
+        self.editor.update(cx, |e, cx| e.set_sending(true, cx));
+        self.response.update(cx, |r, cx| r.set_sending(true, cx));
+        let task = cx.background_spawn(async move { script::run_pre(&source, &context) });
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                // Cancelled, or another send took over.
+                if this.in_flight.as_ref().is_none_or(|(rid, flight)| rid != &id || flight.is_some()) {
+                    return;
+                }
+                this.after_pre_script(request, ancestors, vars, outcome, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn after_pre_script(
+        &mut self,
+        request: ApiRequest,
+        ancestors: Ancestors,
+        mut vars: reqlo_core::template::VarMap,
+        outcome: script::Outcome,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let error = outcome.error.clone();
+        let headers = outcome.headers.clone();
+        let environment = outcome.environment.clone();
+        if self.main == Main::Request(request.id.clone()) {
+            self.editor.update(cx, |e, cx| e.set_script_run(Phase::Pre, Some(outcome), cx));
+        }
+        if let Some(e) = error {
+            self.in_flight = None;
+            self.editor.update(cx, |e, cx| e.set_sending(false, cx));
+            self.response.update(cx, |r, cx| r.set_sending(false, cx));
+            return self.notify_error(format!("The pre-request script failed, so nothing was sent: {e}"), window, cx);
+        }
+        vars.extend(environment.iter().cloned());
+        self.save_script_variables(&environment, window, cx);
+        self.dispatch(request, ancestors, vars, headers, window, cx);
+    }
+
+    /// Keeps what a script set in the active environment.
+    fn save_script_variables(&mut self, values: &[(String, String)], window: &mut Window, cx: &mut Context<Self>) {
+        if values.is_empty() {
+            return;
+        }
+        let names = values.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
+        let Some(env_id) = self.active_env.clone() else {
+            window.push_notification(
+                Notification::warning(format!("The script set {names}, but no environment is selected to save to.")),
+                cx,
+            );
+            return;
+        };
+        let Some(env) = self.data.environments.iter_mut().find(|e| e.id == env_id) else { return };
+        check::merge_variables(&mut env.variables, values);
+        let env = env.clone();
+        self.persist(&env, window, cx);
+        if self.main == Main::Environment(env_id.clone()) {
+            self.open(Main::Environment(env_id), window, cx);
+        }
+    }
+
+    /// Sends the request with `vars`, plus headers a pre-request script set.
+    fn dispatch(
+        &mut self,
+        request: ApiRequest,
+        ancestors: Ancestors,
+        vars: reqlo_core::template::VarMap,
+        script_headers: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let stop = |this: &mut Self, message: String, window: &mut Window, cx: &mut Context<Self>| {
+            this.in_flight = None;
+            this.editor.update(cx, |e, cx| e.set_sending(false, cx));
+            this.response.update(cx, |r, cx| r.set_sending(false, cx));
+            this.notify_error(message, window, cx)
+        };
+        let mut prepared = match resolve::prepare_with(&request, &ancestors, &vars, reqlo_core::now_ms()) {
+            Ok(p) => p,
+            Err(e) => return stop(self, e.to_string(), window, cx),
+        };
+        for (key, value) in script_headers {
+            resolve::set_header(&mut prepared.headers, &key, value);
+        }
         if !prepared.missing_host.is_empty() {
             let names = prepared.missing_host.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ");
             let where_ = match self.active_environment() {
                 Some(e) => format!("the “{}” environment", e.name),
                 None => "any environment (none is selected)".into(),
             };
-            return self.notify_error(
-                format!("{names} isn't defined in {where_}, so the URL has no host."),
-                window,
-                cx,
-            );
+            return stop(self, format!("{names} isn't defined in {where_}, so the URL has no host."), window, cx);
         }
 
         let id = request.id.clone();
         let (flight, result) = self.net.send(prepared.clone());
-        self.in_flight = Some((id.clone(), flight));
+        self.in_flight = Some((id.clone(), Some(flight)));
         self.editor.update(cx, |e, cx| e.set_sending(true, cx));
         self.response.update(cx, |r, cx| r.set_sending(true, cx));
 
@@ -433,7 +539,61 @@ impl Workbench {
                     this.refresh_history(window, cx);
                 }
                 this.apply_extracts(&request, &response, window, cx);
+                this.run_post_script(&request, &prepared, &vars, &response, window, cx);
                 this.finish(id, response, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    /// Runs the post-response script, if any, beside the response: a failing
+    /// script never hides the response, which is real either way.
+    fn run_post_script(
+        &mut self,
+        request: &ApiRequest,
+        prepared: &resolve::Prepared,
+        vars: &reqlo_core::template::VarMap,
+        response: &Response,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let post = &request.post_response_script;
+        if !post.enabled || post.source.trim().is_empty() {
+            if self.main == Main::Request(request.id.clone()) {
+                self.editor.update(cx, |e, cx| e.set_script_run(Phase::Post, None, cx));
+            }
+            return;
+        }
+        let context = script::RequestContext {
+            method: prepared.method.as_str().to_owned(),
+            url: prepared.url.clone(),
+            headers: prepared.headers.iter().cloned().collect(),
+            body: None,
+            environment: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        };
+        let received = script::ResponseContext {
+            status: (response.error.is_none() && response.status > 0).then_some(response.status),
+            status_text: response.status_text.clone(),
+            ok: response.is_ok(),
+            duration_ms: response.duration.as_millis() as u64,
+            headers: response.headers.iter().cloned().collect(),
+            body: String::from_utf8_lossy(&response.body).into_owned(),
+        };
+        let source = post.source.clone();
+        let id = request.id.clone();
+        let task = cx.background_spawn(async move { script::run_post(&source, &context, &received) });
+        cx.spawn_in(window, async move |this, cx| {
+            let outcome = task.await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                if let Some(e) = &outcome.error {
+                    window
+                        .push_notification(Notification::warning(format!("The post-response script failed: {e}")), cx);
+                } else {
+                    this.save_script_variables(&outcome.environment, window, cx);
+                }
+                if this.main == Main::Request(id) {
+                    this.editor.update(cx, |e, cx| e.set_script_run(Phase::Post, Some(outcome), cx));
+                }
             });
         })
         .detach();
