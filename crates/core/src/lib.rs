@@ -11,6 +11,7 @@ pub mod inherit;
 pub mod model;
 pub mod openapi;
 pub mod postman;
+pub mod redact;
 pub mod resolve;
 pub mod snippet;
 pub mod template;

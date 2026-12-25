@@ -26,6 +26,19 @@ pub fn pick(multiple: bool, cx: &App) -> Picked {
     Box::pin(async move { answer.await.ok()?.ok()? })
 }
 
+pub type Saved = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
+
+/// Asks where to save a new file, suggesting `name` in `dir`. Under a
+/// driver, `REQLO_SAVE_PATH` answers instead, for the same reason as `pick`.
+pub fn save_path(dir: &std::path::Path, name: &str, cx: &App) -> Saved {
+    if std::env::var_os("GPUI_KIT_DRIVER").is_some() {
+        let path = std::env::var_os("REQLO_SAVE_PATH").map(PathBuf::from);
+        return Box::pin(async move { path });
+    }
+    let answer = cx.prompt_for_new_path(dir, Some(name));
+    Box::pin(async move { answer.await.ok()?.ok()? })
+}
+
 /// Paths listed in an environment variable, separated by `:`.
 fn env_paths(var: &str) -> Vec<PathBuf> {
     std::env::var(var)

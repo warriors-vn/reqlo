@@ -18,7 +18,7 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::export::Export;
 use reqlo_core::import::{self, Source};
 use reqlo_core::model::*;
-use reqlo_core::{Ancestors, check, inherit, resolve};
+use reqlo_core::{Ancestors, check, inherit, redact, resolve};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
@@ -860,22 +860,43 @@ impl Workbench {
     }
 
     fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let export = match self.store.export_workspace(&self.data.workspace.id) {
+        let mut export = match self.store.export_workspace(&self.data.workspace.id) {
             Ok(Some(e)) => e,
             Ok(None) => return,
             Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
         };
-        let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let mut redactor = redact::Redactor::default();
+        redactor.workspace_export(&mut export);
         let name = format!("{}.reqlo.json", slug(&self.data.workspace.name));
-        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        let json = serde_json::to_string_pretty(&export).map_err(|e| e.to_string());
+        self.save_export(name, json, redact::summary(redactor.left_out), window, cx);
+    }
+
+    /// Asks where to save, writes the file and says how it went.
+    fn save_export(
+        &mut self,
+        name: String,
+        contents: Result<String, String>,
+        note: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let contents = match contents {
+            Ok(c) => c,
+            Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
+        };
+        let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let target = crate::files::save_path(&dir, &name, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = target.await else { return };
-            let result = serde_json::to_string_pretty(&export)
-                .map_err(|e| e.to_string())
-                .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()));
+            let Some(path) = target.await else { return };
+            let result = std::fs::write(&path, contents).map_err(|e| e.to_string());
             let _ = this.update_in(cx, |_, window, cx| match result {
                 Ok(()) => {
-                    window.push_notification(Notification::success(format!("Exported to {}", path.display())), cx)
+                    let message = match &note {
+                        Some(note) => format!("Exported to {}. {note}", path.display()),
+                        None => format!("Exported to {}.", path.display()),
+                    };
+                    window.push_notification(Notification::success(message), cx)
                 }
                 Err(e) => window.push_notification(Notification::error(format!("Export failed: {e}")), cx),
             });
