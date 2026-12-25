@@ -15,7 +15,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use reqlo_core::export::{self, Export};
+use reqlo_core::export::Export;
+use reqlo_core::import::{self, Source};
 use reqlo_core::model::*;
 use reqlo_core::{Ancestors, check, inherit, resolve};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
@@ -812,22 +813,38 @@ impl Workbench {
             Ok(t) => t,
             Err(e) => return self.notify_error(format!("Couldn't read {}: {e}", path.display()), window, cx),
         };
-        let parsed = match export::parse(&text) {
+        let imported = match import::parse(&text) {
             Ok(p) => p,
-            Err(e) => return self.notify_error(e.to_string(), window, cx),
+            Err(e) => return self.notify_error(e, window, cx),
         };
-        let (what, is_workspace) = match &parsed {
-            Export::Workspace(w) => (format!("workspace “{}”", w.workspace.name), true),
-            Export::Collection(c) => (format!("collection “{}”", c.collection.name), false),
+        let (what, is_workspace) = match (&imported.export, imported.source) {
+            (Export::Workspace(w), _) => (format!("workspace “{}”", w.workspace.name), true),
+            (Export::Collection(c), Source::Reqlo) => (format!("collection “{}”", c.collection.name), false),
+            (Export::Collection(c), Source::Postman) => (format!("Postman collection “{}”", c.collection.name), false),
+            (Export::Collection(c), Source::OpenApi) => (format!("API “{}”", c.collection.name), false),
         };
-        match self.store.import(parsed, &self.data.workspace.id) {
+        let count = match &imported.export {
+            Export::Collection(c) => format!(" ({} requests)", c.requests.len()),
+            Export::Workspace(_) => String::new(),
+        };
+        match self.store.import(imported.export, &self.data.workspace.id) {
             Ok(ws_id) => {
                 if is_workspace {
                     self.switch_workspace(&ws_id, window, cx);
                 } else {
                     self.reload(window, cx);
                 }
-                window.push_notification(Notification::success(format!("Imported the {what}.")), cx);
+                window.push_notification(Notification::success(format!("Imported the {what}{count}.")), cx);
+                if !imported.warnings.is_empty() {
+                    let mut lines: Vec<String> = imported.warnings.iter().take(4).cloned().collect();
+                    if imported.warnings.len() > 4 {
+                        lines.push(format!("…and {} more.", imported.warnings.len() - 4));
+                    }
+                    window.push_notification(
+                        Notification::warning(lines.join("\n")).title("Some things didn't come across").autohide(false),
+                        cx,
+                    );
+                }
             }
             Err(e) => self.notify_error(format!("Import failed: {e}"), window, cx),
         }
@@ -1107,7 +1124,7 @@ impl Workbench {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::ArrowDown)
-                                    .tooltip("Import a Reqlo export")
+                                    .tooltip("Import a Reqlo export, Postman collection or OpenAPI spec")
                                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
                             )
                             .child(
