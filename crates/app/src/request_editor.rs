@@ -1,5 +1,5 @@
 //! The open request: method, URL, and its Params / Headers / Body / Auth /
-//! Extract / Scripts / Tests tabs; for a WebSocket, Params / Headers / Auth /
+//! Extract / Scripts / Tests / Mock tabs; for a WebSocket, Params / Headers / Auth /
 //! Message.
 
 use gpui_kit::component::{
@@ -42,10 +42,11 @@ enum TabKind {
     Extract,
     Scripts,
     Tests,
+    Mock,
     Message,
 }
 
-const TABS: [TabKind; 7] = [
+const TABS: [TabKind; 8] = [
     TabKind::Params,
     TabKind::Headers,
     TabKind::Body,
@@ -53,6 +54,7 @@ const TABS: [TabKind; 7] = [
     TabKind::Extract,
     TabKind::Scripts,
     TabKind::Tests,
+    TabKind::Mock,
 ];
 
 /// A handshake has no body, and nothing to extract from or test.
@@ -90,6 +92,10 @@ pub struct RequestEditor {
     pre_script: Entity<EditorState>,
     post_script: Entity<EditorState>,
     subprotocols: Entity<InputState>,
+    mock_status: Entity<InputState>,
+    mock_content_type: Entity<InputState>,
+    mock_delay: Entity<InputState>,
+    mock_body: Entity<EditorState>,
     ws_drafts: Entity<KvEditor>,
     ws_status: WsStatus,
     /// What each script did the last time it ran.
@@ -141,6 +147,10 @@ impl RequestEditor {
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Request name"));
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(HTTP_URL_HINT));
         let subprotocols = cx.new(|cx| InputState::new(window, cx).placeholder("graphql-transport-ws, json"));
+        let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
+        let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
+        let mock_delay = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let mock_body = code_editor(window, cx);
         let ws_drafts = cx.new(|cx| {
             KvEditor::new("ws-drafts", &[], "Subscribe", "{\"type\":\"subscribe\"}", window, cx)
                 .columns("Name", "Message")
@@ -209,11 +219,13 @@ impl RequestEditor {
                 }
             }),
         ];
-        subs.push(cx.subscribe_in(&subprotocols, window, |this, _, event: &InputEvent, _, cx| {
-            if let InputEvent::Change = event {
-                this.changed(cx);
-            }
-        }));
+        for input in [&subprotocols, &mock_status, &mock_content_type, &mock_delay] {
+            subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    this.changed(cx);
+                }
+            }));
+        }
         for input in [&name, &url] {
             subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -229,7 +241,7 @@ impl RequestEditor {
         for kv in [&params, &headers, &url_encoded, &extracts, &ws_drafts] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
-        for editor in [&body_text, &graphql_vars, &pre_script, &post_script] {
+        for editor in [&body_text, &graphql_vars, &pre_script, &post_script, &mock_body] {
             subs.push(cx.subscribe_in(editor, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -256,6 +268,10 @@ impl RequestEditor {
             pre_script,
             post_script,
             subprotocols,
+            mock_status,
+            mock_content_type,
+            mock_delay,
+            mock_body,
             ws_drafts,
             ws_status: WsStatus::Idle,
             script_runs: [None, None],
@@ -313,6 +329,7 @@ impl RequestEditor {
         let (pre, post) = (request.pre_request_script.source.clone(), request.post_response_script.source.clone());
         self.pre_script.update(cx, |s, cx| s.set_value(pre, window, cx));
         self.post_script.update(cx, |s, cx| s.set_value(post, window, cx));
+        self.load_mock(window, cx);
         let protocols = request.websocket.subprotocols.join(", ");
         self.subprotocols.update(cx, |s, cx| s.set_value(protocols, window, cx));
         let drafts: Vec<Kv> = request
@@ -328,6 +345,40 @@ impl RequestEditor {
         }
         self.loading = false;
         cx.notify();
+    }
+
+    fn load_mock(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mock = self.request.mock.clone();
+        let was_loading = std::mem::replace(&mut self.loading, true);
+        self.mock_status.update(cx, |s, cx| s.set_value(mock.status.to_string(), window, cx));
+        self.mock_content_type.update(cx, |s, cx| s.set_value(mock.content_type.clone(), window, cx));
+        let delay = if mock.delay_ms > 0 { mock.delay_ms.to_string() } else { String::new() };
+        self.mock_delay.update(cx, |s, cx| s.set_value(delay, window, cx));
+        let language = crate::response_view::language_for_type(&mock.content_type, &mock.body);
+        self.mock_body.update(cx, |s, cx| {
+            s.set_highlighter(language, cx);
+            s.set_value(mock.body.clone(), window, cx)
+        });
+        self.loading = was_loading;
+    }
+
+    /// Makes `response` the request's mock, keeping whether it's on and its
+    /// delay. Shows the Mock tab, where the result is.
+    pub fn save_as_mock(
+        &mut self,
+        status: u16,
+        content_type: String,
+        body: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let mock = &mut self.request.mock;
+        mock.status = status;
+        mock.content_type = content_type;
+        mock.body = body;
+        self.load_mock(window, cx);
+        self.tab = TabKind::Mock;
+        self.changed(cx);
     }
 
     /// The response the Extract and Tests tabs preview against.
@@ -462,6 +513,11 @@ impl RequestEditor {
                 WsMessageDraft { id: kv.id, name: kv.key, content_type, body: kv.value }
             })
             .collect();
+        let status = self.mock_status.read(cx).value().trim().parse::<u16>().ok();
+        r.mock.status = status.filter(|s| (100..=999).contains(s)).unwrap_or(200);
+        r.mock.content_type = self.mock_content_type.read(cx).value().trim().to_owned();
+        r.mock.delay_ms = reqlo_core::runner::parse_delay(&self.mock_delay.read(cx).value());
+        r.mock.body = self.mock_body.read(cx).value().to_string();
         r.pre_request_script.source = self.pre_script.read(cx).value().to_string();
         r.post_response_script.source = self.post_script.read(cx).value().to_string();
         let auth: Auth = self.auth.read(cx).auth();
@@ -762,6 +818,64 @@ impl RequestEditor {
         )
     }
 
+    fn render_mock(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, border, radius) = (theme.muted_foreground, theme.border, theme.radius);
+        let enabled = self.request.mock.enabled;
+        let field = |label: &'static str, input: &Entity<InputState>, width: f32| {
+            v_flex()
+                .gap_1()
+                .w(px(width))
+                .child(div().text_xs().text_color(muted).child(label))
+                .child(Input::new(input).small())
+        };
+        v_flex()
+            .size_full()
+            .gap_3()
+            .child(
+                h_flex()
+                    .gap_4()
+                    .justify_between()
+                    .items_start()
+                    .p_3()
+                    .rounded(radius)
+                    .border_1()
+                    .border_color(border)
+                    .child(
+                        v_flex()
+                            .flex_1()
+                            .min_w_0()
+                            .gap_0p5()
+                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Mock this request"))
+                            .child(div().text_xs().text_color(muted).child(
+                                "Send answers with the response below instead of calling the network, so the \
+                                 Extract and Tests rules and the post-response script can be tried offline. Only \
+                                 Send inside Reqlo sees it; nothing is served to other apps.",
+                            )),
+                    )
+                    .child(
+                        Checkbox::new("mock-on")
+                            .flex_none()
+                            .checked(enabled)
+                            .label(if enabled { "On" } else { "Off" })
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.request.mock.enabled = *checked;
+                                this.changed(cx);
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .gap_3()
+                    .child(field("Status", &self.mock_status, 100.))
+                    .child(div().flex_1().child(field("Content-Type", &self.mock_content_type, 360.)))
+                    .child(field("Delay (ms)", &self.mock_delay, 120.)),
+            )
+            .child(div().text_xs().text_color(muted).child("Body"))
+            .child(div().flex_1().min_h(px(160.)).child(Editor::new(&self.mock_body).h_full()))
+            .into_any_element()
+    }
+
     fn render_message(&self, cx: &App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let heading = |title: &'static str, detail: &'static str| {
@@ -864,6 +978,7 @@ impl Render for RequestEditor {
             TabKind::Tests => {
                 v_flex().child(self.assertions.clone()).children(self.render_script_tests(cx)).into_any_element()
             }
+            TabKind::Mock => self.render_mock(cx),
             TabKind::Message => self.render_message(cx),
         };
         let extract_n = check::active_extracts(&self.request.extracts).count();
@@ -958,6 +1073,8 @@ impl Render for RequestEditor {
                                 TabKind::Extract => format!("Extract{}", count(extract_n)),
                                 TabKind::Scripts => format!("Scripts{}", count(scripts_on)),
                                 TabKind::Tests => tests_label.clone(),
+                                TabKind::Mock if self.request.mock.enabled => "Mock · On".into(),
+                                TabKind::Mock => "Mock".into(),
                                 TabKind::Message => {
                                     format!("Message{}", count(self.request.websocket.message_drafts.len()))
                                 }

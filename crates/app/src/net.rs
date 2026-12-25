@@ -4,7 +4,7 @@
 use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
-use reqlo_core::{Prepared, oauth2};
+use reqlo_core::{MockConfig, Prepared, oauth2};
 use reqlo_http::ws::{WsCommand, WsEvent, WsTarget};
 use reqlo_http::{HttpClient, OutgoingRequest, loopback};
 
@@ -25,6 +25,8 @@ pub struct Response {
     pub truncated: bool,
     pub duration: Duration,
     pub error: Option<String>,
+    /// The request's saved mock answered, not the network.
+    pub mocked: bool,
 }
 
 impl Response {
@@ -115,6 +117,33 @@ impl Net {
         (InFlight { abort: task.abort_handle() }, rx)
     }
 
+    /// Answers with the request's saved mock after its delay, as a send
+    /// would, so cancelling and the response view work the same way.
+    pub fn mock(&self, mock: &MockConfig, url: String) -> (InFlight, oneshot::Receiver<Response>) {
+        let (tx, rx) = oneshot::channel();
+        let delay = Duration::from_millis(mock.delay_ms.min(reqlo_core::runner::MAX_DELAY_MS));
+        let mut response = Response {
+            status: mock.status,
+            status_text: http_reason(mock.status).to_owned(),
+            headers: Vec::new(),
+            url,
+            size: mock.body.len(),
+            body: mock.body.clone().into_bytes(),
+            mocked: true,
+            ..Response::default()
+        };
+        if !mock.content_type.trim().is_empty() {
+            response.headers.push(("content-type".into(), mock.content_type.trim().to_owned()));
+        }
+        let task = self.runtime.spawn(async move {
+            let started = Instant::now();
+            tokio::time::sleep(delay).await;
+            response.duration = started.elapsed();
+            let _ = tx.send(response);
+        });
+        (InFlight { abort: task.abort_handle() }, rx)
+    }
+
     /// Listens on the OAuth redirect address for the provider's answer to the
     /// sign-in started with `state`. The port is taken before this returns,
     /// so the browser opens only once something is listening.
@@ -157,5 +186,32 @@ impl WsConnection {
     /// Gives up at once, without a closing handshake.
     pub fn abort(&self) {
         self.abort.abort();
+    }
+}
+
+/// The reason phrase for the common status codes (history keeps only
+/// the code, a mock only sets the code).
+pub fn http_reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "",
     }
 }

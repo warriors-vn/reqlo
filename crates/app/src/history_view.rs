@@ -46,7 +46,7 @@ pub struct HistoryView {
 pub fn saved_response(entry: &HistoryEntry) -> Response {
     Response {
         status: entry.status.unwrap_or(0),
-        status_text: entry.status.map(reason).unwrap_or_default().into(),
+        status_text: entry.status.map(crate::net::http_reason).unwrap_or_default().into(),
         headers: entry.response_headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
         url: entry.resolved_url.clone().unwrap_or_else(|| entry.url.clone()),
         body: entry.response_body.clone().into_bytes(),
@@ -54,32 +54,7 @@ pub fn saved_response(entry: &HistoryEntry) -> Response {
         truncated: entry.response_body_truncated,
         duration: Duration::from_secs_f64(entry.duration_ms.max(0.0) / 1000.0),
         error: entry.error_message.clone(),
-    }
-}
-
-/// History only keeps the code; the common reason phrases read better.
-fn reason(status: u16) -> &'static str {
-    match status {
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        304 => "Not Modified",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        409 => "Conflict",
-        422 => "Unprocessable Entity",
-        429 => "Too Many Requests",
-        500 => "Internal Server Error",
-        502 => "Bad Gateway",
-        503 => "Service Unavailable",
-        504 => "Gateway Timeout",
-        _ => "",
+        mocked: false,
     }
 }
 

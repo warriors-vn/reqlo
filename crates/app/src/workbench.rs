@@ -31,7 +31,7 @@ use crate::history_view::{HistoryEvent, HistoryView, saved_response};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
 use crate::request_editor::{Phase, RequestEditor, RequestEvent};
-use crate::response_view::ResponseView;
+use crate::response_view::{ResponseEvent, ResponseView};
 use crate::runner_view::RunnerView;
 use crate::theme::request_badge;
 use crate::ws_console::{WsConsole, WsConsoleEvent};
@@ -107,7 +107,7 @@ impl Workbench {
             .filter(|id| data.environments.iter().any(|e| &e.id == id));
 
         let editor = cx.new(|cx| RequestEditor::new(window, cx));
-        let response = cx.new(|cx| ResponseView::new(window, cx));
+        let response = cx.new(|cx| ResponseView::new(window, cx).mockable());
         let ws_console = cx.new(|cx| WsConsole::new(window, cx));
         let history = cx.new(|cx| HistoryView::new(window, cx));
         let runner = cx.new(|cx| RunnerView::new(window, cx));
@@ -122,6 +122,7 @@ impl Workbench {
             cx.subscribe_in(&editor, window, Self::on_request_event),
             cx.subscribe_in(&history, window, Self::on_history_event),
             cx.subscribe_in(&runner, window, Self::on_runner_event),
+            cx.subscribe_in(&response, window, Self::on_response_event),
             cx.subscribe_in(&ws_console, window, |this, _, event: &WsConsoleEvent, _, cx| {
                 let WsConsoleEvent::Status(id, status) = event;
                 if this.main == Main::Request(id.clone()) {
@@ -444,14 +445,15 @@ impl Workbench {
             return;
         }
         let request = self.editor.update(cx, |e, cx| e.collect(cx));
-        if request.url.trim().is_empty() {
+        if request.url.trim().is_empty() && !request.mock.enabled {
             self.notify_error("Enter a URL to send the request to.", window, cx);
             return;
         }
         self.persist(&request, window, cx);
         let ancestors = self.ancestors_of(&request);
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
-        if self.renew_token_then(&request, &ancestors, &vars, Self::send, window, cx) {
+        // A mock answers without the network, so it needs no token.
+        if !request.mock.enabled && self.renew_token_then(&request, &ancestors, &vars, Self::send, window, cx) {
             return;
         }
         let pre = &request.pre_request_script;
@@ -495,7 +497,7 @@ impl Workbench {
         for (key, value) in script_headers {
             resolve::set_header(&mut prepared.headers, &key, value);
         }
-        if !prepared.missing_host.is_empty() {
+        if !prepared.missing_host.is_empty() && !request.mock.enabled {
             return Err(self.missing_host_message(&prepared.missing_host));
         }
         Ok(prepared)
@@ -839,7 +841,7 @@ impl Workbench {
         };
 
         let id = request.id.clone();
-        let (flight, result) = self.net.send(prepared.clone());
+        let (flight, result) = self.transmit(&request, &prepared);
         self.in_flight = Some((id.clone(), Some(flight)));
         self.editor.update(cx, |e, cx| e.set_sending(true, cx));
         self.response.update(cx, |r, cx| r.set_sending(true, cx));
@@ -868,6 +870,54 @@ impl Workbench {
             });
         })
         .detach();
+    }
+
+    fn on_response_event(
+        &mut self,
+        _: &Entity<ResponseView>,
+        event: &ResponseEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let ResponseEvent::SaveAsMock { status, content_type, body } = event;
+        let Main::Request(id) = &self.main else { return };
+        let Some(request) = self.request(id) else { return };
+        let (status, content_type, body) = (*status, content_type.clone(), body.clone());
+        let saved = &request.mock.body;
+        let unchanged = saved.trim().is_empty() || saved == &body;
+        let editor = self.editor.clone();
+        let save = move |window: &mut Window, cx: &mut App| {
+            editor.update(cx, |e, cx| e.save_as_mock(status, content_type.clone(), body.clone(), window, cx));
+        };
+        if unchanged {
+            return save(window, cx);
+        }
+        let name = if request.name.is_empty() { "this request".to_owned() } else { format!("“{}”", request.name) };
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let save = save.clone();
+            alert
+                .confirm()
+                .title("Replace the mock?")
+                .description(format!("The mock body saved for {name} will be replaced with this response."))
+                .ok_text("Replace")
+                .on_ok(move |_, window, cx| {
+                    save(window, cx);
+                    true
+                })
+        });
+    }
+
+    /// Sends the request, or has its mock answer instead.
+    fn transmit(
+        &self,
+        request: &ApiRequest,
+        prepared: &resolve::Prepared,
+    ) -> (crate::net::InFlight, futures_channel::oneshot::Receiver<Response>) {
+        if request.mock.enabled {
+            self.net.mock(&request.mock, prepared.url.clone())
+        } else {
+            self.net.send(prepared.clone())
+        }
     }
 
     /// Runs the post-response script, if any, beside the response: a failing

@@ -1,7 +1,9 @@
 //! The last response: status line, body and headers.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _, h_flex,
+    ActiveTheme as _, Disableable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
     input::{Editor, EditorState},
     spinner::Spinner,
     tab::{Tab, TabBar},
@@ -17,6 +19,36 @@ pub struct ResponseView {
     sending: bool,
     tab: usize,
     body: Entity<EditorState>,
+    /// Whether "Save as mock" is offered: only for the open request's own
+    /// response, not a history entry's.
+    mockable: bool,
+}
+
+pub enum ResponseEvent {
+    /// Make this response the request's mock.
+    SaveAsMock { status: u16, content_type: String, body: String },
+}
+
+impl EventEmitter<ResponseEvent> for ResponseView {}
+
+/// Why `response` can't become a mock, if it can't.
+pub fn mock_problem(response: &Response) -> Option<&'static str> {
+    let ct = response.content_type().to_ascii_lowercase();
+    if response.error.is_some() || response.status == 0 {
+        Some("This send didn't get a real response to save.")
+    } else if ct.contains("event-stream") {
+        Some("A streamed (SSE) response has no single body to replay.")
+    } else if response.truncated {
+        Some("This response is too large to save in full.")
+    } else if std::str::from_utf8(&response.body).is_err()
+        || ["image/", "audio/", "video/", "application/pdf", "application/octet-stream"]
+            .iter()
+            .any(|t| ct.starts_with(t))
+    {
+        Some("Mock bodies are text only.")
+    } else {
+        None
+    }
 }
 
 /// Pretty-prints JSON; anything else is shown as text (lossy for binary).
@@ -32,7 +64,12 @@ pub fn display_body(response: &Response) -> String {
 /// The highlighting for a response body, from its Content-Type, or from the
 /// text itself when the server didn't say.
 pub fn language_for(response: &Response, shown: &str) -> &'static str {
-    let ct = response.content_type().to_ascii_lowercase();
+    language_for_type(response.content_type(), shown)
+}
+
+/// The highlighting for `shown`, said to be of `content_type`.
+pub fn language_for_type(content_type: &str, shown: &str) -> &'static str {
+    let ct = content_type.to_ascii_lowercase();
     let start = shown.trim_start();
     if ct.contains("json") || (!ct.contains("html") && start.starts_with(['{', '['])) {
         "json"
@@ -56,7 +93,12 @@ pub fn language_for(response: &Response, shown: &str) -> &'static str {
 impl ResponseView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
-        Self { response: None, sending: false, tab: 0, body }
+        Self { response: None, sending: false, tab: 0, body, mockable: false }
+    }
+
+    pub fn mockable(mut self) -> Self {
+        self.mockable = true;
+        self
     }
 
     pub fn set_sending(&mut self, sending: bool, cx: &mut Context<Self>) {
@@ -110,7 +152,35 @@ impl Render for ResponseView {
         status_line = status_line
             .child(div().text_color(muted).child(format_duration(r.duration)))
             .child(div().text_color(muted).child(format_bytes(r.size)))
-            .when(r.truncated, |el| el.child(div().text_color(theme.warning).child("Body truncated for display")));
+            .when(r.truncated, |el| el.child(div().text_color(theme.warning).child("Body truncated for display")))
+            .when(r.mocked, |el| {
+                el.child(
+                    div()
+                        .px_1p5()
+                        .rounded_sm()
+                        .text_xs()
+                        .bg(theme.warning.opacity(0.15))
+                        .text_color(theme.warning)
+                        .child("Mocked"),
+                )
+            });
+        let save_mock = (self.mockable && !r.mocked).then(|| {
+            let problem = mock_problem(r);
+            Button::new("save-as-mock")
+                .small()
+                .ghost()
+                .label("Save as mock")
+                .disabled(problem.is_some())
+                .tooltip(problem.unwrap_or("Make this response the request's mock"))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let Some(r) = &this.response else { return };
+                    cx.emit(ResponseEvent::SaveAsMock {
+                        status: r.status,
+                        content_type: r.content_type().to_owned(),
+                        body: String::from_utf8_lossy(&r.body).into_owned(),
+                    });
+                }))
+        });
 
         let content = if let Some(error) = &r.error {
             div().p_3().text_sm().text_color(theme.danger).child(error.clone()).into_any_element()
@@ -137,7 +207,7 @@ impl Render for ResponseView {
             .size_full()
             .child(
                 h_flex().justify_between().border_b_1().border_color(theme.border).child(status_line).child(
-                    div().px_3().child(
+                    h_flex().gap_2().px_3().children(save_mock).child(
                         TabBar::new("response-tabs")
                             .small()
                             .selected_index(self.tab)
@@ -159,7 +229,7 @@ impl Render for ResponseView {
 
 #[cfg(test)]
 mod tests {
-    use super::language_for;
+    use super::{language_for, mock_problem};
     use crate::net::Response;
 
     fn response(content_type: Option<&str>) -> Response {
@@ -186,5 +256,17 @@ mod tests {
         for (ct, body, want) in cases {
             assert_eq!(language_for(&response(ct), body), want, "{ct:?} {body:?}");
         }
+    }
+
+    #[test]
+    fn only_a_whole_text_response_can_become_a_mock() {
+        let ok = Response { status: 200, body: b"{}".to_vec(), ..response(Some("application/json")) };
+        assert_eq!(mock_problem(&ok), None);
+        let failed = Response { error: Some("refused".into()), ..Response::default() };
+        assert!(mock_problem(&failed).is_some());
+        assert!(mock_problem(&Response { truncated: true, ..ok.clone() }).is_some());
+        assert!(mock_problem(&Response { status: 200, ..response(Some("image/png")) }).is_some());
+        assert!(mock_problem(&Response { body: vec![0xff, 0xfe], ..ok.clone() }).is_some());
+        assert!(mock_problem(&Response { status: 200, ..response(Some("text/event-stream")) }).is_some());
     }
 }

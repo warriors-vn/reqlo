@@ -175,7 +175,7 @@ impl Workbench {
     /// The request as it stands, with what it inherits.
     fn run_context(&self, id: &str) -> Result<(ApiRequest, Ancestors, reqlo_core::template::VarMap), String> {
         let request = self.request(id).cloned().ok_or("This request was deleted.")?;
-        if request.url.trim().is_empty() {
+        if request.url.trim().is_empty() && !request.mock.enabled {
             return Err("The request has no URL.".into());
         }
         let ancestors = self.ancestors_of(&request);
@@ -211,6 +211,9 @@ async fn run_one(
     // An expired OAuth token first.
     let renewal = step!(|this: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| {
         let (request, ancestors, vars) = this.run_context(id)?;
+        if request.mock.enabled {
+            return Ok(None);
+        }
         let Some(renewal) = token_renewal(&request, &ancestors, &vars)? else { return Ok(None) };
         let (flight, response) = this.net.send(oauth2::token_request(&renewal.token_url, &renewal.form));
         this.run_flight = Some(flight);
@@ -260,7 +263,7 @@ async fn run_one(
     // The request.
     let (prepared, response) = step!(|this: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| {
         let prepared = this.prepare_send(&request, &ancestors, &vars, script_headers.clone())?;
-        let (flight, response) = this.net.send(prepared.clone());
+        let (flight, response) = this.transmit(&request, &prepared);
         this.run_flight = Some(flight);
         Ok((prepared, response))
     })?;
