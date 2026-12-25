@@ -1,6 +1,7 @@
 //! Runs requests on a tokio runtime beside GPUI's executor: reqwest needs
 //! tokio, GPUI awaits the result through a oneshot channel.
 
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
@@ -46,7 +47,24 @@ pub struct Net {
 
 pub struct InFlight {
     abort: tokio::task::AbortHandle,
+    /// What a send has received so far, for showing a stream as it arrives.
+    pub live: Option<Arc<Mutex<Live>>>,
 }
+
+/// The response so far, while its body is still arriving.
+#[derive(Default)]
+pub struct Live {
+    pub content_type: String,
+    /// The body kept so far (up to `MAX_LIVE`), and all of its size.
+    pub body: Vec<u8>,
+    pub size: usize,
+    /// Bumped on every chunk, so a reader can tell nothing changed.
+    pub version: u64,
+}
+
+/// The most of a body shown while it arrives; the whole of it still comes
+/// with the finished response.
+pub const MAX_LIVE: usize = 1024 * 1024;
 
 impl InFlight {
     pub fn cancel(&self) {
@@ -71,6 +89,8 @@ impl Net {
     pub fn send(&self, prepared: Prepared) -> (InFlight, oneshot::Receiver<Response>) {
         let (tx, rx) = oneshot::channel();
         let client = self.client.clone();
+        let live = Arc::new(Mutex::new(Live::default()));
+        let live_writer = live.clone();
         let task = self.runtime.spawn(async move {
             let started = Instant::now();
             let mut response = Response::default();
@@ -86,11 +106,21 @@ impl Net {
             let mut size = 0usize;
             let send = client.send(
                 request,
-                |h| head = Some(h),
+                |h| {
+                    if let Some((_, ct)) = h.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
+                        live_writer.lock().unwrap().content_type = ct.clone();
+                    }
+                    head = Some(h);
+                },
                 |chunk| {
                     size += chunk.len();
                     let room = MAX_BODY.saturating_sub(body.len());
                     body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    let mut live = live_writer.lock().unwrap();
+                    let room = MAX_LIVE.saturating_sub(live.body.len());
+                    live.body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                    live.size = size;
+                    live.version += 1;
                 },
             );
             let outcome = if prepared.timeout_ms > 0 {
@@ -114,7 +144,7 @@ impl Net {
             response.duration = started.elapsed();
             let _ = tx.send(response);
         });
-        (InFlight { abort: task.abort_handle() }, rx)
+        (InFlight { abort: task.abort_handle(), live: Some(live) }, rx)
     }
 
     /// Answers with the request's saved mock after its delay, as a send
@@ -141,7 +171,7 @@ impl Net {
             response.duration = started.elapsed();
             let _ = tx.send(response);
         });
-        (InFlight { abort: task.abort_handle() }, rx)
+        (InFlight { abort: task.abort_handle(), live: None }, rx)
     }
 
     /// Listens on the OAuth redirect address for the provider's answer to the
@@ -160,7 +190,7 @@ impl Net {
             });
             let _ = tx.send(outcome);
         });
-        Ok((InFlight { abort: task.abort_handle() }, rx))
+        Ok((InFlight { abort: task.abort_handle(), live: None }, rx))
     }
 
     /// Opens a WebSocket; its events arrive on the connection's receiver

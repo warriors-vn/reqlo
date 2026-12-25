@@ -12,6 +12,8 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 
+use reqlo_core::sse::{self, SseEvent};
+
 use crate::net::Response;
 use crate::theme::{format_bytes, format_duration, status_color};
 
@@ -22,8 +24,9 @@ impl ResponseView {
         if r.error.is_some() || r.body.is_empty() {
             return;
         }
-        if self.tab != 0 {
-            self.tab = 0;
+        let body = self.panes().iter().position(|p| *p == Pane::Body).unwrap_or(0);
+        if self.tab != body {
+            self.tab = body;
             cx.notify();
             cx.on_next_frame(window, |this, window, cx| this.open_search(window, cx));
         } else {
@@ -60,9 +63,33 @@ impl ResponseView {
     }
 }
 
+/// The response so far, while its body arrives.
+pub struct LiveBody {
+    pub content_type: String,
+    pub text: String,
+    pub size: usize,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Pane {
+    /// A `text/event-stream` body, as its events.
+    Events,
+    Body,
+    Headers,
+}
+
+/// The most events listed, and the most of a non-stream body shown while it
+/// arrives.
+const MAX_EVENTS: usize = 1000;
+const MAX_LIVE_TEXT: usize = 100 * 1024;
+
 pub struct ResponseView {
     response: Option<Response>,
     sending: bool,
+    live: Option<LiveBody>,
+    /// The finished response's events, when it is an event stream.
+    events: Option<Vec<SseEvent>>,
+    scroll: ScrollHandle,
     tab: usize,
     body: Entity<EditorState>,
     /// Whether "Save as mock" is offered: only for the open request's own
@@ -139,7 +166,16 @@ pub fn language_for_type(content_type: &str, shown: &str) -> &'static str {
 impl ResponseView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
-        Self { response: None, sending: false, tab: 0, body, mockable: false }
+        Self {
+            response: None,
+            sending: false,
+            live: None,
+            events: None,
+            scroll: ScrollHandle::new(),
+            tab: 0,
+            body,
+            mockable: false,
+        }
     }
 
     pub fn mockable(mut self) -> Self {
@@ -149,7 +185,21 @@ impl ResponseView {
 
     pub fn set_sending(&mut self, sending: bool, cx: &mut Context<Self>) {
         self.sending = sending;
+        self.live = None;
         cx.notify();
+    }
+
+    /// Shows what has arrived of the response being received.
+    pub fn set_live(&mut self, live: LiveBody, cx: &mut Context<Self>) {
+        if self.sending {
+            self.live = Some(live);
+            self.scroll.scroll_to_bottom();
+            cx.notify();
+        }
+    }
+
+    fn panes(&self) -> &'static [Pane] {
+        if self.events.is_some() { &[Pane::Events, Pane::Body, Pane::Headers] } else { &[Pane::Body, Pane::Headers] }
     }
 
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
@@ -159,8 +209,17 @@ impl ResponseView {
             s.set_highlighter(language, cx);
             s.set_value(text, window, cx)
         });
+        let events = response
+            .as_ref()
+            .filter(|r| r.error.is_none() && sse::is_event_stream(r.content_type()))
+            .map(|r| sse::parse_events(&String::from_utf8_lossy(&r.body)));
+        if events.is_some() != self.events.is_some() {
+            self.tab = 0;
+        }
+        self.events = events;
         self.response = response;
         self.sending = false;
+        self.live = None;
         cx.notify();
     }
 }
@@ -172,6 +231,11 @@ impl Render for ResponseView {
         let placeholder = |text: String| {
             div().size_full().flex().items_center().justify_center().text_sm().text_color(muted).child(text)
         };
+        if self.sending
+            && let Some(live) = self.live.as_ref().filter(|l| !l.text.is_empty())
+        {
+            return self.render_live(live, cx);
+        }
         if self.sending {
             return v_flex()
                 .size_full()
@@ -248,9 +312,13 @@ impl Render for ResponseView {
                 }))
         });
 
+        let panes = self.panes();
+        let pane = panes.get(self.tab).copied().unwrap_or(Pane::Body);
         let content = if let Some(error) = &r.error {
             div().p_3().text_sm().text_color(theme.danger).child(error.clone()).into_any_element()
-        } else if self.tab == 0 {
+        } else if pane == Pane::Events {
+            render_events(self.events.as_deref().unwrap_or_default(), None, cx)
+        } else if pane == Pane::Body {
             div().size_full().child(Editor::new(&self.body).readonly(true).h_full()).into_any_element()
         } else {
             v_flex()
@@ -277,10 +345,14 @@ impl Render for ResponseView {
                         TabBar::new("response-tabs")
                             .small()
                             .selected_index(self.tab)
-                            .children([
-                                Tab::new().label("Body"),
-                                Tab::new().label(format!("Headers {}", r.headers.len())),
-                            ])
+                            .children(panes.iter().map(|pane| {
+                                Tab::new().label(match pane {
+                                    Pane::Events => format!("Events {}", self.events.as_ref().map_or(0, Vec::len)),
+                                    Pane::Body if self.events.is_some() => "Raw".into(),
+                                    Pane::Body => "Body".into(),
+                                    Pane::Headers => format!("Headers {}", r.headers.len()),
+                                })
+                            }))
                             .on_click(cx.listener(|this, ix: &usize, _, cx| {
                                 this.tab = *ix;
                                 cx.notify();
@@ -291,6 +363,106 @@ impl Render for ResponseView {
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
     }
+}
+
+impl ResponseView {
+    /// The body so far, as events for a stream, else as text.
+    fn render_live(&self, live: &LiveBody, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let banner = h_flex()
+            .gap_2()
+            .px_3()
+            .py_2()
+            .border_b_1()
+            .border_color(theme.border)
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .child(div().size(px(6.)).rounded_full().bg(theme.info))
+            .child(format!("Receiving… {} so far", format_bytes(live.size)));
+        let content = if sse::is_event_stream(&live.content_type) {
+            render_events(&sse::parse_events(&live.text), Some(&self.scroll), cx)
+        } else {
+            let end = live.text.floor_char_boundary(MAX_LIVE_TEXT);
+            div()
+                .id("live-body")
+                .track_scroll(&self.scroll)
+                .size_full()
+                .overflow_y_scroll()
+                .p_3()
+                .font_family(theme.mono_font_family.clone())
+                .text_xs()
+                .child(live.text[..end].to_owned())
+                .into_any_element()
+        };
+        v_flex().size_full().child(banner).child(div().flex_1().min_h_0().child(content)).into_any_element()
+    }
+}
+
+/// A stream's events as cards: number, name and id, then the data.
+fn render_events(events: &[SseEvent], scroll: Option<&ScrollHandle>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    if events.is_empty() {
+        return div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_sm()
+            .text_color(theme.muted_foreground)
+            .child("No events yet.")
+            .into_any_element();
+    }
+    let mono = theme.mono_font_family.clone();
+    let pill = |text: String, strong: bool| {
+        div()
+            .px_1p5()
+            .rounded_full()
+            .font_family(mono.clone())
+            .text_xs()
+            .bg(if strong { theme.accent } else { theme.muted })
+            .text_color(if strong { theme.foreground } else { theme.muted_foreground })
+            .child(text)
+    };
+    let shown = &events[..events.len().min(MAX_EVENTS)];
+    v_flex()
+        .id("sse-events")
+        .when_some(scroll, |el, s| el.track_scroll(s))
+        .size_full()
+        .overflow_y_scroll()
+        .children(shown.iter().enumerate().map(|(ix, event)| {
+            v_flex()
+                .gap_1p5()
+                .px_3()
+                .py_2()
+                .border_b_1()
+                .border_color(theme.border.opacity(0.7))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(pill(format!("#{}", ix + 1), false))
+                        .when_some(event.event.clone(), |el, name| el.child(pill(name, true)))
+                        .when_some(event.id.clone(), |el, id| {
+                            el.child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .text_xs()
+                                    .text_color(theme.muted_foreground)
+                                    .child(format!("id: {id}")),
+                            )
+                        }),
+                )
+                .child(div().font_family(mono.clone()).text_xs().child(sse::display_data(&event.data)))
+        }))
+        .when(events.len() > MAX_EVENTS, |el| {
+            el.child(
+                div()
+                    .p_3()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(format!("Showing the first {MAX_EVENTS} of {} events.", events.len())),
+            )
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

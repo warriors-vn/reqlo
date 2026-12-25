@@ -863,6 +863,9 @@ impl Workbench {
 
         let id = request.id.clone();
         let (flight, result) = self.transmit(&request, &prepared);
+        if let Some(live) = flight.live.clone() {
+            self.watch_live(id.clone(), live, window, cx);
+        }
         self.in_flight = Some((id.clone(), Some(flight)));
         self.editor.update(cx, |e, cx| e.set_sending(true, cx));
         self.response.update(cx, |r, cx| r.set_sending(true, cx));
@@ -926,6 +929,55 @@ impl Workbench {
                     true
                 })
         });
+    }
+
+    /// Shows the body of the send `live` belongs to as it arrives, while that
+    /// send is still the one in flight.
+    fn watch_live(
+        &self,
+        id: String,
+        live: std::sync::Arc<std::sync::Mutex<crate::net::Live>>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let mut seen = 0;
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(120)).await;
+                let going = this.update_in(cx, |this, _, cx| {
+                    let ours = this.in_flight.as_ref().is_some_and(|(rid, flight)| {
+                        rid == &id
+                            && flight
+                                .as_ref()
+                                .and_then(|f| f.live.as_ref())
+                                .is_some_and(|l| std::sync::Arc::ptr_eq(l, &live))
+                    });
+                    if !ours {
+                        return false;
+                    }
+                    if this.main != Main::Request(id.clone()) {
+                        // Shown again from the start when it's reopened.
+                        seen = 0;
+                        return true;
+                    }
+                    let live = live.lock().unwrap();
+                    if live.version != seen {
+                        seen = live.version;
+                        let view = crate::response_view::LiveBody {
+                            content_type: live.content_type.clone(),
+                            text: String::from_utf8_lossy(&live.body).into_owned(),
+                            size: live.size,
+                        };
+                        this.response.update(cx, |r, cx| r.set_live(view, cx));
+                    }
+                    true
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        })
+        .detach();
     }
 
     /// Sends the request, or has its mock answer instead.

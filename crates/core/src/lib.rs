@@ -20,6 +20,7 @@ pub mod resolve;
 pub mod runner;
 pub mod script;
 pub mod snippet;
+pub mod sse;
 pub mod template;
 pub mod ws;
 
