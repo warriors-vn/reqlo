@@ -16,7 +16,7 @@ use gpui_kit::component::{
 };
 use std::rc::Rc;
 
-use gpui_kit::assets::IconName as AssetIcon;
+use crate::assets::Ph;
 
 use gpui_kit::{prelude::*, *};
 use reqlo_core::check;
@@ -552,7 +552,7 @@ impl RequestEditor {
                 Button::new("timeout")
                     .small()
                     .map(|b| if ms > 0 { b.outline() } else { b.ghost() })
-                    .icon(Icon::new(AssetIcon::Timer))
+                    .icon(Icon::new(Ph::Timer))
                     .when_some(label.clone(), |b, l| b.label(l))
                     .tooltip(match label {
                         Some(l) => format!("Times out after {l}"),
@@ -580,7 +580,7 @@ impl RequestEditor {
         let follow = self.request.follows_redirects();
         Button::new("follow-redirects")
             .small()
-            .icon(Icon::new(AssetIcon::Route))
+            .icon(Icon::new(Ph::Route))
             .map(|b| if follow { b.ghost() } else { b.outline().label("No redirects") })
             .tooltip(if follow {
                 "Redirects are followed. Click to stop at the 3xx response instead."

@@ -222,7 +222,7 @@ impl Render for ResponseView {
             Button::new("save-response")
                 .small()
                 .ghost()
-                .icon(Icon::new(gpui_kit::assets::IconName::Download))
+                .icon(Icon::new(crate::assets::Ph::Download))
                 .tooltip(if r.truncated {
                     "Save the body to a file (only the part that was kept)"
                 } else {
