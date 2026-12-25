@@ -257,6 +257,26 @@ impl Store {
         Ok(())
     }
 
+    /// A workspace with everything in it, and the settings kept for it.
+    pub fn delete_workspace(&self, workspace_id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.conn
+            .execute("DELETE FROM docs WHERE workspace_id = ?1 OR (kind = 'workspace' AND id = ?1)", [workspace_id])?;
+        self.conn.execute("DELETE FROM settings WHERE key LIKE '%:' || ?1", [workspace_id])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Erases every workspace and setting but those named in `keep`.
+    pub fn reset(&self, keep: &[&str]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.conn.execute("DELETE FROM docs", [])?;
+        let keep = serde_json::to_string(keep)?;
+        self.conn.execute("DELETE FROM settings WHERE key NOT IN (SELECT value FROM json_each(?1))", [keep])?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
         Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
     }
@@ -408,6 +428,32 @@ mod tests {
         assert_eq!(data.workspace, ws);
         assert_eq!(data.requests, vec![r]);
         assert_eq!(store.setting("activeEnvironment").unwrap().as_deref(), Some("e1"));
+    }
+
+    #[test]
+    fn deletes_a_workspace_and_resets_everything() {
+        let store = Store::open_in_memory().unwrap();
+        let (ws, c, f, r) = sample();
+        store.put(&ws).unwrap();
+        store.put(&c).unwrap();
+        store.put(&f).unwrap();
+        store.put(&r).unwrap();
+        let other = Workspace { name: "Other".into(), ..Workspace::default() };
+        store.put(&other).unwrap();
+        store.set_setting(&format!("tabs:{}", ws.id), Some("x")).unwrap();
+        store.set_setting(&format!("tabs:{}", other.id), Some("y")).unwrap();
+        store.set_setting("theme", Some("dark")).unwrap();
+
+        store.delete_workspace(&ws.id).unwrap();
+        assert_eq!(store.workspaces().unwrap(), vec![other.clone()]);
+        assert!(store.get::<ApiRequest>(&r.id).unwrap().is_none());
+        assert!(store.setting(&format!("tabs:{}", ws.id)).unwrap().is_none());
+        assert_eq!(store.setting(&format!("tabs:{}", other.id)).unwrap().as_deref(), Some("y"));
+
+        store.reset(&["theme"]).unwrap();
+        assert!(store.workspaces().unwrap().is_empty());
+        assert!(store.setting(&format!("tabs:{}", other.id)).unwrap().is_none());
+        assert_eq!(store.setting("theme").unwrap().as_deref(), Some("dark"));
     }
 
     #[test]
