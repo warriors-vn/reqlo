@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use gpui_kit::assets::Assets;
 use gpui_kit::{AssetSource, Result, SharedString};
 
-gpui_kit::assets::icon_assets!(ExtraIcons, [Timer, Route]);
+gpui_kit::assets::icon_assets!(ExtraIcons, [Timer, Route, Download]);
 
 pub struct AppAssets;
 

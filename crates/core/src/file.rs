@@ -94,3 +94,80 @@ mod tests {
         assert_eq!(mime_for("archive"), "application/octet-stream");
     }
 }
+
+/// What to call a saved response body: the server's Content-Disposition
+/// filename when it gave one, else `response` with an extension from its
+/// Content-Type. Never a path: anything up to a slash is dropped.
+pub fn download_name(content_disposition: Option<&str>, content_type: &str) -> String {
+    content_disposition
+        .and_then(disposition_filename)
+        .map(|name| name.rsplit(['/', '\\']).next().unwrap_or_default().trim().to_owned())
+        .filter(|name| !name.is_empty() && name != "." && name != "..")
+        .unwrap_or_else(|| format!("response.{}", extension_for(content_type)))
+}
+
+fn disposition_filename(header: &str) -> Option<String> {
+    let param = |key: &str| {
+        header.split(';').map(str::trim).find_map(|part| {
+            let (k, v) = part.split_once('=')?;
+            k.trim().eq_ignore_ascii_case(key).then(|| v.trim())
+        })
+    };
+    // RFC 5987: charset'language'percent-encoded. A malformed escape falls
+    // back to the plain filename rather than failing the save.
+    let extended = param("filename*").and_then(|v| {
+        let (charset, rest) = v.split_once('\'')?;
+        let (_, encoded) = rest.split_once('\'')?;
+        let bytes: Vec<u8> = percent_encoding::percent_decode_str(encoded).collect();
+        if charset.eq_ignore_ascii_case("utf-8") {
+            String::from_utf8(bytes).ok()
+        } else {
+            Some(bytes.iter().map(|&b| b as char).collect())
+        }
+    });
+    extended.or_else(|| param("filename").map(|v| v.trim_matches('"').to_owned()))
+}
+
+fn extension_for(content_type: &str) -> &'static str {
+    let ct = content_type.split(';').next().unwrap_or_default().trim().to_ascii_lowercase();
+    match ct.as_str() {
+        t if t.contains("json") => "json",
+        t if t.contains("html") => "html",
+        t if t.contains("xml") && !t.contains("svg") => "xml",
+        "text/css" => "css",
+        "text/csv" => "csv",
+        "text/javascript" | "application/javascript" => "js",
+        "image/png" => "png",
+        "image/jpeg" | "image/jpg" => "jpg",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/svg+xml" => "svg",
+        "application/pdf" => "pdf",
+        "application/zip" => "zip",
+        t if t.starts_with("image/") => "img",
+        t if t.starts_with("text/") || t.is_empty() => "txt",
+        _ => "bin",
+    }
+}
+
+#[cfg(test)]
+mod download_tests {
+    use super::download_name;
+
+    #[test]
+    fn names_a_download() {
+        assert_eq!(download_name(None, "application/json; charset=utf-8"), "response.json");
+        assert_eq!(download_name(None, "image/png"), "response.png");
+        assert_eq!(download_name(None, "application/octet-stream"), "response.bin");
+        assert_eq!(download_name(None, ""), "response.txt");
+        assert_eq!(download_name(Some("attachment; filename=\"report.csv\""), "text/csv"), "report.csv");
+        assert_eq!(
+            download_name(Some("attachment; filename=\"a.txt\"; filename*=UTF-8''b%C3%A1o%20c%C3%A1o.pdf"), ""),
+            "báo cáo.pdf"
+        );
+        // A malformed escape uses the plain name; a path keeps only its last part.
+        assert_eq!(download_name(Some("attachment; filename*=UTF-8''bad%E0%A4%A; filename=ok.txt"), ""), "ok.txt");
+        assert_eq!(download_name(Some("attachment; filename=\"../../etc/passwd\""), ""), "passwd");
+        assert_eq!(download_name(Some("attachment; filename=\"..\""), "text/plain"), "response.txt");
+    }
+}

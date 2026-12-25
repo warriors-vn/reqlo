@@ -1,10 +1,11 @@
 //! The last response: status line, body and headers.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Editor, EditorState, Search},
+    notification::Notification,
     spinner::Spinner,
     tab::{Tab, TabBar},
     v_flex,
@@ -28,6 +29,28 @@ impl ResponseView {
         } else {
             self.open_search(window, cx);
         }
+    }
+
+    /// Writes the body as received, not as shown, to a file the user picks.
+    fn save_to_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = &self.response else { return };
+        let disposition =
+            r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-disposition")).map(|(_, v)| v.as_str());
+        let name = reqlo_core::file::download_name(disposition, r.content_type());
+        let body = r.body.clone();
+        let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let dir = [dir.join("Downloads"), dir].into_iter().find(|d| d.is_dir()).unwrap_or_default();
+        let target = crate::files::save_path(&dir, &name, cx);
+        cx.spawn_in(window, async move |_, cx| {
+            let Some(path) = target.await else { return };
+            let result = std::fs::write(&path, body);
+            let _ = cx.update(|window, cx| match result {
+                Ok(()) => window
+                    .push_notification(Notification::success(format!("Saved the response to {}.", path.display())), cx),
+                Err(e) => window.push_notification(Notification::error(format!("Couldn't save the response: {e}")), cx),
+            });
+        })
+        .detach();
     }
 
     fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -195,6 +218,18 @@ impl Render for ResponseView {
                 .tooltip("Find in response (Ctrl+F)")
                 .on_click(cx.listener(|this, _, window, cx| this.find(window, cx)))
         });
+        let download = (r.error.is_none() && r.status > 0).then(|| {
+            Button::new("save-response")
+                .small()
+                .ghost()
+                .icon(Icon::new(gpui_kit::assets::IconName::Download))
+                .tooltip(if r.truncated {
+                    "Save the body to a file (only the part that was kept)"
+                } else {
+                    "Save the body to a file"
+                })
+                .on_click(cx.listener(|this, _, window, cx| this.save_to_file(window, cx)))
+        });
         let save_mock = (self.mockable && !r.mocked).then(|| {
             let problem = mock_problem(r);
             Button::new("save-as-mock")
@@ -238,7 +273,7 @@ impl Render for ResponseView {
             .size_full()
             .child(
                 h_flex().justify_between().border_b_1().border_color(theme.border).child(status_line).child(
-                    h_flex().gap_2().px_3().children(find).children(save_mock).child(
+                    h_flex().gap_2().px_3().children(find).children(download).children(save_mock).child(
                         TabBar::new("response-tabs")
                             .small()
                             .selected_index(self.tab)
