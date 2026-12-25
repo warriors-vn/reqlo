@@ -2,11 +2,11 @@ import { cn } from "@/lib/utils";
 import type { HttpMethod, RequestProtocol } from "@/services/db";
 
 const COLOR: Record<HttpMethod, string> = {
-  GET: "text-[var(--method-get)]",
-  POST: "text-[var(--method-post)]",
-  PUT: "text-[var(--method-put)]",
-  PATCH: "text-[var(--method-patch)]",
-  DELETE: "text-[var(--method-delete)]",
+  GET: "text-method-get",
+  POST: "text-method-post",
+  PUT: "text-method-put",
+  PATCH: "text-method-patch",
+  DELETE: "text-method-delete",
   HEAD: "text-muted-foreground",
   OPTIONS: "text-muted-foreground",
 };

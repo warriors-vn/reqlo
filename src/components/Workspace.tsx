@@ -427,7 +427,7 @@ function EmptyState() {
       animate={{ opacity: 1 }}
       className="flex flex-1 flex-col items-center justify-center gap-6 text-center"
     >
-      <div className="grid h-14 w-14 place-items-center rounded-2xl bg-primary/10 text-2xl font-bold text-primary">
+      <div className="grid h-12 w-12 place-items-center rounded-xl bg-primary/10 text-xl font-bold text-primary">
         R
       </div>
       <div>

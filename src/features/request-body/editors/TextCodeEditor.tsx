@@ -38,7 +38,7 @@ export function TextCodeEditor({
   const validationTone = useMemo(() => {
     switch (validation?.tone) {
       case "success":
-        return "text-[var(--status-success)] bg-[color-mix(in_oklab,var(--status-success)_10%,transparent)]";
+        return "text-status-success bg-status-success/10";
       case "error":
         return "text-destructive bg-destructive/10";
       default:

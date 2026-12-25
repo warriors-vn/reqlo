@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/surface";
 import { Check, Globe, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { Environment, KV } from "@/services/db";
@@ -35,7 +36,7 @@ export function EnvironmentList({
   const globalsEnabledCount = globals.filter((item) => item.enabled && item.key.trim()).length;
 
   return (
-    <aside className="space-y-4 rounded-xl border border-border/80 bg-background/55 p-4">
+    <aside className="space-y-4 rounded-xl border border-border/80 bg-background/60 p-4">
       <div className="flex items-center justify-between gap-3">
         <div>
           <div className="text-sm font-semibold tracking-tight">Workspace environments</div>
@@ -43,7 +44,7 @@ export function EnvironmentList({
             {environments.length} total · {activeEnvId ? "1 active" : "No active env"}
           </div>
         </div>
-        <div className="grid h-9 w-9 place-items-center rounded-xl bg-primary/10 text-primary">
+        <div className="grid h-8 w-8 place-items-center rounded-lg bg-primary/10 text-primary">
           <Globe className="h-4 w-4" />
         </div>
       </div>
@@ -52,19 +53,20 @@ export function EnvironmentList({
         <button
           type="button"
           onClick={onSelectGlobals}
+          aria-pressed={viewingGlobals}
           className={cn(
-            "flex w-full items-center gap-2 rounded-xl border p-2 text-left transition",
+            "flex w-full items-center gap-2 rounded-lg border p-2 text-left transition-colors focus-ring",
             viewingGlobals
-              ? "border-primary/25 bg-primary/8"
-              : "border-border/70 bg-background/60 hover:border-foreground/10 hover:bg-accent/20",
+              ? "border-primary/30 bg-primary/10"
+              : "border-border/70 bg-background/60 hover:border-foreground/15 hover:bg-accent/40",
           )}
         >
-          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
             <Globe className="h-3.5 w-3.5" />
           </div>
-          <div className="min-w-0 flex-1 rounded-xl px-1 py-1">
-            <div className="truncate text-sm font-medium tracking-tight">Globals</div>
-            <div className="mt-1 text-2xs text-muted-foreground">
+          <div className="min-w-0 flex-1 px-1 py-0.5">
+            <div className="truncate text-xs font-medium tracking-tight">Globals</div>
+            <div className="mt-0.5 text-2xs text-muted-foreground">
               {globalsEnabledCount} enabled variable{globalsEnabledCount === 1 ? "" : "s"} · always
               active
             </div>
@@ -81,36 +83,32 @@ export function EnvironmentList({
             <div
               key={environment.id}
               className={cn(
-                "flex items-center gap-2 rounded-xl border p-2 transition",
+                "flex items-center gap-2 rounded-lg border p-1.5 transition-colors",
                 selected
-                  ? "border-primary/25 bg-primary/8"
-                  : "border-border/70 bg-background/60 hover:border-foreground/10 hover:bg-accent/20",
+                  ? "border-primary/30 bg-primary/10"
+                  : "border-border/70 bg-background/60 hover:border-foreground/15 hover:bg-accent/40",
               )}
             >
               <button
                 type="button"
                 onClick={() => onSelectEnvironment(environment.id)}
-                className="min-w-0 flex-1 rounded-xl px-2 py-2 text-left"
+                aria-pressed={selected}
+                className="min-w-0 flex-1 rounded-md px-2 py-1.5 text-left focus-ring"
               >
-                <div className="truncate text-sm font-medium tracking-tight">
+                <div className="truncate text-xs font-medium tracking-tight">
                   {environment.name}
                 </div>
-                <div className="mt-1 text-2xs text-muted-foreground">
+                <div className="mt-0.5 text-2xs text-muted-foreground">
                   {enabledCount} enabled variable{enabledCount === 1 ? "" : "s"}
                 </div>
               </button>
               <button
                 type="button"
                 onClick={() => onSetActive(environment.id)}
-                className={cn(
-                  "inline-flex h-9 items-center gap-1 rounded-xl border px-2.5 text-2xs font-medium transition",
-                  active
-                    ? "border-primary/20 bg-primary/10 text-primary"
-                    : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
+                className={buttonVariants({ variant: active ? "soft" : "outline", size: "xs" })}
                 title={active ? "Active environment" : "Set active environment"}
               >
-                {active ? <Check className="h-3.5 w-3.5" /> : null}
+                {active ? <Check /> : null}
                 {active ? "Active" : "Use"}
               </button>
             </div>
@@ -118,14 +116,14 @@ export function EnvironmentList({
         })}
 
         {environments.length === 0 && (
-          <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-8 text-center text-2xs leading-5 text-muted-foreground">
+          <EmptyState>
             No environments yet. Create one to start resolving templates like {"{{BASE_URL}}"}.
-          </div>
+          </EmptyState>
         )}
       </div>
 
-      <div className="rounded-xl border border-dashed border-border bg-background/65 p-3">
-        <div className="text-2xs font-medium uppercase tracking-wider text-muted-foreground">
+      <div className="rounded-lg border border-border/60 bg-muted/30 p-3">
+        <div className="text-3xs font-medium uppercase tracking-wider text-muted-foreground">
           New environment
         </div>
         <input
@@ -142,7 +140,7 @@ export function EnvironmentList({
           className={cn(fieldVariants(), "mt-2")}
         />
         <button type="button" onClick={onCreate} className={cn(buttonVariants(), "mt-2 w-full")}>
-          <Plus className="h-3.5 w-3.5" /> Create environment
+          <Plus /> Create environment
         </button>
         <p className="mt-2 text-2xs leading-5 text-muted-foreground">
           Variables resolve in URLs, auth, headers, query params, request bodies, and code snippets.

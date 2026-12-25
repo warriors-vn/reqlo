@@ -1,7 +1,8 @@
+import { EmptyState } from "@/components/ui/surface";
 import { Check, CopyPlus, Globe, Trash2 } from "lucide-react";
 import { KeyValueGrid } from "@/features/request-body/components/KeyValueGrid";
 import type { Environment, KV } from "@/services/db";
-import { fieldVariants } from "@/components/ui/field-variants";
+import { fieldLabelClass, fieldVariants } from "@/components/ui/field-variants";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { cn } from "@/lib/utils";
 
@@ -48,9 +49,9 @@ export function VariablesPanel({
   if (viewingGlobals) {
     return (
       <>
-        <div className="rounded-xl border border-border/80 bg-background/70 p-4">
+        <div className="rounded-xl border border-border/80 bg-background/60 p-4">
           <div className="flex items-center gap-2">
-            <div className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
               <Globe className="h-4 w-4" />
             </div>
             <div>
@@ -63,7 +64,7 @@ export function VariablesPanel({
           </div>
         </div>
 
-        <div className="rounded-xl border border-border/80 bg-background/70 p-4">
+        <div className="rounded-xl border border-border/80 bg-background/60 p-4">
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-sm font-semibold tracking-tight">Variables</div>
@@ -71,7 +72,7 @@ export function VariablesPanel({
                 Available to every environment via template expressions like {"{{API_VERSION}}"}.
               </div>
             </div>
-            <span className="rounded-full bg-muted px-2.5 py-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <span className="rounded-full bg-muted px-2 py-0.5 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
               {`${globals.filter((item) => item.enabled && item.key.trim()).length} active`}
             </span>
           </div>
@@ -90,31 +91,35 @@ export function VariablesPanel({
 
   if (!selectedEnvironment) {
     return (
-      <div className="rounded-xl border border-dashed border-border bg-background/55 px-6 py-14 text-center">
-        <div className="text-lg font-semibold tracking-tight">No environment selected</div>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Create an environment on the left to start managing variables and switching context.
-        </p>
-      </div>
+      <EmptyState title="No environment selected" className="py-14">
+        Create an environment on the left to start managing variables and switching context.
+      </EmptyState>
     );
   }
 
   return (
     <>
-      <div className="rounded-xl border border-border/80 bg-background/70 p-4">
+      <div className="rounded-xl border border-border/80 bg-background/60 p-4">
         <div className="flex flex-col gap-4 xl:flex-row xl:items-start xl:justify-between">
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded-full bg-muted px-2.5 py-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+              <span
+                className={cn(
+                  "rounded-full px-2 py-0.5 text-3xs font-medium uppercase tracking-wider",
+                  selectedEnvironment.id === activeEnvId
+                    ? "bg-primary/10 text-primary"
+                    : "bg-muted text-muted-foreground",
+                )}
+              >
                 {selectedEnvironment.id === activeEnvId ? "Active" : "Inactive"}
               </span>
-              <span className="rounded-full bg-background px-2.5 py-1 text-3xs font-medium text-muted-foreground">
+              <span className="rounded-full border border-border/70 px-2 py-0.5 text-3xs font-medium text-muted-foreground">
                 {selectedEnvironment.variables.length} variable
                 {selectedEnvironment.variables.length === 1 ? "" : "s"}
               </span>
             </div>
             <label className="block space-y-1.5">
-              <span className="text-2xs font-medium text-muted-foreground">Environment name</span>
+              <span className={fieldLabelClass}>Environment name</span>
               <input
                 value={nameDraft}
                 onChange={(event) => onNameDraftChange(event.target.value)}
@@ -139,7 +144,7 @@ export function VariablesPanel({
                 onClick={() => onSetActive(selectedEnvironment.id)}
                 className={buttonVariants({ variant: "soft" })}
               >
-                <Check className="h-3.5 w-3.5" /> Set active
+                <Check /> Set active
               </button>
             )}
             <button
@@ -147,7 +152,7 @@ export function VariablesPanel({
               onClick={onDuplicate}
               className={buttonVariants({ variant: "outline" })}
             >
-              <CopyPlus className="h-3.5 w-3.5" /> Duplicate
+              <CopyPlus /> Duplicate
             </button>
             {deleteArmId === selectedEnvironment.id ? (
               <>
@@ -163,26 +168,23 @@ export function VariablesPanel({
                   onClick={onConfirmDelete}
                   className={buttonVariants({ variant: "destructive-soft" })}
                 >
-                  <Trash2 className="h-3.5 w-3.5" /> Confirm delete
+                  <Trash2 /> Confirm delete
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => onArmDelete(selectedEnvironment.id)}
-                className={cn(
-                  buttonVariants({ variant: "outline" }),
-                  "hover:bg-destructive/10 hover:text-destructive",
-                )}
+                className={buttonVariants({ variant: "ghost-destructive" })}
               >
-                <Trash2 className="h-3.5 w-3.5" /> Delete
+                <Trash2 /> Delete
               </button>
             )}
           </div>
         </div>
       </div>
 
-      <div className="rounded-xl border border-border/80 bg-background/70 p-4">
+      <div className="rounded-xl border border-border/80 bg-background/60 p-4">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold tracking-tight">Variables</div>
@@ -190,7 +192,7 @@ export function VariablesPanel({
               Enabled keys are available to template expressions like {"{{API_TOKEN}}"}.
             </div>
           </div>
-          <span className="rounded-full bg-muted px-2.5 py-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+          <span className="rounded-full bg-muted px-2 py-0.5 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
             {`${selectedEnvironment.variables.filter((item) => item.enabled && item.key.trim()).length} active`}
           </span>
         </div>
