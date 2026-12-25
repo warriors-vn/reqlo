@@ -3,6 +3,7 @@
 
 pub mod keys;
 mod palette;
+mod preview;
 mod run;
 mod settings;
 mod tabs;
@@ -76,6 +77,8 @@ pub struct Workbench {
     last_run_target: Option<Main>,
     /// The requests open as tabs, in order.
     tabs: Vec<String>,
+    /// The request opened last, previewed on the variables pages.
+    last_request: Option<String>,
     /// Holds focus when no field does, so shortcuts still reach the
     /// workbench.
     focus: FocusHandle,
@@ -176,6 +179,7 @@ impl Workbench {
             run_flight: None,
             last_run_target: None,
             tabs: Vec::new(),
+            last_request: None,
             focus: cx.focus_handle(),
             appearance: settings::Appearance::System,
             in_flight: None,
@@ -311,6 +315,7 @@ impl Workbench {
             Main::Request(id) => {
                 let Some(request) = self.request(id).cloned() else { return };
                 self.add_tab(id);
+                self.last_request = Some(id.clone());
                 let ancestors = self.ancestors_of(&request);
                 let auth_from = inherit::resolve_auth(&request.auth, &ancestors).1;
                 self.editor.update(cx, |e, cx| e.load(&request, ancestors.contributions(), auth_from, window, cx));
@@ -2023,6 +2028,7 @@ impl Workbench {
                     .child(section("Auth"))
                     .child(self.default_auth.clone())
             })
+            .when(!container, |el| el.child(section("Request preview")).child(self.render_request_preview(cx)))
             .into_any_element()
     }
 }
