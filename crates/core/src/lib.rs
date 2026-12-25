@@ -2,6 +2,7 @@
 //! variables, inheritance and turning a saved request into wire bytes.
 
 pub mod check;
+pub mod compare;
 pub mod curl;
 pub mod export;
 pub mod file;

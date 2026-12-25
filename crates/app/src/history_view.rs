@@ -1,10 +1,12 @@
 //! Past executions: a searchable list grouped by day on the left, the chosen
 //! entry's request and saved response on the right.
 
+mod compare;
+
 use std::time::Duration;
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -39,6 +41,9 @@ pub struct HistoryView {
     query: Entity<InputState>,
     response: Entity<ResponseView>,
     confirm_clear: bool,
+    /// Picking two entries to compare instead of one to look at.
+    comparing: bool,
+    picked: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -86,6 +91,8 @@ impl HistoryView {
             query,
             response,
             confirm_clear: false,
+            comparing: false,
+            picked: Vec::new(),
             _subscriptions: subs,
         }
     }
@@ -94,6 +101,7 @@ impl HistoryView {
     pub fn set_entries(&mut self, entries: Vec<HistoryEntry>, window: &mut Window, cx: &mut Context<Self>) {
         self.entries = entries;
         self.confirm_clear = false;
+        self.picked.retain(|id| self.entries.iter().any(|e| &e.id == id));
         let keep = self.selected.clone().filter(|id| self.entries.iter().any(|e| &e.id == id));
         match keep {
             Some(id) => self.select(Some(id), window, cx),
@@ -126,9 +134,36 @@ impl HistoryView {
         cx.notify();
     }
 
+    /// Picks an entry for the comparison, or drops it; a third pick replaces
+    /// the earliest.
+    fn toggle_pick(&mut self, id: String, cx: &mut Context<Self>) {
+        if let Some(ix) = self.picked.iter().position(|p| *p == id) {
+            self.picked.remove(ix);
+        } else {
+            if self.picked.len() == 2 {
+                self.picked.remove(0);
+            }
+            self.picked.push(id);
+        }
+        cx.notify();
+    }
+
+    fn toggle_compare(&mut self, cx: &mut Context<Self>) {
+        self.comparing = !self.comparing;
+        self.picked.clear();
+        if self.comparing
+            && let Some(id) = self.selected.clone()
+        {
+            self.picked.push(id);
+        }
+        cx.notify();
+    }
+
     fn row(&self, entry: &HistoryEntry, now: Millis, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let selected = self.selected.as_deref() == Some(entry.id.as_str());
+        let pick = self.picked.iter().position(|p| *p == entry.id);
+        let selected =
+            if self.comparing { pick.is_some() } else { self.selected.as_deref() == Some(entry.id.as_str()) };
         let id = entry.id.clone();
         let name = if entry.request_name.trim().is_empty() { "Untitled request" } else { entry.request_name.as_str() };
         let url = entry.resolved_url.as_deref().unwrap_or(&entry.url).to_owned();
@@ -146,6 +181,26 @@ impl HistoryView {
             .cursor_pointer()
             .when(selected, |el| el.bg(theme.accent).text_color(theme.accent_foreground))
             .when(!selected, |el| el.hover(|s| s.bg(theme.accent.opacity(0.5))))
+            .when(self.comparing, |el| {
+                el.child(
+                    div()
+                        .size(px(18.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .border_1()
+                        .map(|d| match pick {
+                            Some(_) => d
+                                .bg(theme.primary)
+                                .border_color(theme.primary)
+                                .text_color(theme.primary_foreground)
+                                .child(Icon::new(IconName::Check).xsmall()),
+                            None => d.border_color(theme.border),
+                        }),
+                )
+            })
             .child(
                 div()
                     .w(px(52.))
@@ -170,7 +225,13 @@ impl HistoryView {
                     .child(status.font_weight(FontWeight::SEMIBOLD))
                     .child(div().text_color(muted).child(history::relative_time(entry.executed_at, now))),
             )
-            .on_click(cx.listener(move |this, _, window, cx| this.select(Some(id.clone()), window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.comparing {
+                    this.toggle_pick(id.clone(), cx);
+                } else {
+                    this.select(Some(id.clone()), window, cx);
+                }
+            }))
             .into_any_element()
     }
 
@@ -218,7 +279,7 @@ impl HistoryView {
                     .child(Input::new(&self.query).small().id("history-search").cleanable(true))
                     .child(
                         h_flex()
-                            .justify_between()
+                            .gap_1()
                             .child(
                                 TabBar::new("history-status")
                                     .segmented()
@@ -230,6 +291,21 @@ impl HistoryView {
                                         this.select_first_visible(window, cx);
                                     })),
                             )
+                            .child(div().flex_1())
+                            .when(self.entries.len() > 1, |el| {
+                                el.child(
+                                    Button::new("history-compare-toggle")
+                                        .xsmall()
+                                        .map(|b| if self.comparing { b.primary() } else { b.ghost() })
+                                        .label(if self.comparing {
+                                            format!("Done ({}/2)", self.picked.len())
+                                        } else {
+                                            "Compare".into()
+                                        })
+                                        .tooltip("Pick two executions to see what changed")
+                                        .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
+                                )
+                            })
                             .when(!self.entries.is_empty(), |el| {
                                 el.child(
                                     Button::new("history-clear")
@@ -273,6 +349,24 @@ impl HistoryView {
     fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
+        if self.comparing {
+            let find = |id: &String| self.entries.iter().find(|e| &e.id == id);
+            if let [a, b] = self.picked.as_slice()
+                && let (Some(a), Some(b)) = (find(a), find(b))
+            {
+                let (older, newer) = if a.executed_at <= b.executed_at { (a, b) } else { (b, a) };
+                return compare::render(older, newer, cx);
+            }
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(muted)
+                .child(format!("Pick two executions to compare ({}/2).", self.picked.len()))
+                .into_any_element();
+        }
         let Some(entry) = self.selected.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id)) else {
             return div()
                 .size_full()
