@@ -1,0 +1,195 @@
+# Builds Reqlo for Linux, Windows and macOS when a version tag is pushed, and
+# publishes a GitHub release with checksums, signatures and generated notes.
+# A tag containing "-" (v2.0.0-beta.1) becomes a pre-release.
+name: Build
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: amd64, target: x86_64-unknown-linux-gnu, runner: ubuntu-22.04 }
+          - { arch: arm64, target: aarch64-unknown-linux-gnu, runner: ubuntu-22.04-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            clang mold pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libwayland-dev libfontconfig-dev libfreetype-dev libx11-dev \
+            libx11-xcb-dev libxcb1-dev libvulkan-dev libasound2-dev \
+            libglib2.0-dev libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - run: cargo build --release --locked -p reqlo --target ${{ matrix.target }}
+
+      - name: Package
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || VERSION="0.0.0-dev"
+          export VERSION
+          mkdir -p dist
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          for fmt in deb rpm; do
+            "$(go env GOPATH)/bin/nfpm" package --config crates/app/resources/nfpm.yaml --packager $fmt --target dist/
+          done
+          stage="reqlo-linux-$ARCH"
+          mkdir -p "$stage"
+          cp "target/$TARGET/release/reqlo" crates/app/resources/reqlo.desktop "$stage/"
+          cp crates/app/resources/icon.png "$stage/reqlo.png"
+          tar -czf "dist/$stage.tar.gz" "$stage"
+          ls -l dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: x64, target: x86_64-pc-windows-msvc, runner: windows-latest }
+          - { arch: arm64, target: aarch64-pc-windows-msvc, runner: windows-11-arm }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - run: cargo build --release --locked -p reqlo --target ${{ matrix.target }}
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Compress-Archive -Path "target/${{ matrix.target }}/release/reqlo.exe" -DestinationPath "dist/reqlo-windows-${{ matrix.arch }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: windows-${{ matrix.arch }}
+          path: dist/*
+
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { arch: arm64, target: aarch64-apple-darwin, runner: macos-latest }
+          - { arch: x64, target: x86_64-apple-darwin, runner: macos-13 }
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - run: cargo build --release --locked -p reqlo --target ${{ matrix.target }}
+
+      - name: Bundle Reqlo.app
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          [[ "$GITHUB_REF_TYPE" == tag ]] || VERSION="0.0.0"
+          app=Reqlo.app/Contents
+          mkdir -p "$app/MacOS" "$app/Resources" dist
+          cp "target/${{ matrix.target }}/release/reqlo" "$app/MacOS/reqlo"
+          cp crates/app/resources/icon.icns "$app/Resources/icon.icns"
+          sed "s/@VERSION@/${VERSION%%-*}/g" crates/app/resources/Info.plist > "$app/Info.plist"
+          # Ad-hoc signature so Apple silicon will launch it; not notarized.
+          codesign --force --deep --sign - Reqlo.app
+          ditto -c -k --keepParent Reqlo.app "dist/reqlo-macos-${{ matrix.arch }}.zip"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: macos-${{ matrix.arch }}
+          path: dist/*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v7
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Checksums and signatures
+        env:
+          SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+        run: |
+          cd dist
+          if [[ -n "$SIGNING_KEY" ]]; then
+            printf '%s\n' "$SIGNING_KEY" > /tmp/signing.pem
+            for f in *; do
+              openssl pkeyutl -sign -inkey /tmp/signing.pem -rawin -in "$f" -out "$f.sig"
+            done
+            rm /tmp/signing.pem
+          else
+            echo "::warning::RELEASE_SIGNING_KEY is not set; artifacts are not signed."
+          fi
+          sha256sum * > SHA256SUMS
+          cat SHA256SUMS
+
+      - uses: actions/attest-build-provenance@v3
+        with:
+          subject-path: dist/*
+
+      - name: Release notes
+        uses: orhun/git-cliff-action@v4
+        with:
+          config: cliff.toml
+          args: --latest --strip header
+        env:
+          OUTPUT: RELEASE_NOTES.md
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          body_path: RELEASE_NOTES.md
+          prerelease: ${{ contains(github.ref_name, '-') }}

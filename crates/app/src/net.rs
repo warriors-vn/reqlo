@@ -1,0 +1,113 @@
+//! Runs requests on a tokio runtime beside GPUI's executor: reqwest needs
+//! tokio, GPUI awaits the result through a oneshot channel.
+
+use std::time::{Duration, Instant};
+
+use futures_channel::oneshot;
+use reqlo_core::Prepared;
+use reqlo_http::{HttpClient, OutgoingRequest};
+
+/// The most body kept in memory for display; the rest is counted, not kept.
+pub const MAX_BODY: usize = 50 * 1024 * 1024;
+
+#[derive(Debug, Clone, Default)]
+pub struct Response {
+    pub status: u16,
+    pub status_text: String,
+    pub headers: Vec<(String, String)>,
+    pub url: String,
+    pub body: Vec<u8>,
+    pub size: usize,
+    pub truncated: bool,
+    pub duration: Duration,
+    pub error: Option<String>,
+}
+
+impl Response {
+    pub fn content_type(&self) -> &str {
+        self.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str()).unwrap_or("")
+    }
+
+    pub fn is_ok(&self) -> bool {
+        self.error.is_none() && (200..400).contains(&self.status)
+    }
+}
+
+pub struct Net {
+    runtime: tokio::runtime::Runtime,
+    client: HttpClient,
+}
+
+pub struct InFlight {
+    abort: tokio::task::AbortHandle,
+}
+
+impl InFlight {
+    pub fn cancel(&self) {
+        self.abort.abort();
+    }
+}
+
+impl Net {
+    pub fn new() -> Self {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("reqlo-net")
+            .enable_all()
+            .build()
+            .expect("start the network runtime");
+        let client = HttpClient::new(&format!("Reqlo/{}", env!("CARGO_PKG_VERSION"))).expect("build the HTTP client");
+        Self { runtime, client }
+    }
+
+    /// Starts the request; the receiver yields its response (or is dropped if
+    /// the request is cancelled).
+    pub fn send(&self, prepared: Prepared) -> (InFlight, oneshot::Receiver<Response>) {
+        let (tx, rx) = oneshot::channel();
+        let client = self.client.clone();
+        let task = self.runtime.spawn(async move {
+            let started = Instant::now();
+            let mut response = Response::default();
+            let request = OutgoingRequest {
+                url: prepared.url,
+                method: prepared.method.as_str().to_owned(),
+                headers: prepared.headers,
+                body: prepared.body,
+                follow_redirects: prepared.follow_redirects,
+            };
+            let mut head = None;
+            let mut body = Vec::new();
+            let mut size = 0usize;
+            let send = client.send(
+                request,
+                |h| head = Some(h),
+                |chunk| {
+                    size += chunk.len();
+                    let room = MAX_BODY.saturating_sub(body.len());
+                    body.extend_from_slice(&chunk[..chunk.len().min(room)]);
+                },
+            );
+            let outcome = if prepared.timeout_ms > 0 {
+                match tokio::time::timeout(Duration::from_millis(prepared.timeout_ms), send).await {
+                    Ok(r) => r.map_err(|e| e.to_string()),
+                    Err(_) => Err(format!("The request timed out after {} ms.", prepared.timeout_ms)),
+                }
+            } else {
+                send.await.map_err(|e| e.to_string())
+            };
+            if let Some(h) = head {
+                response.status = h.status;
+                response.status_text = h.status_text;
+                response.headers = h.headers;
+                response.url = h.url;
+            }
+            response.error = outcome.err();
+            response.truncated = size > body.len();
+            response.size = size;
+            response.body = body;
+            response.duration = started.elapsed();
+            let _ = tx.send(response);
+        });
+        (InFlight { abort: task.abort_handle() }, rx)
+    }
+}

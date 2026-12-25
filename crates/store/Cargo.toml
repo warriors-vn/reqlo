@@ -1,0 +1,16 @@
+[package]
+name = "reqlo-store"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+dirs = "7.0.0"
+reqlo-core = { version = "1.6.0", path = "../core" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde = "1.0.230"
+serde_json = "1.0.157"
+
+[dev-dependencies]
+tempfile = "3.27.0"

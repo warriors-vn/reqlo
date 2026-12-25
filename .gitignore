@@ -38,3 +38,6 @@ coverage/
 *.njsproj
 *.sln
 *.sw?
+
+# Rust
+/target/

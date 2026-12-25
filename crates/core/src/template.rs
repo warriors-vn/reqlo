@@ -1,0 +1,176 @@
+//! `{{variable}}` substitution and URL clean-up, as in the web build's
+//! request-resolver.ts.
+
+use std::collections::{BTreeSet, HashMap};
+
+use crate::model::Kv;
+
+/// Variable name → value, later sources winning.
+pub type VarMap = HashMap<String, String>;
+
+/// Builds the variable map from lists given least specific first (globals,
+/// collection, folders, environment): a later row replaces an earlier one.
+/// Disabled and keyless rows are skipped.
+pub fn var_map<'a>(lists: impl IntoIterator<Item = &'a [Kv]>) -> VarMap {
+    let mut map = VarMap::new();
+    for list in lists {
+        for kv in list {
+            if kv.enabled && !kv.key.is_empty() {
+                map.insert(kv.key.clone(), kv.value.clone());
+            }
+        }
+    }
+    map
+}
+
+fn is_name_char(c: char) -> bool {
+    c.is_alphanumeric() || c == '_' || c == '.' || c == '-'
+}
+
+/// Finds each `{{ name }}` in `input`: (start, end, name).
+fn placeholders(input: &str) -> Vec<(usize, usize, &str)> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    while let Some(open) = input[from..].find("{{").map(|i| i + from) {
+        let Some(close) = input[open + 2..].find("}}").map(|i| i + open + 2) else { break };
+        let name = input[open + 2..close].trim();
+        if !name.is_empty() && name.chars().all(is_name_char) {
+            found.push((open, close + 2, name));
+            from = close + 2;
+        } else {
+            from = open + 2;
+        }
+    }
+    found
+}
+
+/// Every variable name referenced in `input`.
+pub fn referenced_names(input: &str) -> Vec<String> {
+    placeholders(input).into_iter().map(|(_, _, name)| name.to_owned()).collect()
+}
+
+/// Substitutes `{{VAR}}`. A variable with no value becomes an empty string
+/// (half-substituted output would be worse) and its name goes into `misses`,
+/// so the UI can say which ones silently vanished.
+pub fn resolve(input: &str, vars: &VarMap, misses: &mut BTreeSet<String>) -> String {
+    let spots = placeholders(input);
+    if spots.is_empty() {
+        return input.to_owned();
+    }
+    let mut out = String::with_capacity(input.len());
+    let mut last = 0;
+    for (start, end, name) in spots {
+        out.push_str(&input[last..start]);
+        match vars.get(name) {
+            Some(value) => out.push_str(value),
+            None => {
+                misses.insert(name.to_owned());
+            }
+        }
+        last = end;
+    }
+    out.push_str(&input[last..]);
+    out
+}
+
+fn has_scheme(url: &str) -> bool {
+    let Some(i) = url.find("://") else { return false };
+    let scheme = &url[..i];
+    let mut chars = scheme.chars();
+    chars.next().is_some_and(|c| c.is_ascii_alphabetic())
+        && chars.all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-' | '_'))
+}
+
+fn is_loopback(host: &str) -> bool {
+    let name = match host.rsplit_once(':') {
+        Some((name, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => name,
+        _ => host,
+    };
+    matches!(name.to_ascii_lowercase().as_str(), "localhost" | "127.0.0.1" | "0.0.0.0" | "[::1]")
+}
+
+/// Adds a scheme to a bare host, as Postman and Insomnia do: http for
+/// loopback (a local dev server rarely speaks TLS), https for anything with a
+/// dot. Requires "://" for an existing scheme, so `localhost:8080` isn't read
+/// as scheme "localhost".
+pub fn normalize_url(url: &str) -> String {
+    let trimmed = url.trim();
+    if trimmed.is_empty() || has_scheme(trimmed) || trimmed.starts_with('/') {
+        return trimmed.to_owned();
+    }
+    let host = trimmed.split(['/', '?', '#']).next().unwrap_or("");
+    if is_loopback(host) {
+        format!("http://{trimmed}")
+    } else if host.contains('.') {
+        format!("https://{trimmed}")
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// Variables whose absence left the URL without a host: `{{baseUrl}}/users`
+/// with no `baseUrl` is just `/users`, which has nowhere to go.
+pub fn missing_host_variables(template_url: &str, resolved_url: &str, unresolved: &BTreeSet<String>) -> Vec<String> {
+    if unresolved.is_empty() || has_scheme(resolved_url) {
+        return Vec::new();
+    }
+    let in_url: BTreeSet<String> = referenced_names(template_url).into_iter().collect();
+    unresolved.iter().filter(|name| in_url.contains(*name)).cloned().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn vars(pairs: &[(&str, &str)]) -> VarMap {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    #[test]
+    fn substitutes_and_records_misses() {
+        let mut misses = BTreeSet::new();
+        let out = resolve(
+            "{{base}}/users/{{ id }}?t={{token}}",
+            &vars(&[("base", "https://x.io"), ("id", "7")]),
+            &mut misses,
+        );
+        assert_eq!(out, "https://x.io/users/7?t=");
+        assert_eq!(misses.into_iter().collect::<Vec<_>>(), ["token"]);
+    }
+
+    #[test]
+    fn leaves_things_that_are_not_placeholders() {
+        let mut misses = BTreeSet::new();
+        assert_eq!(resolve("{{ }} {{a b}} {x} {{", &VarMap::new(), &mut misses), "{{ }} {{a b}} {x} {{");
+        assert!(misses.is_empty());
+        assert_eq!(resolve("{{{{v}}}}", &vars(&[("v", "1")]), &mut misses), "{{1}}");
+    }
+
+    #[test]
+    fn later_lists_win_and_disabled_rows_are_skipped() {
+        let globals = vec![Kv::new("host", "global"), Kv::new("only", "g")];
+        let mut off = Kv::new("only", "off");
+        off.enabled = false;
+        let env = vec![Kv::new("host", "env"), off];
+        let map = var_map([globals.as_slice(), env.as_slice()]);
+        assert_eq!(map["host"], "env");
+        assert_eq!(map["only"], "g");
+    }
+
+    #[test]
+    fn normalizes_bare_hosts() {
+        assert_eq!(normalize_url("api.example.com/todos"), "https://api.example.com/todos");
+        assert_eq!(normalize_url("localhost:8080/x"), "http://localhost:8080/x");
+        assert_eq!(normalize_url("127.0.0.1"), "http://127.0.0.1");
+        assert_eq!(normalize_url("  https://a.b  "), "https://a.b");
+        assert_eq!(normalize_url("/relative"), "/relative");
+        assert_eq!(normalize_url("intranet"), "intranet");
+    }
+
+    #[test]
+    fn reports_variables_that_took_the_host_with_them() {
+        let unresolved: BTreeSet<String> = ["baseUrl".to_string(), "token".to_string()].into();
+        assert_eq!(missing_host_variables("{{baseUrl}}/users", "/users", &unresolved), ["baseUrl"]);
+        assert!(missing_host_variables("{{baseUrl}}/users", "https://x/users", &unresolved).is_empty());
+    }
+}

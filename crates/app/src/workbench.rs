@@ -1,0 +1,1079 @@
+//! The main window: the collection tree on the left, the open request and its
+//! response on the right.
+
+use std::collections::{HashMap, HashSet};
+
+use gpui_kit::component::{
+    ActiveTheme as _, IconName, IndexPath, Sizable as _, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    notification::Notification,
+    resizable::{h_resizable, resizable_panel, v_resizable},
+    select::{SearchableVec, Select, SelectEvent, SelectState},
+    v_flex,
+};
+use gpui_kit::{prelude::*, *};
+use reqlo_core::export::{self, Export};
+use reqlo_core::model::*;
+use reqlo_core::{Ancestors, inherit, resolve};
+use reqlo_store::{Store, WorkspaceData};
+
+use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::kv_editor::{KvEditor, KvEvent};
+use crate::net::{InFlight, Net, Response};
+use crate::request_editor::{RequestEditor, RequestEvent};
+use crate::response_view::ResponseView;
+use crate::theme::method_color;
+
+type Choice = SelectState<SearchableVec<SharedString>>;
+
+const NO_ENVIRONMENT: &str = "No environment";
+
+#[derive(Clone, PartialEq)]
+enum Main {
+    Empty,
+    Request(String),
+    Collection(String),
+    Folder(String),
+    Environment(String),
+    Globals,
+}
+
+pub struct Workbench {
+    store: Store,
+    data: WorkspaceData,
+    net: Net,
+    active_env: Option<String>,
+    main: Main,
+    editor: Entity<RequestEditor>,
+    response: Entity<ResponseView>,
+    in_flight: Option<(String, InFlight)>,
+    responses: HashMap<String, Response>,
+    env_select: Entity<Choice>,
+    collapsed: HashSet<String>,
+    /// A delete waiting for its second click.
+    confirm_delete: Option<String>,
+    // The settings page shared by collections, folders, environments and
+    // globals: a name, variables, and for containers headers and auth.
+    title: Entity<InputState>,
+    variables: Entity<KvEditor>,
+    default_headers: Entity<KvEditor>,
+    default_auth: Entity<AuthEditor>,
+    loading_settings: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+impl Workbench {
+    pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let workspace = store
+            .setting("activeWorkspace")
+            .ok()
+            .flatten()
+            .and_then(|id| store.get::<Workspace>(&id).ok().flatten())
+            .map(Ok)
+            .unwrap_or_else(|| store.ensure_workspace())
+            .expect("open the workspace");
+        let data = store.load(workspace).expect("load the workspace");
+        let active_env = store
+            .setting(&format!("activeEnvironment:{}", data.workspace.id))
+            .ok()
+            .flatten()
+            .filter(|id| data.environments.iter().any(|e| &e.id == id));
+
+        let editor = cx.new(|cx| RequestEditor::new(window, cx));
+        let response = cx.new(|cx| ResponseView::new(window, cx));
+        let env_select = cx
+            .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let variables = cx.new(|cx| KvEditor::new("variables", &[], "Variable", "Value", window, cx));
+        let default_headers = cx.new(|cx| KvEditor::new("default-headers", &[], "Header", "Value", window, cx));
+        let default_auth = cx.new(|cx| AuthEditor::new(false, window, cx));
+
+        let subs = vec![
+            cx.subscribe_in(&editor, window, Self::on_request_event),
+            cx.subscribe_in(&env_select, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
+                let SelectEvent::Confirm(choice) = event;
+                let id = choice
+                    .as_ref()
+                    .and_then(|name| this.data.environments.iter().find(|e| e.name == name.as_ref()))
+                    .map(|e| e.id.clone());
+                this.set_active_env(id, cx);
+            }),
+            cx.subscribe_in(&title, window, |this, _, e: &InputEvent, window, cx| {
+                if let InputEvent::Change = e {
+                    this.save_settings(window, cx);
+                }
+            }),
+            cx.subscribe_in(&variables, window, |this, _, _: &KvEvent, window, cx| this.save_settings(window, cx)),
+            cx.subscribe_in(&default_headers, window, |this, _, _: &KvEvent, window, cx| {
+                this.save_settings(window, cx)
+            }),
+            cx.subscribe_in(&default_auth, window, |this, _, _: &AuthEvent, window, cx| this.save_settings(window, cx)),
+        ];
+
+        let mut this = Self {
+            store,
+            data,
+            net: Net::new(),
+            active_env,
+            main: Main::Empty,
+            editor,
+            response,
+            in_flight: None,
+            responses: HashMap::new(),
+            env_select,
+            collapsed: HashSet::new(),
+            confirm_delete: None,
+            title,
+            variables,
+            default_headers,
+            default_auth,
+            loading_settings: false,
+            _subscriptions: subs,
+        };
+        this.refresh_env_select(window, cx);
+        if let Some(id) = this.store.setting("openRequest").ok().flatten()
+            && this.data.requests.iter().any(|r| r.id == id)
+        {
+            this.open(Main::Request(id), window, cx);
+        }
+        this
+    }
+
+    fn notify_error(&self, message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
+        window.push_notification(Notification::error(message), cx);
+    }
+
+    fn persist<T: reqlo_store::Doc>(&self, doc: &T, window: &mut Window, cx: &mut App) {
+        if let Err(e) = self.store.put(doc) {
+            self.notify_error(format!("Couldn't save: {e}"), window, cx);
+        }
+    }
+
+    fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.store.load(self.data.workspace.clone()) {
+            Ok(data) => self.data = data,
+            Err(e) => self.notify_error(format!("Couldn't load the workspace: {e}"), window, cx),
+        }
+        if !self.active_env.as_ref().is_some_and(|id| self.data.environments.iter().any(|e| &e.id == id)) {
+            self.active_env = None;
+        }
+        self.refresh_env_select(window, cx);
+        cx.notify();
+    }
+
+    // ---- environments ----
+
+    fn refresh_env_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut names = vec![SharedString::from(NO_ENVIRONMENT)];
+        names.extend(self.data.environments.iter().map(|e| SharedString::from(e.name.clone())));
+        let selected = self
+            .active_env
+            .as_ref()
+            .and_then(|id| self.data.environments.iter().position(|e| &e.id == id))
+            .map(|ix| ix + 1)
+            .unwrap_or(0);
+        self.env_select.update(cx, |s, cx| {
+            s.set_items(SearchableVec::new(names), window, cx);
+            s.set_selected_index(Some(IndexPath::new(selected)), window, cx);
+        });
+    }
+
+    fn set_active_env(&mut self, id: Option<String>, cx: &mut Context<Self>) {
+        self.active_env = id;
+        let key = format!("activeEnvironment:{}", self.data.workspace.id);
+        let _ = self.store.set_setting(&key, self.active_env.as_deref());
+        cx.notify();
+    }
+
+    fn active_environment(&self) -> Option<&Environment> {
+        self.active_env.as_ref().and_then(|id| self.data.environments.iter().find(|e| &e.id == id))
+    }
+
+    fn add_environment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.data.environments.len() + 1;
+        let env = Environment {
+            workspace_id: self.data.workspace.id.clone(),
+            name: if n == 1 { "Development".into() } else { format!("Environment {n}") },
+            variables: vec![Kv::new("baseUrl", "")],
+            ..Environment::default()
+        };
+        self.persist(&env, window, cx);
+        let id = env.id.clone();
+        self.reload(window, cx);
+        self.set_active_env(Some(id.clone()), cx);
+        self.refresh_env_select(window, cx);
+        self.open(Main::Environment(id), window, cx);
+    }
+
+    // ---- navigation ----
+
+    fn ancestors_of(&self, request: &ApiRequest) -> Ancestors {
+        Ancestors::of(
+            request.collection_id.as_deref(),
+            request.folder_id.as_deref(),
+            &self.data.collections,
+            &self.data.folders,
+        )
+    }
+
+    fn request(&self, id: &str) -> Option<&ApiRequest> {
+        self.data.requests.iter().find(|r| r.id == id)
+    }
+
+    fn open(&mut self, main: Main, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_delete = None;
+        self.loading_settings = true;
+        match &main {
+            Main::Request(id) => {
+                let Some(request) = self.request(id).cloned() else { return };
+                let ancestors = self.ancestors_of(&request);
+                let auth_from = inherit::resolve_auth(&request.auth, &ancestors).1;
+                self.editor.update(cx, |e, cx| e.load(&request, ancestors.contributions(), auth_from, window, cx));
+                let response = self.responses.get(id).cloned();
+                let sending = self.in_flight.as_ref().is_some_and(|(rid, _)| rid == id);
+                self.response.update(cx, |r, cx| {
+                    r.set_response(response, window, cx);
+                    r.set_sending(sending, cx);
+                });
+                self.editor.update(cx, |e, cx| e.set_sending(sending, cx));
+                let _ = self.store.set_setting("openRequest", Some(id));
+            }
+            Main::Collection(id) => {
+                if let Some(c) = self.data.collections.iter().find(|c| &c.id == id).cloned() {
+                    self.load_settings(&c.name, &c.defaults.variables, Some(&c.defaults), window, cx);
+                }
+            }
+            Main::Folder(id) => {
+                if let Some(f) = self.data.folders.iter().find(|f| &f.id == id).cloned() {
+                    self.load_settings(&f.name, &f.defaults.variables, Some(&f.defaults), window, cx);
+                }
+            }
+            Main::Environment(id) => {
+                if let Some(e) = self.data.environments.iter().find(|e| &e.id == id).cloned() {
+                    self.load_settings(&e.name, &e.variables, None, window, cx);
+                }
+            }
+            Main::Globals => {
+                let globals = self.data.workspace.globals.clone();
+                let name = self.data.workspace.name.clone();
+                self.load_settings(&name, &globals, None, window, cx);
+            }
+            Main::Empty => {}
+        }
+        self.loading_settings = false;
+        self.main = main;
+        cx.notify();
+    }
+
+    fn load_settings(
+        &mut self,
+        name: &str,
+        variables: &[Kv],
+        defaults: Option<&RequestDefaults>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = name.to_owned();
+        self.title.update(cx, |s, cx| s.set_value(name, window, cx));
+        self.variables.update(cx, |s, cx| s.set_items(variables, window, cx));
+        if let Some(d) = defaults {
+            self.default_headers.update(cx, |s, cx| s.set_items(&d.headers, window, cx));
+            self.default_auth.update(cx, |s, cx| s.set_auth(&d.auth, None, window, cx));
+        }
+    }
+
+    fn save_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading_settings {
+            return;
+        }
+        let name = self.title.read(cx).value().to_string();
+        let variables = self.variables.read(cx).items(cx);
+        let headers = self.default_headers.read(cx).items(cx);
+        let auth = self.default_auth.read(cx).auth();
+        let update_defaults = |d: &mut RequestDefaults| {
+            d.variables = variables.clone();
+            d.headers = headers.clone();
+            d.auth = auth.clone();
+        };
+        match self.main.clone() {
+            Main::Collection(id) => {
+                if let Some(c) = self.data.collections.iter_mut().find(|c| c.id == id) {
+                    c.name = name;
+                    update_defaults(&mut c.defaults);
+                    let c = c.clone();
+                    self.persist(&c, window, cx);
+                }
+            }
+            Main::Folder(id) => {
+                if let Some(f) = self.data.folders.iter_mut().find(|f| f.id == id) {
+                    f.name = name;
+                    update_defaults(&mut f.defaults);
+                    let f = f.clone();
+                    self.persist(&f, window, cx);
+                }
+            }
+            Main::Environment(id) => {
+                if let Some(e) = self.data.environments.iter_mut().find(|e| e.id == id) {
+                    let renamed = e.name != name;
+                    e.name = name;
+                    e.variables = variables;
+                    let e = e.clone();
+                    self.persist(&e, window, cx);
+                    if renamed {
+                        self.refresh_env_select(window, cx);
+                    }
+                }
+            }
+            Main::Globals => {
+                self.data.workspace.name = name;
+                self.data.workspace.globals = variables;
+                self.data.workspace.updated_at = now_ms();
+                let ws = self.data.workspace.clone();
+                self.persist(&ws, window, cx);
+            }
+            Main::Request(_) | Main::Empty => {}
+        }
+        cx.notify();
+    }
+
+    // ---- requests ----
+
+    fn on_request_event(
+        &mut self,
+        _: &Entity<RequestEditor>,
+        event: &RequestEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            RequestEvent::Changed(request) => {
+                let request = (**request).clone();
+                self.persist(&request, window, cx);
+                if let Some(slot) = self.data.requests.iter_mut().find(|r| r.id == request.id) {
+                    *slot = request;
+                }
+                cx.notify();
+            }
+            RequestEvent::Send => self.send(window, cx),
+            RequestEvent::Cancel => {
+                if let Some((id, flight)) = self.in_flight.take() {
+                    flight.cancel();
+                    let cancelled = Response { error: Some("Cancelled.".into()), ..Response::default() };
+                    self.finish(id, cancelled, window, cx);
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_flight.is_some() {
+            return;
+        }
+        let request = self.editor.update(cx, |e, cx| e.collect(cx));
+        if request.url.trim().is_empty() {
+            self.notify_error("Enter a URL to send the request to.", window, cx);
+            return;
+        }
+        self.persist(&request, window, cx);
+        let ancestors = self.ancestors_of(&request);
+        let prepared =
+            match resolve::prepare(&request, &ancestors, Some(&self.data.workspace), self.active_environment()) {
+                Ok(p) => p,
+                Err(e) => return self.notify_error(e.to_string(), window, cx),
+            };
+        if !prepared.missing_host.is_empty() {
+            let names = prepared.missing_host.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ");
+            let where_ = match self.active_environment() {
+                Some(e) => format!("the “{}” environment", e.name),
+                None => "any environment (none is selected)".into(),
+            };
+            return self.notify_error(
+                format!("{names} isn't defined in {where_}, so the URL has no host."),
+                window,
+                cx,
+            );
+        }
+
+        let id = request.id.clone();
+        let (flight, result) = self.net.send(prepared.clone());
+        self.in_flight = Some((id.clone(), flight));
+        self.editor.update(cx, |e, cx| e.set_sending(true, cx));
+        self.response.update(cx, |r, cx| r.set_sending(true, cx));
+
+        let env = self.active_environment().map(|e| (e.id.clone(), e.name.clone()));
+        let workspace_id = self.data.workspace.id.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(response) = result.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.in_flight.as_ref().is_none_or(|(rid, _)| rid != &id) {
+                    return;
+                }
+                this.in_flight = None;
+                let entry = history_entry(&request, &prepared, &response, &workspace_id, env);
+                if let Err(e) = this.store.add_history(&entry) {
+                    eprintln!("reqlo: history not saved: {e}");
+                }
+                this.finish(id, response, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish(&mut self, id: String, response: Response, window: &mut Window, cx: &mut Context<Self>) {
+        self.responses.insert(id.clone(), response.clone());
+        if self.main == Main::Request(id) {
+            self.editor.update(cx, |e, cx| e.set_sending(false, cx));
+            self.response.update(cx, |r, cx| r.set_response(Some(response), window, cx));
+        }
+        cx.notify();
+    }
+
+    fn next_position<'a>(positions: impl Iterator<Item = &'a f64>) -> f64 {
+        positions.fold(-1.0f64, |a, b| a.max(*b)) + 1.0
+    }
+
+    fn new_request(
+        &mut self,
+        collection: Option<String>,
+        folder: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let siblings = self.data.requests.iter().filter(|r| r.collection_id == collection && r.folder_id == folder);
+        let request = ApiRequest {
+            workspace_id: self.data.workspace.id.clone(),
+            position: Self::next_position(siblings.map(|r| &r.position)),
+            collection_id: collection,
+            folder_id: folder.clone(),
+            ..ApiRequest::default()
+        };
+        if let Some(f) = folder {
+            self.collapsed.remove(&f);
+        }
+        if let Some(c) = &request.collection_id {
+            self.collapsed.remove(c);
+        }
+        self.persist(&request, window, cx);
+        let id = request.id.clone();
+        self.data.requests.push(request);
+        self.open(Main::Request(id), window, cx);
+    }
+
+    fn new_collection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let collection = Collection {
+            workspace_id: self.data.workspace.id.clone(),
+            position: Self::next_position(self.data.collections.iter().map(|c| &c.position)),
+            ..Collection::default()
+        };
+        self.persist(&collection, window, cx);
+        let id = collection.id.clone();
+        self.data.collections.push(collection);
+        self.open(Main::Collection(id), window, cx);
+    }
+
+    fn new_folder(&mut self, collection: String, parent: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let siblings =
+            self.data.folders.iter().filter(|f| f.collection_id == collection && f.parent_folder_id == parent);
+        let folder = Folder {
+            workspace_id: self.data.workspace.id.clone(),
+            position: Self::next_position(siblings.map(|f| &f.position)),
+            collection_id: collection.clone(),
+            parent_folder_id: parent.clone(),
+            ..Folder::default()
+        };
+        self.collapsed.remove(&collection);
+        if let Some(p) = parent {
+            self.collapsed.remove(&p);
+        }
+        self.persist(&folder, window, cx);
+        let id = folder.id.clone();
+        self.data.folders.push(folder);
+        self.open(Main::Folder(id), window, cx);
+    }
+
+    fn delete(&mut self, target: Main, window: &mut Window, cx: &mut Context<Self>) {
+        let key = target_key(&target);
+        if self.confirm_delete.as_deref() != Some(key.as_str()) {
+            self.confirm_delete = Some(key);
+            cx.notify();
+            return;
+        }
+        self.confirm_delete = None;
+        let result = match &target {
+            Main::Request(id) => self.store.delete::<ApiRequest>(id),
+            Main::Collection(id) => self.store.delete_collection(&self.data, id),
+            Main::Folder(id) => self.store.delete_folder(&self.data, id),
+            Main::Environment(id) => self.store.delete::<Environment>(id),
+            Main::Globals | Main::Empty => Ok(()),
+        };
+        if let Err(e) = result {
+            return self.notify_error(format!("Couldn't delete: {e}"), window, cx);
+        }
+        self.reload(window, cx);
+        let still_open = match &self.main {
+            Main::Request(id) => self.request(id).is_some(),
+            Main::Collection(id) => self.data.collections.iter().any(|c| &c.id == id),
+            Main::Folder(id) => self.data.folders.iter().any(|f| &f.id == id),
+            Main::Environment(id) => self.data.environments.iter().any(|e| &e.id == id),
+            _ => true,
+        };
+        if !still_open {
+            self.main = Main::Empty;
+        }
+        cx.notify();
+    }
+
+    // ---- import / export ----
+
+    fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Import".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.import_file(&path, window, cx));
+        })
+        .detach();
+    }
+
+    fn import_file(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match std::fs::read_to_string(path) {
+            Ok(t) => t,
+            Err(e) => return self.notify_error(format!("Couldn't read {}: {e}", path.display()), window, cx),
+        };
+        let parsed = match export::parse(&text) {
+            Ok(p) => p,
+            Err(e) => return self.notify_error(e.to_string(), window, cx),
+        };
+        let (what, is_workspace) = match &parsed {
+            Export::Workspace(w) => (format!("workspace “{}”", w.workspace.name), true),
+            Export::Collection(c) => (format!("collection “{}”", c.collection.name), false),
+        };
+        match self.store.import(parsed, &self.data.workspace.id) {
+            Ok(ws_id) => {
+                if is_workspace {
+                    self.switch_workspace(&ws_id, window, cx);
+                } else {
+                    self.reload(window, cx);
+                }
+                window.push_notification(Notification::success(format!("Imported the {what}.")), cx);
+            }
+            Err(e) => self.notify_error(format!("Import failed: {e}"), window, cx),
+        }
+    }
+
+    fn switch_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Ok(Some(ws)) = self.store.get::<Workspace>(id) else { return };
+        let _ = self.store.set_setting("activeWorkspace", Some(id));
+        self.data.workspace = ws;
+        self.active_env = self.store.setting(&format!("activeEnvironment:{id}")).ok().flatten();
+        self.main = Main::Empty;
+        self.reload(window, cx);
+    }
+
+    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let export = match self.store.export_workspace(&self.data.workspace.id) {
+            Ok(Some(e)) => e,
+            Ok(None) => return,
+            Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
+        };
+        let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let name = format!("{}.reqlo.json", slug(&self.data.workspace.name));
+        let target = cx.prompt_for_new_path(&dir, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = target.await else { return };
+            let result = serde_json::to_string_pretty(&export)
+                .map_err(|e| e.to_string())
+                .and_then(|json| std::fs::write(&path, json).map_err(|e| e.to_string()));
+            let _ = this.update_in(cx, |_, window, cx| match result {
+                Ok(()) => {
+                    window.push_notification(Notification::success(format!("Exported to {}", path.display())), cx)
+                }
+                Err(e) => window.push_notification(Notification::error(format!("Export failed: {e}")), cx),
+            });
+        })
+        .detach();
+    }
+
+    // ---- rendering ----
+
+    fn row_actions(
+        &self,
+        target: Main,
+        add: Option<(Option<String>, Option<String>)>,
+        folder_in: Option<(String, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let key = target_key(&target);
+        let confirming = self.confirm_delete.as_deref() == Some(key.as_str());
+        let group: SharedString = format!("row-{key}").into();
+        h_flex()
+            .gap_0p5()
+            .when(!confirming, |el| el.invisible().group_hover(group.clone(), |s| s.visible()))
+            .when_some(add, |el, (collection, folder)| {
+                el.child(
+                    Button::new(SharedString::from(format!("add-{key}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Plus)
+                        .tooltip("New request")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.new_request(collection.clone(), folder.clone(), window, cx)
+                        })),
+                )
+            })
+            .when_some(folder_in, |el, (collection, parent)| {
+                el.child(
+                    Button::new(SharedString::from(format!("folder-{key}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::FolderClosed)
+                        .tooltip("New folder")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.new_folder(collection.clone(), parent.clone(), window, cx)
+                        })),
+                )
+            })
+            .child(if confirming {
+                Button::new(SharedString::from(format!("del-{key}"))).danger().xsmall().label("Delete?").on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.delete(target.clone(), window, cx)
+                    }),
+                )
+            } else {
+                Button::new(SharedString::from(format!("del-{key}")))
+                    .ghost()
+                    .xsmall()
+                    .icon(IconName::Delete)
+                    .tooltip("Delete")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        this.delete(target.clone(), window, cx)
+                    }))
+            })
+    }
+
+    fn tree_row(
+        &self,
+        depth: usize,
+        target: Main,
+        label: AnyElement,
+        leading: AnyElement,
+        actions: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let key = target_key(&target);
+        let selected = self.main == target;
+        let theme = cx.theme();
+        h_flex()
+            .id(SharedString::from(format!("tree-{key}")))
+            .group(SharedString::from(format!("row-{key}")))
+            .h(px(28.))
+            .pl(px(8. + depth as f32 * 14.))
+            .pr_1()
+            .gap_1p5()
+            .rounded_md()
+            .text_sm()
+            .cursor_pointer()
+            .when(selected, |el| el.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
+            .when(!selected, |el| el.hover(|s| s.bg(theme.sidebar_accent.opacity(0.5))))
+            .child(leading)
+            .child(div().flex_1().min_w_0().truncate().child(label))
+            .child(actions)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if let Main::Collection(id) | Main::Folder(id) = &target {
+                    // Clicking an open container folds it; any other click opens it.
+                    if this.main == target {
+                        if !this.collapsed.remove(id) {
+                            this.collapsed.insert(id.clone());
+                        }
+                        cx.notify();
+                        return;
+                    }
+                    this.collapsed.remove(id);
+                }
+                this.open(target.clone(), window, cx)
+            }))
+    }
+
+    fn request_rows(
+        &self,
+        depth: usize,
+        collection: Option<&str>,
+        folder: Option<&str>,
+        out: &mut Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) {
+        let requests: Vec<ApiRequest> = self
+            .data
+            .requests
+            .iter()
+            .filter(|r| r.collection_id.as_deref() == collection && r.folder_id.as_deref() == folder)
+            .cloned()
+            .collect();
+        for r in requests {
+            let method = div()
+                .w(px(44.))
+                .flex_none()
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(method_color(r.method, cx))
+                .child(r.method.as_str())
+                .into_any_element();
+            let label = if r.name.trim().is_empty() { "Untitled request".to_string() } else { r.name.clone() };
+            let target = Main::Request(r.id.clone());
+            let actions = self.row_actions(target.clone(), None, None, cx).into_any_element();
+            out.push(self.tree_row(depth, target, label.into_any_element(), method, actions, cx).into_any_element());
+        }
+    }
+
+    fn folder_rows(
+        &self,
+        depth: usize,
+        collection: &str,
+        parent: Option<&str>,
+        out: &mut Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) {
+        let folders: Vec<Folder> = self
+            .data
+            .folders
+            .iter()
+            .filter(|f| f.collection_id == collection && f.parent_folder_id.as_deref() == parent)
+            .cloned()
+            .collect();
+        for f in folders {
+            let open = !self.collapsed.contains(&f.id);
+            let icon = if open { IconName::FolderOpen } else { IconName::FolderClosed };
+            let target = Main::Folder(f.id.clone());
+            let actions = self
+                .row_actions(
+                    target.clone(),
+                    Some((Some(collection.to_owned()), Some(f.id.clone()))),
+                    Some((collection.to_owned(), Some(f.id.clone()))),
+                    cx,
+                )
+                .into_any_element();
+            let leading = div().text_color(cx.theme().muted_foreground).child(icon).into_any_element();
+            out.push(
+                self.tree_row(depth, target, f.name.clone().into_any_element(), leading, actions, cx)
+                    .into_any_element(),
+            );
+            if open {
+                self.folder_rows(depth + 1, collection, Some(&f.id), out, cx);
+                self.request_rows(depth + 1, Some(collection), Some(&f.id), out, cx);
+            }
+        }
+    }
+
+    fn render_tree(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let mut out = Vec::new();
+        for c in self.data.collections.clone() {
+            let open = !self.collapsed.contains(&c.id);
+            let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+            let target = Main::Collection(c.id.clone());
+            let actions = self
+                .row_actions(target.clone(), Some((Some(c.id.clone()), None)), Some((c.id.clone(), None)), cx)
+                .into_any_element();
+            let leading = div().text_color(cx.theme().muted_foreground).child(chevron).into_any_element();
+            let label = div().font_weight(FontWeight::MEDIUM).child(c.name.clone()).into_any_element();
+            out.push(self.tree_row(0, target, label, leading, actions, cx).into_any_element());
+            if open {
+                self.folder_rows(1, &c.id, None, &mut out, cx);
+                self.request_rows(1, Some(&c.id), None, &mut out, cx);
+            }
+        }
+        if self.data.requests.iter().any(|r| r.collection_id.is_none()) {
+            out.push(
+                div()
+                    .px_2()
+                    .pt_3()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child("Drafts")
+                    .into_any_element(),
+            );
+            self.request_rows(0, None, None, &mut out, cx);
+        }
+        out
+    }
+
+    fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let env_id = self.active_env.clone();
+        let tree = self.render_tree(cx);
+        let empty = tree.is_empty();
+        let theme = cx.theme();
+        v_flex()
+            .size_full()
+            .bg(theme.sidebar)
+            .text_color(theme.sidebar_foreground)
+            .child(
+                h_flex()
+                    .px_3()
+                    .pt_3()
+                    .pb_2()
+                    .justify_between()
+                    .child(
+                        div()
+                            .id("workspace-name")
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .cursor_pointer()
+                            .child(self.data.workspace.name.clone())
+                            .on_click(cx.listener(|this, _, window, cx| this.open(Main::Globals, window, cx))),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_0p5()
+                            .child(
+                                Button::new("import")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::ArrowDown)
+                                    .tooltip("Import a Reqlo export")
+                                    .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+                            )
+                            .child(
+                                Button::new("export")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::ArrowUp)
+                                    .tooltip("Export this workspace")
+                                    .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
+                            ),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .px_2()
+                    .gap_1()
+                    .child(div().flex_1().child(Select::new(&self.env_select).small().id("environment")))
+                    .child(
+                        Button::new("edit-env")
+                            .ghost()
+                            .small()
+                            .icon(IconName::Settings)
+                            .tooltip(if env_id.is_some() { "Edit environment" } else { "New environment" })
+                            .on_click(cx.listener(move |this, _, window, cx| match &env_id {
+                                Some(id) => this.open(Main::Environment(id.clone()), window, cx),
+                                None => this.add_environment(window, cx),
+                            })),
+                    ),
+            )
+            .child(
+                h_flex()
+                    .px_2()
+                    .pt_2()
+                    .gap_1()
+                    .child(
+                        Button::new("new-request")
+                            .small()
+                            .flex_1()
+                            .icon(IconName::Plus)
+                            .label("Request")
+                            .on_click(cx.listener(|this, _, window, cx| this.new_request(None, None, window, cx))),
+                    )
+                    .child(
+                        Button::new("new-collection")
+                            .small()
+                            .flex_1()
+                            .icon(IconName::Plus)
+                            .label("Collection")
+                            .on_click(cx.listener(|this, _, window, cx| this.new_collection(window, cx))),
+                    ),
+            )
+            .child(v_flex().id("tree").flex_1().min_h_0().overflow_y_scroll().p_2().gap_px().children(tree).when(
+                empty,
+                |el| {
+                    el.child(
+                        div()
+                            .p_3()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("No requests yet. Create one, or import an export from the web version."),
+                    )
+                },
+            ))
+            .child(
+                h_flex()
+                    .border_t_1()
+                    .border_color(theme.sidebar_border)
+                    .px_2()
+                    .py_1()
+                    .gap_1()
+                    .child(
+                        Button::new("globals")
+                            .ghost()
+                            .xsmall()
+                            .label("Globals")
+                            .on_click(cx.listener(|this, _, window, cx| this.open(Main::Globals, window, cx))),
+                    )
+                    .child(
+                        Button::new("add-env")
+                            .ghost()
+                            .xsmall()
+                            .label("+ Environment")
+                            .on_click(cx.listener(|this, _, window, cx| this.add_environment(window, cx))),
+                    ),
+            )
+            .into_any_element()
+    }
+
+    fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let (heading, hint, container) = match &self.main {
+            Main::Collection(_) => ("Collection", "Every request in this collection inherits these.", true),
+            Main::Folder(_) => ("Folder", "Requests in this folder inherit these, over the collection's.", true),
+            Main::Environment(_) => {
+                ("Environment", "Variables used as {{name}} while this environment is selected.", false)
+            }
+            _ => ("Workspace", "Globals: variables available in every environment.", false),
+        };
+        let section =
+            |title: &'static str| div().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(title);
+        let target = self.main.clone();
+        let deletable = matches!(target, Main::Collection(_) | Main::Folder(_) | Main::Environment(_));
+        v_flex()
+            .id("settings")
+            .size_full()
+            .overflow_y_scroll()
+            .p_4()
+            .child(div().text_xs().text_color(muted).child(heading))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().max_w(px(420.)).child(Input::new(&self.title).id("settings-name")))
+                    .when(deletable, |el| {
+                        let key = target_key(&target);
+                        let confirming = self.confirm_delete.as_deref() == Some(key.as_str());
+                        el.child(
+                            Button::new("settings-delete")
+                                .small()
+                                .when(confirming, |b| b.danger())
+                                .label(if confirming { "Click again to delete" } else { "Delete" })
+                                .on_click(
+                                    cx.listener(move |this, _, window, cx| this.delete(target.clone(), window, cx)),
+                                ),
+                        )
+                    }),
+            )
+            .child(div().pt_1().text_sm().text_color(muted).child(hint))
+            .child(section("Variables"))
+            .child(self.variables.clone())
+            .when(container, |el| {
+                el.child(section("Headers"))
+                    .child(self.default_headers.clone())
+                    .child(section("Auth"))
+                    .child(self.default_auth.clone())
+            })
+            .into_any_element()
+    }
+}
+
+fn target_key(target: &Main) -> String {
+    match target {
+        Main::Request(id) | Main::Collection(id) | Main::Folder(id) | Main::Environment(id) => id.clone(),
+        Main::Globals => "globals".into(),
+        Main::Empty => String::new(),
+    }
+}
+
+fn slug(name: &str) -> String {
+    let s: String = name.chars().map(|c| if c.is_alphanumeric() { c.to_ascii_lowercase() } else { '-' }).collect();
+    let s = s.trim_matches('-').to_string();
+    if s.is_empty() { "workspace".into() } else { s }
+}
+
+fn history_entry(
+    request: &ApiRequest,
+    prepared: &reqlo_core::Prepared,
+    response: &Response,
+    workspace_id: &str,
+    env: Option<(String, String)>,
+) -> HistoryEntry {
+    const KEEP: usize = 256 * 1024;
+    let body = String::from_utf8_lossy(&response.body[..response.body.len().min(KEEP)]).into_owned();
+    HistoryEntry {
+        id: new_id(),
+        workspace_id: workspace_id.to_owned(),
+        request_id: Some(request.id.clone()),
+        request_name: request.name.clone(),
+        method: request.method,
+        url: request.url.clone(),
+        resolved_url: Some(prepared.url.clone()),
+        status: (response.status > 0).then_some(response.status),
+        ok: response.is_ok(),
+        duration_ms: response.duration.as_secs_f64() * 1000.0,
+        size_bytes: response.size as u64,
+        executed_at: now_ms(),
+        environment_id: env.as_ref().map(|e| e.0.clone()),
+        environment_name: env.map(|e| e.1),
+        search_text: format!("{} {} {}", request.method.as_str(), request.name, prepared.url).to_lowercase(),
+        snapshot: RequestSnapshot {
+            request_id: Some(request.id.clone()),
+            request_name: request.name.clone(),
+            workspace_id: workspace_id.to_owned(),
+            collection_id: request.collection_id.clone(),
+            method: request.method,
+            url: request.url.clone(),
+            headers: request.headers.clone(),
+            query_params: request.query_params.clone(),
+            body: String::new(),
+            body_type: request.body_type,
+            body_drafts: request.body_drafts.clone(),
+            auth: request.auth.clone(),
+        },
+        response_kind: if response.content_type().contains("json") { "json".into() } else { "text".into() },
+        response_content_type: response.content_type().to_owned(),
+        response_headers: response.headers.iter().cloned().collect(),
+        response_body_truncated: response.body.len() > KEEP || response.truncated,
+        response_body: body,
+        error_message: response.error.clone(),
+        ..HistoryEntry::default()
+    }
+}
+
+impl Render for Workbench {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let sidebar = self.render_sidebar(cx);
+        let theme = cx.theme();
+        let main: AnyElement = match &self.main {
+            Main::Request(_) => v_resizable("request-response")
+                .child(resizable_panel().size(px(360.)).child(self.editor.clone()))
+                .child(
+                    resizable_panel()
+                        .child(div().size_full().border_t_1().border_color(theme.border).child(self.response.clone())),
+                )
+                .into_any_element(),
+            Main::Empty => v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .text_color(theme.muted_foreground)
+                .child(div().text_lg().child("Reqlo"))
+                .child(div().text_sm().child("Pick a request on the left, or create one."))
+                .into_any_element(),
+            _ => self.render_settings(cx).into_any_element(),
+        };
+        let theme = cx.theme();
+        div().size_full().bg(theme.background).text_color(theme.foreground).child(
+            h_resizable("workbench")
+                .child(resizable_panel().size(px(280.)).size_range(px(200.)..px(480.)).child(sidebar))
+                .child(resizable_panel().child(main)),
+        )
+    }
+}

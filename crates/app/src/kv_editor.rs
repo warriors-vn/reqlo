@@ -1,0 +1,181 @@
+//! An editable key/value table: query params, headers, variables, form rows.
+//! A blank row always waits at the bottom; typing into it adds the next.
+
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    v_flex,
+};
+use gpui_kit::{prelude::*, *};
+use reqlo_core::model::{Kv, new_id};
+
+struct Row {
+    id: String,
+    enabled: bool,
+    secret: Option<bool>,
+    key: Entity<InputState>,
+    value: Entity<InputState>,
+}
+
+pub struct KvEditor {
+    id: SharedString,
+    rows: Vec<Row>,
+    key_placeholder: SharedString,
+    value_placeholder: SharedString,
+    _subscriptions: Vec<Subscription>,
+}
+
+pub enum KvEvent {
+    Changed,
+}
+
+impl EventEmitter<KvEvent> for KvEditor {}
+
+impl KvEditor {
+    pub fn new(
+        id: impl Into<SharedString>,
+        items: &[Kv],
+        key_placeholder: &str,
+        value_placeholder: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let mut this = Self {
+            id: id.into(),
+            rows: Vec::new(),
+            key_placeholder: SharedString::from(key_placeholder.to_owned()),
+            value_placeholder: SharedString::from(value_placeholder.to_owned()),
+            _subscriptions: Vec::new(),
+        };
+        this.set_items(items, window, cx);
+        this
+    }
+
+    /// Replaces every row, e.g. when another request is opened.
+    pub fn set_items(&mut self, items: &[Kv], window: &mut Window, cx: &mut Context<Self>) {
+        self.rows.clear();
+        self._subscriptions.clear();
+        for kv in items {
+            self.push_row(kv.clone(), window, cx);
+        }
+        self.push_row(Kv::default(), window, cx);
+        cx.notify();
+    }
+
+    /// The rows as data, without the trailing blank one.
+    pub fn items(&self, cx: &App) -> Vec<Kv> {
+        self.rows
+            .iter()
+            .map(|row| Kv {
+                id: row.id.clone(),
+                key: row.key.read(cx).value().to_string(),
+                value: row.value.read(cx).value().to_string(),
+                enabled: row.enabled,
+                secret: row.secret,
+            })
+            .filter(|kv| !kv.key.is_empty() || !kv.value.is_empty())
+            .collect()
+    }
+
+    fn push_row(&mut self, kv: Kv, window: &mut Window, cx: &mut Context<Self>) {
+        let key = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(self.key_placeholder.clone()).default_value(kv.key.clone())
+        });
+        let value = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(self.value_placeholder.clone())
+                .masked(kv.is_secret())
+                .default_value(kv.value.clone())
+        });
+        for input in [&key, &value] {
+            self._subscriptions.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
+                if let InputEvent::Change = event {
+                    this.grow_if_needed(window, cx);
+                    cx.emit(KvEvent::Changed);
+                }
+            }));
+        }
+        let id = if kv.id.is_empty() { new_id() } else { kv.id };
+        self.rows.push(Row { id, enabled: kv.enabled, secret: kv.secret, key, value });
+    }
+
+    fn grow_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let last_used = self
+            .rows
+            .last()
+            .is_some_and(|row| !row.key.read(cx).value().is_empty() || !row.value.read(cx).value().is_empty());
+        if last_used {
+            self.push_row(Kv::default(), window, cx);
+            cx.notify();
+        }
+    }
+
+    fn remove(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if ix < self.rows.len() {
+            self.rows.remove(ix);
+            if self.rows.is_empty() {
+                self.push_row(Kv::default(), window, cx);
+            }
+            cx.emit(KvEvent::Changed);
+            cx.notify();
+        }
+    }
+}
+
+impl Render for KvEditor {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let last = self.rows.len().saturating_sub(1);
+        v_flex()
+            .id(ElementId::Name(self.id.clone()))
+            .w_full()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .px_1()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(div().w(px(22.)))
+                    .child(div().flex_1().child("Key"))
+                    .child(div().flex_1().child("Value"))
+                    .child(div().w(px(28.))),
+            )
+            .children(self.rows.iter().enumerate().map(|(ix, row)| {
+                let is_blank = ix == last;
+                h_flex()
+                    .gap_2()
+                    .px_1()
+                    .py_0p5()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(div().w(px(22.)).child(
+                        Checkbox::new((self.id.clone(), ix)).checked(row.enabled).disabled(is_blank).on_click(
+                            cx.listener(move |this, checked: &bool, _, cx| {
+                                if let Some(row) = this.rows.get_mut(ix) {
+                                    row.enabled = *checked;
+                                    cx.emit(KvEvent::Changed);
+                                    cx.notify();
+                                }
+                            }),
+                        ),
+                    ))
+                    .child(div().flex_1().child(Input::new(&row.key).small().appearance(false)))
+                    .child(div().flex_1().child(Input::new(&row.value).small().appearance(false)))
+                    .child(div().w(px(28.)).when(!is_blank, |el| {
+                        el.child(
+                            Button::new((SharedString::from(format!("{}-del", self.id)), ix))
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Close)
+                                .tooltip("Remove")
+                                .on_click(cx.listener(move |this, _, window, cx| this.remove(ix, window, cx))),
+                        )
+                    }))
+            }))
+    }
+}

@@ -1,0 +1,258 @@
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+
+use super::*;
+
+/// What the test server saw: the raw request head and its body.
+#[derive(Debug, Clone, Default)]
+struct Seen {
+    head: String,
+    body: Vec<u8>,
+}
+
+impl Seen {
+    fn header(&self, name: &str) -> Vec<String> {
+        let prefix = format!("{}:", name.to_lowercase());
+        self.head
+            .lines()
+            .filter(|l| l.to_lowercase().starts_with(&prefix))
+            .map(|l| l[prefix.len()..].trim().to_owned())
+            .collect()
+    }
+}
+
+/// A one-file HTTP/1.1 server: every connection gets `respond(request)`
+/// written back verbatim. Returns its base URL and everything it saw.
+async fn serve(
+    respond: impl Fn(&Seen, u16) -> Vec<Vec<u8>> + Send + Sync + 'static,
+) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let log = seen.clone();
+    let respond = Arc::new(respond);
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut socket, _)) = listener.accept().await else { return };
+            let log = log.clone();
+            let respond = respond.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                let split = loop {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        return;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        break i + 4;
+                    }
+                };
+                let head = String::from_utf8_lossy(&buf[..split]).into_owned();
+                let length = head
+                    .lines()
+                    .find_map(|l| {
+                        let l = l.to_lowercase();
+                        l.strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())
+                    })
+                    .unwrap_or(0);
+                while buf.len() < split + length {
+                    let n = socket.read(&mut chunk).await.unwrap_or(0);
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                }
+                let request = Seen { head, body: buf[split..].to_vec() };
+                log.lock().unwrap().push(request.clone());
+                for part in respond(&request, port) {
+                    if socket.write_all(&part).await.is_err() {
+                        return;
+                    }
+                    let _ = socket.flush().await;
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+                let _ = socket.shutdown().await;
+            });
+        }
+    });
+    (format!("http://127.0.0.1:{port}"), seen)
+}
+
+fn reply(status: &str, headers: &[(&str, &str)], body: &str) -> Vec<Vec<u8>> {
+    let mut out = format!("HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n", body.len());
+    for (name, value) in headers {
+        out.push_str(&format!("{name}: {value}\r\n"));
+    }
+    out.push_str("\r\n");
+    out.push_str(body);
+    vec![out.into_bytes()]
+}
+
+fn request(url: &str) -> OutgoingRequest {
+    OutgoingRequest {
+        url: url.to_owned(),
+        method: "GET".to_owned(),
+        headers: vec![],
+        body: None,
+        follow_redirects: true,
+    }
+}
+
+/// Sends and collects the head and the whole body.
+async fn run(req: OutgoingRequest) -> Result<(ResponseHead, Vec<u8>, usize), SendError> {
+    let client = HttpClient::new("reqlo-test").unwrap();
+    let mut head = None;
+    let mut body = Vec::new();
+    let mut chunks = 0;
+    client
+        .send(
+            req,
+            |h| head = Some(h),
+            |c| {
+                chunks += 1;
+                body.extend_from_slice(&c);
+            },
+        )
+        .await?;
+    Ok((head.expect("head"), body, chunks))
+}
+
+#[tokio::test]
+async fn sends_method_headers_and_body_as_written() {
+    let (base, seen) =
+        serve(|_, _| reply("201 Created", &[("set-cookie", "a=1"), ("set-cookie", "b=2"), ("x-id", "7")], "done"))
+            .await;
+    let mut req = request(&format!("{base}/items?q=1"));
+    req.method = "POST".into();
+    req.headers = vec![
+        ("Content-Type".into(), "application/json".into()),
+        // The two a browser would never let through.
+        ("Cookie".into(), "session=abc".into()),
+        ("Origin".into(), "https://example.test".into()),
+        ("X-Dup".into(), "one".into()),
+        ("X-Dup".into(), "two".into()),
+    ];
+    req.body = Some(br#"{"name":"x"}"#.to_vec());
+
+    let (head, body, _) = run(req).await.unwrap();
+    assert_eq!(head.status, 201);
+    assert_eq!(head.status_text, "Created");
+    assert_eq!(body, b"done");
+    let cookies: Vec<_> = head.headers.iter().filter(|(n, _)| n == "set-cookie").map(|(_, v)| v.as_str()).collect();
+    assert_eq!(cookies, ["a=1", "b=2"]);
+
+    let seen = seen.lock().unwrap()[0].clone();
+    assert!(seen.head.starts_with("POST /items?q=1 HTTP/1.1"), "{}", seen.head);
+    assert_eq!(seen.body, br#"{"name":"x"}"#);
+    assert_eq!(seen.header("cookie"), ["session=abc"]);
+    assert_eq!(seen.header("origin"), ["https://example.test"]);
+    assert_eq!(seen.header("x-dup"), ["one", "two"]);
+    assert_eq!(seen.header("user-agent"), ["reqlo-test"]);
+    assert_eq!(seen.header("accept"), ["*/*"]);
+}
+
+#[tokio::test]
+async fn request_headers_override_the_defaults() {
+    let (base, seen) = serve(|_, _| reply("200 OK", &[], "")).await;
+    let mut req = request(&base);
+    req.headers = vec![("User-Agent".into(), "mine".into()), ("Accept".into(), "text/csv".into())];
+    run(req).await.unwrap();
+    let seen = seen.lock().unwrap()[0].clone();
+    assert_eq!(seen.header("user-agent"), ["mine"]);
+    assert_eq!(seen.header("accept"), ["text/csv"]);
+}
+
+#[tokio::test]
+async fn follows_redirects_unless_told_not_to() {
+    let (base, _) = serve(|seen, _| {
+        if seen.head.starts_with("GET /old") {
+            reply("302 Found", &[("location", "/new")], "")
+        } else {
+            reply("200 OK", &[], "arrived")
+        }
+    })
+    .await;
+
+    let (head, body, _) = run(request(&format!("{base}/old"))).await.unwrap();
+    assert_eq!(head.status, 200);
+    assert_eq!(body, b"arrived");
+    assert!(head.url.ends_with("/new"));
+
+    let mut manual = request(&format!("{base}/old"));
+    manual.follow_redirects = false;
+    let (head, _, _) = run(manual).await.unwrap();
+    assert_eq!(head.status, 302);
+    assert!(head.headers.contains(&("location".into(), "/new".into())));
+}
+
+#[tokio::test]
+async fn drops_credentials_when_a_redirect_changes_host() {
+    // 127.0.0.1 -> localhost: same server, different host.
+    let (base, seen) = serve(|seen, port| {
+        if seen.head.starts_with("GET /start") {
+            reply("307 Temporary Redirect", &[("location", &format!("http://localhost:{port}/end"))], "")
+        } else {
+            reply("200 OK", &[], "")
+        }
+    })
+    .await;
+    let mut req = request(&format!("{base}/start"));
+    req.headers = vec![("Authorization".into(), "Bearer secret".into())];
+    run(req).await.unwrap();
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen[0].header("authorization"), ["Bearer secret"]);
+    assert!(seen[1].header("authorization").is_empty());
+}
+
+#[tokio::test]
+async fn gives_up_on_a_redirect_loop() {
+    let (base, _) = serve(|_, _| reply("302 Found", &[("location", "/again")], "")).await;
+    let err = run(request(&base)).await.unwrap_err();
+    assert!(matches!(err, SendError::TooManyRedirects), "{err}");
+}
+
+#[tokio::test]
+async fn streams_the_body_as_it_arrives() {
+    let (base, _) = serve(|_, _| {
+        vec![
+            b"HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ntransfer-encoding: chunked\r\n\r\n".to_vec(),
+            b"6\r\ndata 1\r\n".to_vec(),
+            b"6\r\ndata 2\r\n".to_vec(),
+            b"0\r\n\r\n".to_vec(),
+        ]
+    })
+    .await;
+    let (_, body, chunks) = run(request(&base)).await.unwrap();
+    assert_eq!(body, b"data 1data 2");
+    assert!(chunks >= 2, "expected the body in pieces, got {chunks}");
+}
+
+#[tokio::test]
+async fn explains_a_refused_connection() {
+    // Bind then drop to get a port nothing is listening on.
+    let port = TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap().port();
+    let err = run(request(&format!("http://127.0.0.1:{port}/"))).await.unwrap_err();
+    let text = err.to_string();
+    assert!(text.starts_with(&format!("Couldn't connect to 127.0.0.1:{port}")), "{text}");
+    assert!(text.contains("ECONNREFUSED"), "{text}");
+}
+
+#[tokio::test]
+async fn refuses_what_it_cannot_send() {
+    assert!(matches!(run(request("not a url")).await.unwrap_err(), SendError::InvalidUrl(_)));
+    assert!(matches!(
+        run(request("file:///etc/passwd")).await.unwrap_err(),
+        SendError::UnsupportedScheme(s) if s == "file"
+    ));
+    let mut bad_method = request("http://127.0.0.1:9/");
+    bad_method.method = "GE T".into();
+    assert!(matches!(run(bad_method).await.unwrap_err(), SendError::InvalidMethod(_)));
+    let mut bad_header = request("http://127.0.0.1:9/");
+    bad_header.headers = vec![("Bad Name".into(), "x".into())];
+    assert!(matches!(run(bad_header).await.unwrap_err(), SendError::InvalidHeader(_)));
+}

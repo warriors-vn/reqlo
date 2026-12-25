@@ -1,0 +1,491 @@
+//! Local persistence: one SQLite file in the OS data directory, each entity
+//! stored as the same JSON document the web build exports. Keeping the JSON
+//! shape means no column migrations as fields are added — `#[serde(default)]`
+//! on the model fills them in on read.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use reqlo_core::export::{CollectionExport, Export, SCHEMA_VERSION, WorkspaceExport};
+use reqlo_core::model::{ApiRequest, Collection, Environment, Folder, HistoryEntry, Workspace, new_id, now_ms};
+use rusqlite::{Connection, OptionalExtension, params};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+
+pub use rusqlite::Error as DbError;
+
+#[derive(Debug)]
+pub enum StoreError {
+    Db(rusqlite::Error),
+    Json(serde_json::Error),
+    Io(std::io::Error),
+}
+
+impl std::fmt::Display for StoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Db(e) => write!(f, "Database error: {e}"),
+            Self::Json(e) => write!(f, "Stored data couldn't be read: {e}"),
+            Self::Io(e) => write!(f, "Couldn't open the data folder: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<rusqlite::Error> for StoreError {
+    fn from(e: rusqlite::Error) -> Self {
+        Self::Db(e)
+    }
+}
+impl From<serde_json::Error> for StoreError {
+    fn from(e: serde_json::Error) -> Self {
+        Self::Json(e)
+    }
+}
+
+pub type Result<T> = std::result::Result<T, StoreError>;
+
+/// An entity stored as a document.
+pub trait Doc: Serialize + DeserializeOwned {
+    const KIND: &'static str;
+    fn id(&self) -> &str;
+    fn workspace_id(&self) -> &str;
+    /// Load order: position for tree items, newest first for history.
+    fn sort_key(&self) -> f64 {
+        0.0
+    }
+}
+
+macro_rules! doc {
+    ($ty:ty, $kind:literal, $ws:ident, $sort:expr) => {
+        impl Doc for $ty {
+            const KIND: &'static str = $kind;
+            fn id(&self) -> &str {
+                &self.id
+            }
+            fn workspace_id(&self) -> &str {
+                &self.$ws
+            }
+            fn sort_key(&self) -> f64 {
+                ($sort)(self)
+            }
+        }
+    };
+}
+
+doc!(Workspace, "workspace", id, |w: &Workspace| w.created_at as f64);
+doc!(Collection, "collection", workspace_id, |c: &Collection| c.position);
+doc!(Folder, "folder", workspace_id, |f: &Folder| f.position);
+doc!(ApiRequest, "request", workspace_id, |r: &ApiRequest| r.position);
+doc!(Environment, "environment", workspace_id, |e: &Environment| e.created_at as f64);
+doc!(HistoryEntry, "history", workspace_id, |h: &HistoryEntry| -(h.executed_at as f64));
+
+/// Everything the UI shows for one workspace.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct WorkspaceData {
+    pub workspace: Workspace,
+    pub collections: Vec<Collection>,
+    pub folders: Vec<Folder>,
+    pub requests: Vec<ApiRequest>,
+    pub environments: Vec<Environment>,
+}
+
+pub struct Store {
+    conn: Connection,
+}
+
+/// History kept per workspace; older entries are dropped as new ones land.
+pub const HISTORY_LIMIT: usize = 500;
+
+impl Store {
+    /// `<data dir>/reqlo/reqlo.db` — ~/.local/share on Linux,
+    /// ~/Library/Application Support on macOS, %APPDATA% on Windows.
+    pub fn default_path() -> PathBuf {
+        dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("reqlo").join("reqlo.db")
+    }
+
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir).map_err(StoreError::Io)?;
+        }
+        Self::init(Connection::open(path)?)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Self> {
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             CREATE TABLE IF NOT EXISTS docs (
+               kind TEXT NOT NULL,
+               id TEXT NOT NULL,
+               workspace_id TEXT NOT NULL,
+               sort REAL NOT NULL DEFAULT 0,
+               body TEXT NOT NULL,
+               PRIMARY KEY (kind, id)
+             );
+             CREATE INDEX IF NOT EXISTS docs_by_workspace ON docs (kind, workspace_id, sort);
+             CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
+        Ok(Self { conn })
+    }
+
+    pub fn put<T: Doc>(&self, doc: &T) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO docs (kind, id, workspace_id, sort, body) VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT (kind, id) DO UPDATE SET workspace_id = ?3, sort = ?4, body = ?5",
+            params![T::KIND, doc.id(), doc.workspace_id(), doc.sort_key(), serde_json::to_string(doc)?],
+        )?;
+        Ok(())
+    }
+
+    pub fn get<T: Doc>(&self, id: &str) -> Result<Option<T>> {
+        let body: Option<String> = self
+            .conn
+            .query_row("SELECT body FROM docs WHERE kind = ?1 AND id = ?2", params![T::KIND, id], |r| r.get(0))
+            .optional()?;
+        Ok(body.map(|b| serde_json::from_str(&b)).transpose()?)
+    }
+
+    fn list<T: Doc>(&self, workspace_id: Option<&str>, limit: Option<usize>) -> Result<Vec<T>> {
+        let limit = limit.map(|l| l as i64).unwrap_or(-1);
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT body FROM docs WHERE kind = ?1 AND (?2 IS NULL OR workspace_id = ?2) ORDER BY sort LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![T::KIND, workspace_id, limit], |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for body in rows {
+            // One unreadable row shouldn't take the whole workspace with it.
+            match serde_json::from_str(&body?) {
+                Ok(doc) => out.push(doc),
+                Err(e) => eprintln!("reqlo: skipping an unreadable {}: {e}", T::KIND),
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn delete<T: Doc>(&self, id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM docs WHERE kind = ?1 AND id = ?2", params![T::KIND, id])?;
+        Ok(())
+    }
+
+    pub fn workspaces(&self) -> Result<Vec<Workspace>> {
+        self.list(None, None)
+    }
+
+    /// The first workspace, creating one on first run.
+    pub fn ensure_workspace(&self) -> Result<Workspace> {
+        if let Some(ws) = self.workspaces()?.into_iter().next() {
+            return Ok(ws);
+        }
+        let ws = Workspace::default();
+        self.put(&ws)?;
+        Ok(ws)
+    }
+
+    pub fn load(&self, workspace: Workspace) -> Result<WorkspaceData> {
+        let id = workspace.id.clone();
+        Ok(WorkspaceData {
+            collections: self.list(Some(&id), None)?,
+            folders: self.list(Some(&id), None)?,
+            requests: self.list(Some(&id), None)?,
+            environments: self.list(Some(&id), None)?,
+            workspace,
+        })
+    }
+
+    /// Newest first.
+    pub fn history(&self, workspace_id: &str, limit: usize) -> Result<Vec<HistoryEntry>> {
+        self.list(Some(workspace_id), Some(limit))
+    }
+
+    pub fn add_history(&self, entry: &HistoryEntry) -> Result<()> {
+        self.put(entry)?;
+        // Pinned and favorite entries are what people come back for: kept
+        // past the limit, as in the web build.
+        self.conn.execute(
+            "DELETE FROM docs WHERE kind = 'history' AND workspace_id = ?1
+               AND NOT json_extract(body, '$.pinned') AND NOT json_extract(body, '$.favorite')
+               AND id NOT IN (SELECT id FROM docs WHERE kind = 'history' AND workspace_id = ?1 ORDER BY sort LIMIT ?2)",
+            params![entry.workspace_id, HISTORY_LIMIT as i64],
+        )?;
+        Ok(())
+    }
+
+    pub fn clear_history(&self, workspace_id: &str) -> Result<()> {
+        self.conn.execute("DELETE FROM docs WHERE kind = 'history' AND workspace_id = ?1", params![workspace_id])?;
+        Ok(())
+    }
+
+    /// A folder and everything under it.
+    pub fn delete_folder(&self, data: &WorkspaceData, folder_id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut doomed = vec![folder_id.to_owned()];
+        let mut i = 0;
+        while i < doomed.len() {
+            let parent = doomed[i].clone();
+            doomed.extend(
+                data.folders.iter().filter(|f| f.parent_folder_id.as_deref() == Some(&parent)).map(|f| f.id.clone()),
+            );
+            i += 1;
+        }
+        for id in &doomed {
+            self.delete::<Folder>(id)?;
+        }
+        for r in data.requests.iter().filter(|r| r.folder_id.as_ref().is_some_and(|f| doomed.contains(f))) {
+            self.delete::<ApiRequest>(&r.id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A collection with all its folders and requests.
+    pub fn delete_collection(&self, data: &WorkspaceData, collection_id: &str) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        self.delete::<Collection>(collection_id)?;
+        for f in data.folders.iter().filter(|f| f.collection_id == collection_id) {
+            self.delete::<Folder>(&f.id)?;
+        }
+        for r in data.requests.iter().filter(|r| r.collection_id.as_deref() == Some(collection_id)) {
+            self.delete::<ApiRequest>(&r.id)?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&self, key: &str, value: Option<&str>) -> Result<()> {
+        match value {
+            Some(v) => self.conn.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = ?2",
+                params![key, v],
+            )?,
+            None => self.conn.execute("DELETE FROM settings WHERE key = ?1", [key])?,
+        };
+        Ok(())
+    }
+
+    /// Imports an export under fresh ids, so importing the same file twice,
+    /// or a file exported from this very workspace, never overwrites
+    /// anything. A collection goes into `into_workspace`; a workspace export
+    /// becomes a new workspace. Returns the workspace id it landed in.
+    pub fn import(&self, export: Export, into_workspace: &str) -> Result<String> {
+        let tx = self.conn.unchecked_transaction()?;
+        let mut ids: HashMap<String, String> = HashMap::new();
+        let mut remap = |old: &str| ids.entry(old.to_owned()).or_insert_with(new_id).clone();
+
+        let (ws_id, collections, folders, requests, environments, history) = match export {
+            Export::Workspace(e) => {
+                let mut ws = e.workspace;
+                ws.id = remap(&ws.id);
+                ws.updated_at = now_ms();
+                self.put(&ws)?;
+                (ws.id, e.collections, e.folders, e.requests, e.environments, e.history)
+            }
+            Export::Collection(e) => {
+                // Land after the workspace's existing collections.
+                let mut c = e.collection;
+                c.position = self
+                    .list::<Collection>(Some(into_workspace), None)?
+                    .iter()
+                    .map(|c| c.position + 1.0)
+                    .fold(0.0, f64::max);
+                (into_workspace.to_owned(), vec![c], e.folders, e.requests, vec![], vec![])
+            }
+        };
+
+        for mut c in collections {
+            c.id = remap(&c.id);
+            c.workspace_id = ws_id.clone();
+            self.put(&c)?;
+        }
+        for mut f in folders {
+            f.id = remap(&f.id);
+            f.workspace_id = ws_id.clone();
+            f.collection_id = remap(&f.collection_id);
+            f.parent_folder_id = f.parent_folder_id.as_deref().map(&mut remap);
+            self.put(&f)?;
+        }
+        for mut r in requests {
+            r.id = remap(&r.id);
+            r.workspace_id = ws_id.clone();
+            r.collection_id = r.collection_id.as_deref().map(&mut remap);
+            r.folder_id = r.folder_id.as_deref().map(&mut remap);
+            self.put(&r)?;
+        }
+        for mut env in environments {
+            env.id = remap(&env.id);
+            env.workspace_id = ws_id.clone();
+            self.put(&env)?;
+        }
+        for mut h in history {
+            h.id = remap(&h.id);
+            h.workspace_id = ws_id.clone();
+            h.request_id = h.request_id.as_deref().map(&mut remap);
+            h.snapshot.request_id = h.request_id.clone();
+            h.snapshot.workspace_id = ws_id.clone();
+            h.environment_id = h.environment_id.as_deref().map(&mut remap);
+            self.put(&h)?;
+        }
+        tx.commit()?;
+        Ok(ws_id)
+    }
+
+    pub fn export_workspace(&self, workspace_id: &str) -> Result<Option<WorkspaceExport>> {
+        let Some(workspace) = self.get::<Workspace>(workspace_id)? else { return Ok(None) };
+        let data = self.load(workspace)?;
+        Ok(Some(WorkspaceExport {
+            schema: "reqlo.workspace".into(),
+            version: SCHEMA_VERSION,
+            exported_at: now_ms(),
+            history: self.history(workspace_id, HISTORY_LIMIT)?,
+            workspace: data.workspace,
+            collections: data.collections,
+            folders: data.folders,
+            requests: data.requests,
+            environments: data.environments,
+        }))
+    }
+
+    pub fn export_collection(&self, data: &WorkspaceData, collection_id: &str) -> Option<CollectionExport> {
+        let collection = data.collections.iter().find(|c| c.id == collection_id)?.clone();
+        Some(CollectionExport {
+            schema: "reqlo.collection".into(),
+            version: SCHEMA_VERSION,
+            exported_at: now_ms(),
+            folders: data.folders.iter().filter(|f| f.collection_id == collection_id).cloned().collect(),
+            requests: data
+                .requests
+                .iter()
+                .filter(|r| r.collection_id.as_deref() == Some(collection_id))
+                .cloned()
+                .collect(),
+            collection,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn sample() -> (Workspace, Collection, Folder, ApiRequest) {
+        let ws = Workspace { name: "Team".into(), ..Workspace::default() };
+        let c = Collection { workspace_id: ws.id.clone(), ..Collection::default() };
+        let f = Folder { workspace_id: ws.id.clone(), collection_id: c.id.clone(), ..Folder::default() };
+        let r = ApiRequest {
+            workspace_id: ws.id.clone(),
+            collection_id: Some(c.id.clone()),
+            folder_id: Some(f.id.clone()),
+            url: "https://x.io".into(),
+            ..ApiRequest::default()
+        };
+        (ws, c, f, r)
+    }
+
+    #[test]
+    fn persists_across_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("reqlo.db");
+        let (ws, c, f, r) = sample();
+        {
+            let store = Store::open(&path).unwrap();
+            store.put(&ws).unwrap();
+            store.put(&c).unwrap();
+            store.put(&f).unwrap();
+            store.put(&r).unwrap();
+            store.set_setting("activeEnvironment", Some("e1")).unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let data = store.load(store.ensure_workspace().unwrap()).unwrap();
+        assert_eq!(data.workspace, ws);
+        assert_eq!(data.requests, vec![r]);
+        assert_eq!(store.setting("activeEnvironment").unwrap().as_deref(), Some("e1"));
+    }
+
+    #[test]
+    fn orders_by_position_and_deletes_folders_deeply() {
+        let store = Store::open_in_memory().unwrap();
+        let (ws, c, f, r) = sample();
+        let child = Folder { parent_folder_id: Some(f.id.clone()), position: 1.0, ..f.clone() };
+        let child = Folder { id: new_id(), ..child };
+        let deep = ApiRequest { id: new_id(), folder_id: Some(child.id.clone()), position: -1.0, ..r.clone() };
+        let loose = ApiRequest { id: new_id(), folder_id: None, position: 5.0, ..r.clone() };
+        for d in [&r, &deep, &loose] {
+            store.put(d).unwrap();
+        }
+        store.put(&ws).unwrap();
+        store.put(&c).unwrap();
+        store.put(&f).unwrap();
+        store.put(&child).unwrap();
+        let data = store.load(ws.clone()).unwrap();
+        assert_eq!(data.requests.iter().map(|r| &r.id).collect::<Vec<_>>(), [&deep.id, &r.id, &loose.id]);
+        store.delete_folder(&data, &f.id).unwrap();
+        let data = store.load(ws).unwrap();
+        assert!(data.folders.is_empty());
+        assert_eq!(data.requests, vec![loose]);
+    }
+
+    #[test]
+    fn imports_under_fresh_ids_and_keeps_links() {
+        let store = Store::open_in_memory().unwrap();
+        let (ws, c, f, r) = sample();
+        let export = WorkspaceExport {
+            schema: "reqlo.workspace".into(),
+            version: SCHEMA_VERSION,
+            exported_at: 0,
+            workspace: ws.clone(),
+            collections: vec![c.clone()],
+            folders: vec![f.clone()],
+            requests: vec![r.clone()],
+            environments: vec![Environment { workspace_id: ws.id.clone(), ..Environment::default() }],
+            history: vec![],
+        };
+        let a = store.import(Export::Workspace(export.clone()), "").unwrap();
+        let b = store.import(Export::Workspace(export), "").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(store.workspaces().unwrap().len(), 2);
+        let data = store.load(store.get::<Workspace>(&a).unwrap().unwrap()).unwrap();
+        let (nc, nf, nr) = (&data.collections[0], &data.folders[0], &data.requests[0]);
+        assert_ne!(nc.id, c.id);
+        assert_eq!(nf.collection_id, nc.id);
+        assert_eq!(nr.folder_id.as_ref(), Some(&nf.id));
+        assert_eq!(nr.collection_id.as_ref(), Some(&nc.id));
+        assert_eq!(data.environments.len(), 1);
+
+        let col = store.export_collection(&data, &nc.id).unwrap();
+        store.import(Export::Collection(col), &a).unwrap();
+        let data = store.load(data.workspace).unwrap();
+        assert_eq!(data.collections.len(), 2);
+        assert_eq!(data.collections[1].position, 1.0);
+    }
+
+    #[test]
+    fn trims_history_but_keeps_pinned() {
+        let store = Store::open_in_memory().unwrap();
+        let pinned =
+            HistoryEntry { id: new_id(), workspace_id: "w".into(), executed_at: 0, pinned: true, ..Default::default() };
+        store.add_history(&pinned).unwrap();
+        for i in 1..=HISTORY_LIMIT as i64 + 3 {
+            store
+                .add_history(&HistoryEntry {
+                    id: new_id(),
+                    workspace_id: "w".into(),
+                    executed_at: i,
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+        let all = store.history("w", usize::MAX).unwrap();
+        assert_eq!(all.len(), HISTORY_LIMIT + 1);
+        assert_eq!(all[0].executed_at, HISTORY_LIMIT as i64 + 3);
+        assert!(all.iter().any(|h| h.pinned));
+    }
+}

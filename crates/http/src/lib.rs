@@ -1,0 +1,255 @@
+//! The desktop app's HTTP transport: what `/api/proxy` does for the web build,
+//! done in-process instead of on a server.
+//!
+//! The web build has to tunnel every send through its own server because a
+//! browser applies CORS and drops headers it considers its own (`Cookie`,
+//! `Host`, `Origin`, ...). Here the request leaves the machine exactly as the
+//! user wrote it: no CORS, no forbidden headers, and nothing to deploy.
+//!
+//! Kept free of Tauri so it builds and tests on its own (`cargo test -p
+//! reqlo-http`) without a webview toolkit installed.
+
+use std::error::Error as StdError;
+use std::fmt;
+use std::io;
+
+use bytes::Bytes;
+use futures_util::StreamExt;
+use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
+use reqwest::{Method, Url, redirect};
+use serde::{Deserialize, Serialize};
+
+/// Matches what browsers allow before giving up on a redirect loop, and what
+/// the web proxy uses.
+pub const MAX_REDIRECTS: usize = 20;
+
+/// One request, as the UI built it.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutgoingRequest {
+    pub url: String,
+    pub method: String,
+    /// In order, repeats allowed.
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
+    #[serde(skip)]
+    pub body: Option<Vec<u8>>,
+    /// `false` hands a 3xx back as it is, for someone testing the redirect.
+    #[serde(default = "default_true")]
+    pub follow_redirects: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
+/// Status line and headers, sent before any of the body.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResponseHead {
+    pub status: u16,
+    pub status_text: String,
+    /// As the server sent them, repeats (each `set-cookie`) kept apart. The
+    /// body is decompressed, so `content-encoding` and `content-length` are
+    /// gone, exactly as with the web proxy.
+    pub headers: Vec<(String, String)>,
+    /// Where the response actually came from, after any redirects.
+    pub url: String,
+}
+
+/// Why a send failed. `Display` is the sentence the UI shows.
+#[derive(Debug)]
+pub enum SendError {
+    InvalidUrl(String),
+    UnsupportedScheme(String),
+    InvalidMethod(String),
+    InvalidHeader(String),
+    Connect {
+        host: String,
+        reason: String,
+    },
+    TooManyRedirects,
+    /// The connection dropped or the body couldn't be decoded after the
+    /// head had already arrived.
+    Body(String),
+    Other(String),
+}
+
+impl fmt::Display for SendError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidUrl(url) => write!(f, "Invalid URL: {url}"),
+            Self::UnsupportedScheme(scheme) => {
+                write!(f, "Only http and https URLs can be sent (got {scheme}:).")
+            }
+            Self::InvalidMethod(method) => write!(f, "Invalid HTTP method: {method}"),
+            Self::InvalidHeader(name) => write!(f, "Invalid header: {name}"),
+            Self::Connect { host, reason } => write!(f, "Couldn't connect to {host}: {reason}."),
+            Self::TooManyRedirects => {
+                write!(f, "Too many redirects (stopped after {MAX_REDIRECTS}).")
+            }
+            Self::Body(detail) => write!(f, "The response body couldn't be read: {detail}"),
+            Self::Other(detail) => f.write_str(detail),
+        }
+    }
+}
+
+impl StdError for SendError {}
+
+/// Two pooled clients, one per redirect mode: reqwest fixes the policy per
+/// client, and building a client per send would throw the connection pool
+/// away every time.
+#[derive(Clone)]
+pub struct HttpClient {
+    following: reqwest::Client,
+    manual: reqwest::Client,
+}
+
+impl HttpClient {
+    /// `user_agent` is sent unless the request sets its own.
+    pub fn new(user_agent: &str) -> Result<Self, SendError> {
+        let build = |policy: redirect::Policy| {
+            let mut defaults = HeaderMap::new();
+            defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
+            reqwest::Client::builder()
+                .user_agent(user_agent)
+                .default_headers(defaults)
+                .redirect(policy)
+                .build()
+                .map_err(|e| SendError::Other(format!("Couldn't start the HTTP client: {e}")))
+        };
+        Ok(Self {
+            // reqwest's own following already does what the web proxy does by
+            // hand: 303 (and 301/302 after a POST) become a GET without the
+            // body, and Authorization/Cookie are dropped when the redirect
+            // leaves the original host.
+            following: build(redirect::Policy::limited(MAX_REDIRECTS))?,
+            manual: build(redirect::Policy::none())?,
+        })
+    }
+
+    /// Sends `request`, calling `on_head` once the status and headers are in
+    /// and `on_chunk` for each piece of the body as it arrives, so a stream
+    /// (SSE, long-poll) shows up live. Dropping the future cancels the send.
+    pub async fn send(
+        &self,
+        request: OutgoingRequest,
+        on_head: impl FnOnce(ResponseHead),
+        mut on_chunk: impl FnMut(Bytes),
+    ) -> Result<(), SendError> {
+        let url = Url::parse(&request.url).map_err(|_| SendError::InvalidUrl(request.url.clone()))?;
+        if url.scheme() != "http" && url.scheme() != "https" {
+            return Err(SendError::UnsupportedScheme(url.scheme().to_owned()));
+        }
+        let method = Method::from_bytes(request.method.trim().as_bytes())
+            .map_err(|_| SendError::InvalidMethod(request.method.clone()))?;
+
+        let mut headers = HeaderMap::new();
+        for (name, value) in &request.headers {
+            let header_name =
+                HeaderName::from_bytes(name.trim().as_bytes()).map_err(|_| SendError::InvalidHeader(name.clone()))?;
+            let header_value =
+                HeaderValue::from_bytes(value.as_bytes()).map_err(|_| SendError::InvalidHeader(name.clone()))?;
+            headers.append(header_name, header_value);
+        }
+
+        let client = if request.follow_redirects { &self.following } else { &self.manual };
+        let mut builder = client.request(method, url.clone()).headers(headers);
+        if let Some(body) = request.body {
+            builder = builder.body(body);
+        }
+
+        let response = builder.send().await.map_err(|e| describe(&e, &url))?;
+
+        let mut head_headers = Vec::with_capacity(response.headers().len());
+        for (name, value) in response.headers() {
+            head_headers.push((name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).into_owned()));
+        }
+        on_head(ResponseHead {
+            status: response.status().as_u16(),
+            status_text: response.status().canonical_reason().unwrap_or("").to_owned(),
+            headers: head_headers,
+            url: response.url().to_string(),
+        });
+
+        let mut body = response.bytes_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(|e| SendError::Body(chain_text(&e)))?;
+            if !chunk.is_empty() {
+                on_chunk(chunk);
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Every message in an error's source chain, joined. reqwest's own message is
+/// usually just "error sending request"; the reason is further down.
+fn chain_text(error: &(dyn StdError + 'static)) -> String {
+    let mut parts = vec![error.to_string()];
+    let mut source = error.source();
+    while let Some(inner) = source {
+        let text = inner.to_string();
+        if !parts.iter().any(|p| p.contains(&text)) {
+            parts.push(text);
+        }
+        source = inner.source();
+    }
+    parts.join(": ")
+}
+
+fn io_kind(error: &(dyn StdError + 'static)) -> Option<io::ErrorKind> {
+    let mut source: Option<&(dyn StdError + 'static)> = Some(error);
+    while let Some(inner) = source {
+        if let Some(io) = inner.downcast_ref::<io::Error>() {
+            return Some(io.kind());
+        }
+        source = inner.source();
+    }
+    None
+}
+
+/// The failure in words, with the same codes the web proxy reports so a user
+/// switching between the two sees the same thing.
+fn describe(error: &reqwest::Error, url: &Url) -> SendError {
+    if error.is_redirect() {
+        return SendError::TooManyRedirects;
+    }
+    let host = match (url.host_str(), url.port()) {
+        (Some(h), Some(p)) => format!("{h}:{p}"),
+        (Some(h), None) => h.to_owned(),
+        _ => url.as_str().to_owned(),
+    };
+    let text = chain_text(error);
+    let lower = text.to_lowercase();
+
+    let reason = match io_kind(error) {
+        Some(io::ErrorKind::ConnectionRefused) => {
+            Some("the connection was refused — nothing is listening on that host and port (ECONNREFUSED)")
+        }
+        Some(io::ErrorKind::ConnectionReset) => Some("the connection was reset by the other side (ECONNRESET)"),
+        Some(io::ErrorKind::TimedOut) => Some("the connection timed out (ETIMEDOUT)"),
+        Some(io::ErrorKind::HostUnreachable) => Some("the host is unreachable (EHOSTUNREACH)"),
+        Some(io::ErrorKind::NetworkUnreachable) => Some("the network is unreachable (ENETUNREACH)"),
+        _ => None,
+    };
+    if let Some(reason) = reason {
+        return SendError::Connect { host, reason: reason.to_owned() };
+    }
+    if lower.contains("dns error") || lower.contains("failed to lookup address") {
+        return SendError::Connect {
+            host,
+            reason: "the host name couldn't be resolved (DNS lookup failed) (ENOTFOUND)".to_owned(),
+        };
+    }
+    if lower.contains("certificate") || lower.contains("tls") || lower.contains("handshake") {
+        return SendError::Connect { host, reason: format!("TLS problem — {text}") };
+    }
+    if error.is_connect() || error.is_request() {
+        return SendError::Connect { host, reason: text };
+    }
+    SendError::Other(text)
+}
+
+#[cfg(test)]
+mod tests;

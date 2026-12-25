@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Reqlo
+Comment=Local-first API client
+Exec=reqlo
+Icon=reqlo
+Terminal=false
+Categories=Development;Network;
+StartupWMClass=reqlo

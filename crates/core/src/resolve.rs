@@ -1,0 +1,492 @@
+//! Turns a saved request into exactly what goes on the wire, as the web
+//! build's buildResolvedRequestArtifacts does: defaults inherited, variables
+//! filled, auth applied, query appended, body serialized.
+
+use std::collections::BTreeSet;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as B64;
+
+use crate::inherit::{Ancestors, apply_defaults};
+use crate::model::{
+    ApiKeyLocation, ApiRequest, AuthType, BodyDrafts, BodyType, Environment, FormDataKind, HttpMethod, Kv, StoredFile,
+    Workspace, now_ms,
+};
+use crate::template::{VarMap, missing_host_variables, normalize_url, resolve, var_map};
+
+/// A request ready to hand to the HTTP client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Prepared {
+    pub method: HttpMethod,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Option<Vec<u8>>,
+    pub follow_redirects: bool,
+    pub timeout_ms: u64,
+    /// Variables referenced but not defined anywhere; each became "".
+    pub unresolved: Vec<String>,
+    /// The unresolved ones that left the URL without a host.
+    pub missing_host: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum PrepareError {
+    /// A file attached to the body couldn't be read.
+    File { name: String, reason: String },
+}
+
+impl std::fmt::Display for PrepareError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::File { name, reason } => write!(f, "Couldn't read the attached file \"{name}\": {reason}"),
+        }
+    }
+}
+
+impl std::error::Error for PrepareError {}
+
+/// Variable precedence, lowest first: workspace globals, collection, folders
+/// outer to inner, the active environment.
+pub fn variables(workspace: Option<&Workspace>, ancestors: &Ancestors, environment: Option<&Environment>) -> VarMap {
+    let inherited = ancestors.variables();
+    let globals = workspace.map(|w| w.globals.as_slice()).unwrap_or_default();
+    let env = environment.map(|e| e.variables.as_slice()).unwrap_or_default();
+    var_map([globals, inherited.as_slice(), env])
+}
+
+/// Sets a header, replacing any with the same name in another case.
+pub fn set_header(headers: &mut Vec<(String, String)>, key: &str, value: String) {
+    headers.retain(|(k, _)| !k.eq_ignore_ascii_case(key));
+    headers.push((key.to_owned(), value));
+}
+
+fn resolve_rows(rows: &[Kv], vars: &VarMap, misses: &mut BTreeSet<String>) -> Vec<(String, String)> {
+    rows.iter()
+        .filter(|kv| kv.enabled && !kv.key.trim().is_empty())
+        .map(|kv| (resolve(&kv.key, vars, misses), resolve(&kv.value, vars, misses)))
+        .collect()
+}
+
+pub fn prepare(
+    request: &ApiRequest,
+    ancestors: &Ancestors,
+    workspace: Option<&Workspace>,
+    environment: Option<&Environment>,
+) -> Result<Prepared, PrepareError> {
+    let vars = variables(workspace, ancestors, environment);
+    prepare_with(request, ancestors, &vars, now_ms())
+}
+
+/// `now` decides whether a cached OAuth token has expired.
+pub fn prepare_with(
+    request: &ApiRequest,
+    ancestors: &Ancestors,
+    vars: &VarMap,
+    now: i64,
+) -> Result<Prepared, PrepareError> {
+    let request = apply_defaults(request, ancestors);
+    let mut misses = BTreeSet::new();
+    let mut query = resolve_rows(&request.query_params, vars, &mut misses);
+    let mut headers: Vec<(String, String)> = Vec::new();
+    for (k, v) in resolve_rows(&request.headers, vars, &mut misses) {
+        set_header(&mut headers, &k, v);
+    }
+
+    let auth = &request.auth;
+    let field = |v: &Option<String>, misses: &mut BTreeSet<String>| resolve(v.as_deref().unwrap_or(""), vars, misses);
+    match auth.kind {
+        AuthType::Basic => {
+            let user = field(&auth.username, &mut misses);
+            let pass = field(&auth.password, &mut misses);
+            if !user.is_empty() || !pass.is_empty() {
+                set_header(&mut headers, "Authorization", format!("Basic {}", B64.encode(format!("{user}:{pass}"))));
+            }
+        }
+        AuthType::Bearer => {
+            let token = field(&auth.token, &mut misses);
+            if !token.is_empty() {
+                set_header(&mut headers, "Authorization", format!("Bearer {token}"));
+            }
+        }
+        AuthType::ApiKey => {
+            let key = field(&auth.key, &mut misses);
+            let value = field(&auth.value, &mut misses);
+            if !key.is_empty() {
+                if auth.add_to == Some(ApiKeyLocation::Query) {
+                    query.push((key, value));
+                } else {
+                    set_header(&mut headers, &key, value);
+                }
+            }
+        }
+        AuthType::Oauth2 => {
+            if let Some(token) = auth.oauth2.as_ref().and_then(|o| o.cached_token.as_ref())
+                && token.expires_at.is_none_or(|at| at > now)
+            {
+                set_header(&mut headers, "Authorization", format!("{} {}", token.token_type, token.access_token));
+            }
+        }
+        AuthType::Inherit | AuthType::None => {}
+    }
+
+    // Normalize after substitution: "{{BASE_URL}}/todos" only has a scheme
+    // once BASE_URL is filled in.
+    let template_url = request.url.trim();
+    let base = normalize_url(&resolve(template_url, vars, &mut misses));
+    let url = if query.is_empty() {
+        base.clone()
+    } else {
+        let encoded = form_urlencoded::Serializer::new(String::new()).extend_pairs(&query).finish();
+        format!("{base}{}{encoded}", if base.contains('?') { '&' } else { '?' })
+    };
+
+    let body = if request.method.allows_body() || request.body_type == BodyType::None {
+        serialize_body(request.body_type, &resolve_drafts(&request.body_drafts, vars, &mut misses))?
+    } else {
+        // The web build still serializes (and fetch then refuses); here a
+        // GET's body is simply not sent, but its variables still count.
+        let _ = resolve_drafts(&request.body_drafts, vars, &mut misses);
+        None
+    };
+    if let Some(body) = &body {
+        let has_type = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+        if request.body_type == BodyType::FormData {
+            // The boundary is ours; a hand-written multipart type can't match it.
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+            headers.push(("Content-Type".into(), body.content_type.clone()));
+        } else if !has_type && !body.content_type.is_empty() {
+            headers.push(("Content-Type".into(), body.content_type.clone()));
+        }
+    }
+
+    let missing_host = missing_host_variables(template_url, &base, &misses);
+    Ok(Prepared {
+        method: request.method,
+        url,
+        headers,
+        body: body.map(|b| b.bytes),
+        follow_redirects: request.follows_redirects(),
+        timeout_ms: request.timeout_ms,
+        unresolved: misses.into_iter().collect(),
+        missing_host,
+    })
+}
+
+fn resolve_drafts(drafts: &BodyDrafts, vars: &VarMap, misses: &mut BTreeSet<String>) -> BodyDrafts {
+    let mut out = drafts.clone();
+    out.json = resolve(&drafts.json, vars, misses);
+    out.raw = resolve(&drafts.raw, vars, misses);
+    out.xml = resolve(&drafts.xml, vars, misses);
+    for row in &mut out.url_encoded {
+        row.key = resolve(&row.key, vars, misses);
+        row.value = resolve(&row.value, vars, misses);
+    }
+    for row in &mut out.form_data {
+        row.key = resolve(&row.key, vars, misses);
+        row.value = resolve(&row.value, vars, misses);
+    }
+    out.graphql.query = resolve(&drafts.graphql.query, vars, misses);
+    out.graphql.variables = resolve(&drafts.graphql.variables, vars, misses);
+    out.graphql.operation_name = resolve(&drafts.graphql.operation_name, vars, misses);
+    out
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SerializedBody {
+    pub bytes: Vec<u8>,
+    /// Empty when the body type implies none.
+    pub content_type: String,
+}
+
+fn file_bytes(file: &StoredFile) -> Result<Vec<u8>, PrepareError> {
+    let fail = |reason: String| PrepareError::File { name: file.name.clone(), reason };
+    if let Some(path) = &file.path {
+        return std::fs::read(path).map_err(|e| fail(e.to_string()));
+    }
+    match &file.blob_data {
+        Some(data) => B64.decode(data).map_err(|e| fail(e.to_string())),
+        None => Err(fail("its content wasn't saved".into())),
+    }
+}
+
+/// The GraphQL POST body. Variables that aren't valid JSON go as a string,
+/// as the web build does, so the server's error names the problem.
+pub fn graphql_payload(drafts: &BodyDrafts) -> String {
+    let raw = drafts.graphql.variables.trim();
+    let variables = if raw.is_empty() {
+        serde_json::json!({})
+    } else {
+        serde_json::from_str(raw).unwrap_or_else(|_| serde_json::Value::String(raw.to_owned()))
+    };
+    let mut payload = serde_json::json!({ "query": drafts.graphql.query, "variables": variables });
+    if !drafts.graphql.operation_name.is_empty() {
+        payload["operationName"] = drafts.graphql.operation_name.clone().into();
+    }
+    serde_json::to_string_pretty(&payload).unwrap_or_default()
+}
+
+pub fn serialize_body(body_type: BodyType, drafts: &BodyDrafts) -> Result<Option<SerializedBody>, PrepareError> {
+    let text = |s: &str| {
+        Some(SerializedBody {
+            bytes: s.as_bytes().to_vec(),
+            content_type: body_type.auto_content_type().unwrap_or_default().to_owned(),
+        })
+    };
+    Ok(match body_type {
+        BodyType::None => None,
+        BodyType::Json => text(&drafts.json),
+        BodyType::Raw => text(&drafts.raw),
+        BodyType::Xml => text(&drafts.xml),
+        BodyType::Graphql => text(&graphql_payload(drafts)),
+        BodyType::UrlEncoded => {
+            let rows = drafts.url_encoded.iter().filter(|r| r.enabled && !r.key.trim().is_empty());
+            let encoded = form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(rows.map(|r| (r.key.as_str(), r.value.as_str())))
+                .finish();
+            text(&encoded)
+        }
+        BodyType::Binary => match &drafts.binary.file {
+            Some(file) => Some(SerializedBody {
+                bytes: file_bytes(file)?,
+                content_type: if file.mime_type.is_empty() {
+                    "application/octet-stream".into()
+                } else {
+                    file.mime_type.clone()
+                },
+            }),
+            None => None,
+        },
+        BodyType::FormData => {
+            let boundary = format!("----ReqloBoundary{}", uuid::Uuid::new_v4().simple());
+            let mut out = Vec::new();
+            for row in drafts.form_data.iter().filter(|r| r.enabled && !r.key.trim().is_empty()) {
+                let name = quote(&row.key);
+                match row.kind {
+                    FormDataKind::Text => {
+                        out.extend_from_slice(
+                            format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n")
+                                .as_bytes(),
+                        );
+                        out.extend_from_slice(row.value.as_bytes());
+                        out.extend_from_slice(b"\r\n");
+                    }
+                    FormDataKind::File => {
+                        for file in &row.files {
+                            let mime = row
+                                .content_type
+                                .clone()
+                                .filter(|t| !t.is_empty())
+                                .or_else(|| (!file.mime_type.is_empty()).then(|| file.mime_type.clone()))
+                                .unwrap_or_else(|| "application/octet-stream".into());
+                            out.extend_from_slice(
+                                format!(
+                                    "--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{}\"\r\nContent-Type: {mime}\r\n\r\n",
+                                    quote(&file.name)
+                                )
+                                .as_bytes(),
+                            );
+                            out.extend_from_slice(&file_bytes(file)?);
+                            out.extend_from_slice(b"\r\n");
+                        }
+                    }
+                }
+            }
+            out.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+            Some(SerializedBody { bytes: out, content_type: format!("multipart/form-data; boundary={boundary}") })
+        }
+    })
+}
+
+/// Escapes a multipart name the way browsers do (WHATWG): quotes and line
+/// breaks percent-encoded.
+fn quote(name: &str) -> String {
+    name.replace('"', "%22").replace('\r', "%0D").replace('\n', "%0A")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Auth, Collection, FormDataRow, OAuth2CachedToken, OAuth2Config, RequestDefaults};
+
+    fn vars(pairs: &[(&str, &str)]) -> VarMap {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn header<'a>(p: &'a Prepared, name: &str) -> Option<&'a str> {
+        p.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case(name)).map(|(_, v)| v.as_str())
+    }
+
+    #[test]
+    fn fills_url_query_and_headers() {
+        let req = ApiRequest {
+            url: "{{host}}/users/{{id}}?a=1".into(),
+            query_params: vec![Kv::new("q", "{{term}} & more"), Kv::new("", "skipped")],
+            headers: vec![Kv::new("X-Env", "{{env}}")],
+            ..ApiRequest::default()
+        };
+        let p = prepare_with(
+            &req,
+            &Ancestors::default(),
+            &vars(&[("host", "api.example.com"), ("id", "7"), ("term", "a b")]),
+            0,
+        )
+        .unwrap();
+        assert_eq!(p.url, "https://api.example.com/users/7?a=1&q=a+b+%26+more");
+        assert_eq!(header(&p, "x-env"), Some(""));
+        assert_eq!(p.unresolved, ["env"]);
+        assert!(p.missing_host.is_empty());
+        assert!(p.body.is_none());
+    }
+
+    #[test]
+    fn flags_a_missing_base_url() {
+        let req = ApiRequest { url: "{{baseUrl}}/todos".into(), ..ApiRequest::default() };
+        let p = prepare_with(&req, &Ancestors::default(), &VarMap::new(), 0).unwrap();
+        assert_eq!(p.url, "/todos");
+        assert_eq!(p.missing_host, ["baseUrl"]);
+    }
+
+    #[test]
+    fn applies_each_auth_kind() {
+        let base = ApiRequest { url: "https://x.io".into(), ..ApiRequest::default() };
+        let v = vars(&[("pw", "pässword")]);
+        let basic = ApiRequest {
+            auth: Auth { username: Some("me".into()), password: Some("{{pw}}".into()), ..Auth::of(AuthType::Basic) },
+            ..base.clone()
+        };
+        let p = prepare_with(&basic, &Ancestors::default(), &v, 0).unwrap();
+        assert_eq!(header(&p, "authorization").unwrap(), format!("Basic {}", B64.encode("me:pässword".as_bytes())));
+
+        let key = ApiRequest {
+            auth: Auth {
+                key: Some("api_key".into()),
+                value: Some("s3".into()),
+                add_to: Some(ApiKeyLocation::Query),
+                ..Auth::of(AuthType::ApiKey)
+            },
+            ..base.clone()
+        };
+        assert_eq!(prepare_with(&key, &Ancestors::default(), &v, 0).unwrap().url, "https://x.io?api_key=s3");
+
+        let token = |expires_at| ApiRequest {
+            auth: Auth {
+                oauth2: Some(OAuth2Config {
+                    cached_token: Some(OAuth2CachedToken {
+                        access_token: "t".into(),
+                        token_type: "Bearer".into(),
+                        expires_at,
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                ..Auth::of(AuthType::Oauth2)
+            },
+            ..base.clone()
+        };
+        assert_eq!(
+            header(&prepare_with(&token(Some(100)), &Ancestors::default(), &v, 50).unwrap(), "authorization"),
+            Some("Bearer t")
+        );
+        assert_eq!(
+            header(&prepare_with(&token(Some(100)), &Ancestors::default(), &v, 100).unwrap(), "authorization"),
+            None
+        );
+        assert_eq!(
+            header(&prepare_with(&token(None), &Ancestors::default(), &v, 9e15 as i64).unwrap(), "authorization"),
+            Some("Bearer t")
+        );
+    }
+
+    #[test]
+    fn inherits_collection_auth_and_headers() {
+        let anc = Ancestors {
+            collection: Some(Collection {
+                defaults: RequestDefaults {
+                    auth: Auth { token: Some("{{tok}}".into()), ..Auth::of(AuthType::Bearer) },
+                    headers: vec![Kv::new("X-Team", "core")],
+                    variables: vec![Kv::new("tok", "col-token")],
+                    ..RequestDefaults::default()
+                },
+                ..Collection::default()
+            }),
+            folders: vec![],
+        };
+        let req = ApiRequest { url: "https://x.io".into(), ..ApiRequest::default() };
+        let p = prepare_with(&req, &anc, &var_map([anc.variables().as_slice()]), 0).unwrap();
+        assert_eq!(header(&p, "authorization"), Some("Bearer col-token"));
+        assert_eq!(header(&p, "x-team"), Some("core"));
+    }
+
+    #[test]
+    fn json_body_gets_a_content_type_unless_one_is_set() {
+        let mut req = ApiRequest {
+            method: HttpMethod::Post,
+            url: "https://x.io".into(),
+            body_type: BodyType::Json,
+            ..ApiRequest::default()
+        };
+        req.body_drafts.json = r#"{"id":"{{id}}"}"#.into();
+        let p = prepare_with(&req, &Ancestors::default(), &vars(&[("id", "9")]), 0).unwrap();
+        assert_eq!(p.body.as_deref(), Some(br#"{"id":"9"}"#.as_slice()));
+        assert_eq!(header(&p, "content-type"), Some("application/json"));
+
+        req.headers = vec![Kv::new("content-type", "application/vnd.api+json")];
+        let p = prepare_with(&req, &Ancestors::default(), &VarMap::new(), 0).unwrap();
+        assert_eq!(header(&p, "content-type"), Some("application/vnd.api+json"));
+        assert_eq!(p.headers.len(), 1);
+    }
+
+    #[test]
+    fn get_sends_no_body() {
+        let mut req = ApiRequest { url: "https://x.io".into(), body_type: BodyType::Json, ..ApiRequest::default() };
+        req.body_drafts.json = "{{x}}".into();
+        let p = prepare_with(&req, &Ancestors::default(), &VarMap::new(), 0).unwrap();
+        assert!(p.body.is_none());
+        assert_eq!(header(&p, "content-type"), None);
+        assert_eq!(p.unresolved, ["x"]);
+    }
+
+    #[test]
+    fn multipart_replaces_a_hand_written_type() {
+        let mut req = ApiRequest {
+            method: HttpMethod::Post,
+            url: "https://x.io".into(),
+            body_type: BodyType::FormData,
+            headers: vec![Kv::new("Content-Type", "multipart/form-data; boundary=stale")],
+            ..ApiRequest::default()
+        };
+        req.body_drafts.form_data = vec![
+            FormDataRow { key: "name".into(), value: "Ann".into(), ..FormDataRow::default() },
+            FormDataRow {
+                key: "doc".into(),
+                kind: FormDataKind::File,
+                files: vec![StoredFile {
+                    name: "a.txt".into(),
+                    mime_type: "text/plain".into(),
+                    blob_data: Some(B64.encode("hi")),
+                    ..Default::default()
+                }],
+                ..FormDataRow::default()
+            },
+        ];
+        let p = prepare_with(&req, &Ancestors::default(), &VarMap::new(), 0).unwrap();
+        let ct = header(&p, "content-type").unwrap();
+        let boundary = ct.strip_prefix("multipart/form-data; boundary=").unwrap();
+        let body = String::from_utf8(p.body.clone().unwrap()).unwrap();
+        assert!(body.contains("name=\"name\"\r\n\r\nAnn\r\n"));
+        assert!(body.contains("filename=\"a.txt\"\r\nContent-Type: text/plain\r\n\r\nhi\r\n"));
+        assert!(body.ends_with(&format!("--{boundary}--\r\n")));
+        assert_eq!(p.headers.len(), 1);
+    }
+
+    #[test]
+    fn urlencoded_and_graphql() {
+        let mut d = BodyDrafts { url_encoded: vec![Kv::new("a b", "c&d"), Kv::new("", "x")], ..Default::default() };
+        assert_eq!(serialize_body(BodyType::UrlEncoded, &d).unwrap().unwrap().bytes, b"a+b=c%26d");
+        d.graphql.query = "{ me { id } }".into();
+        d.graphql.variables = "not json".into();
+        let v: serde_json::Value = serde_json::from_str(&graphql_payload(&d)).unwrap();
+        assert_eq!(v["variables"], "not json");
+        assert!(v.get("operationName").is_none());
+    }
+}
