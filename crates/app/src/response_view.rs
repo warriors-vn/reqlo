@@ -1,10 +1,10 @@
 //! The last response: status line, body and headers.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Sizable as _,
+    ActiveTheme as _, Disableable as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Editor, EditorState},
+    input::{Editor, EditorState, Search},
     spinner::Spinner,
     tab::{Tab, TabBar},
     v_flex,
@@ -13,6 +13,29 @@ use gpui_kit::{prelude::*, *};
 
 use crate::net::Response;
 use crate::theme::{format_bytes, format_duration, status_color};
+
+impl ResponseView {
+    /// Opens the body's search panel, showing the body first if need be.
+    pub fn find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = &self.response else { return };
+        if r.error.is_some() || r.body.is_empty() {
+            return;
+        }
+        if self.tab != 0 {
+            self.tab = 0;
+            cx.notify();
+            cx.on_next_frame(window, |this, window, cx| this.open_search(window, cx));
+        } else {
+            self.open_search(window, cx);
+        }
+    }
+
+    fn open_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let handle = self.body.read(cx).focus_handle(cx);
+        handle.focus(window, cx);
+        handle.dispatch_action(&Search, window, cx);
+    }
+}
 
 pub struct ResponseView {
     response: Option<Response>,
@@ -164,6 +187,14 @@ impl Render for ResponseView {
                         .child("Mocked"),
                 )
             });
+        let find = (r.error.is_none() && !r.body.is_empty()).then(|| {
+            Button::new("find-in-response")
+                .small()
+                .ghost()
+                .icon(IconName::Search)
+                .tooltip("Find in response (Ctrl+F)")
+                .on_click(cx.listener(|this, _, window, cx| this.find(window, cx)))
+        });
         let save_mock = (self.mockable && !r.mocked).then(|| {
             let problem = mock_problem(r);
             Button::new("save-as-mock")
@@ -207,7 +238,7 @@ impl Render for ResponseView {
             .size_full()
             .child(
                 h_flex().justify_between().border_b_1().border_color(theme.border).child(status_line).child(
-                    h_flex().gap_2().px_3().children(save_mock).child(
+                    h_flex().gap_2().px_3().children(find).children(save_mock).child(
                         TabBar::new("response-tabs")
                             .small()
                             .selected_index(self.tab)

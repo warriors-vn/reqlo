@@ -26,6 +26,7 @@ actions!(
         NewCollection,
         OpenGlobals,
         OpenSettings,
+        FindInResponse,
     ]
 );
 
@@ -39,6 +40,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
         &[
             (&NewRequest, "New request"),
             (&SendRequest, "Send the open request"),
+            (&FindInResponse, "Find in the response"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
             (&PreviousTab, "Previous tab"),
@@ -100,6 +102,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-alt-e", ExportWorkspace),
         bind!("secondary-/", ShowShortcuts),
         bind!("secondary-k", OpenPalette),
+        bind!("secondary-f", FindInResponse),
         bind!("secondary-,", OpenSettings),
         bind!("secondary-p", OpenPalette),
     ];
@@ -131,6 +134,11 @@ impl Workbench {
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| show_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.show_palette(window, cx)))
             .on_action(cx.listener(|this, _: &NewCollection, window, cx| this.new_collection(window, cx)))
+            .on_action(cx.listener(|this, _: &FindInResponse, window, cx| {
+                if matches!(this.main, Main::Request(_)) {
+                    this.response.update(cx, |r, cx| r.find(window, cx));
+                }
+            }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.show_settings(window, cx)))
             .on_action(cx.listener(|this, _: &OpenGlobals, window, cx| this.open(Main::Globals, window, cx)))
     }
