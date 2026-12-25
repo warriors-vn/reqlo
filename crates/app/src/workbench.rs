@@ -2,6 +2,7 @@
 //! response on the right.
 
 pub mod keys;
+mod palette;
 mod run;
 mod tabs;
 

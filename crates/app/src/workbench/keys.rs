@@ -22,6 +22,9 @@ actions!(
         ImportFile,
         ExportWorkspace,
         ShowShortcuts,
+        OpenPalette,
+        NewCollection,
+        OpenGlobals,
     ]
 );
 
@@ -40,7 +43,10 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&PreviousTab, "Previous tab"),
         ],
     ),
-    ("Navigation", &[(&OpenHistory, "History"), (&NewEnvironment, "New environment")]),
+    (
+        "Navigation",
+        &[(&OpenPalette, "Command palette"), (&OpenHistory, "History"), (&NewEnvironment, "New environment")],
+    ),
     (
         "Import and export",
         &[
@@ -51,6 +57,20 @@ const GROUPS: &[(&str, &[Entry])] = &[
     ),
     ("Help", &[(&ShowShortcuts, "Keyboard shortcuts")]),
 ];
+
+/// Commands only the palette offers.
+const UNBOUND: &[Entry] = &[(&NewCollection, "New collection"), (&OpenGlobals, "Globals")];
+
+/// What the command palette lists under Commands.
+pub(super) fn commands() -> Vec<(Box<dyn Action>, &'static str)> {
+    GROUPS
+        .iter()
+        .flat_map(|(_, items)| items.iter())
+        .chain(UNBOUND)
+        .filter(|(action, _)| !action.partial_eq(&OpenPalette))
+        .map(|(action, title)| (action.boxed_clone(), *title))
+        .collect()
+}
 
 pub fn init(cx: &mut App) {
     let context = KeyBindingContextPredicate::parse(CONTEXT).ok().map(std::rc::Rc::new);
@@ -73,6 +93,8 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-o", ImportFile),
         bind!("secondary-alt-e", ExportWorkspace),
         bind!("secondary-/", ShowShortcuts),
+        bind!("secondary-k", OpenPalette),
+        bind!("secondary-p", OpenPalette),
     ];
     cx.bind_keys(bindings);
 }
@@ -100,6 +122,9 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ImportFile, window, cx| this.import(window, cx)))
             .on_action(cx.listener(|this, _: &ExportWorkspace, window, cx| this.export(window, cx)))
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| show_shortcuts(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.show_palette(window, cx)))
+            .on_action(cx.listener(|this, _: &NewCollection, window, cx| this.new_collection(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenGlobals, window, cx| this.open(Main::Globals, window, cx)))
     }
 
     /// Moves to the tab `by` places along, wrapping around; from anything
