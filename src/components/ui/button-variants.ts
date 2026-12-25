@@ -24,6 +24,11 @@ export const buttonVariants = cva(
         "destructive-soft":
           "border border-destructive/30 bg-destructive/5 text-destructive hover:bg-destructive/10",
         ghost: "text-muted-foreground hover:bg-accent hover:text-foreground",
+        /** Quiet until hovered, then destructive — remove-row and delete icons. */
+        "ghost-destructive": "text-muted-foreground hover:bg-destructive/10 hover:text-destructive",
+        /** Dashed outline — "+ Add row" style affordances under a list. */
+        dashed:
+          "border border-dashed border-border text-muted-foreground hover:border-foreground/20 hover:bg-accent/60 hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
@@ -31,6 +36,8 @@ export const buttonVariants = cva(
         default: "h-9 px-3.5",
         icon: "h-8 w-8",
         "icon-sm": "h-7 w-7 rounded-md",
+        /** Inline in dense rows (tree items, search bar): still a 24px hit area. */
+        "icon-xs": "h-6 w-6 rounded-md [&_svg]:size-3",
       },
     },
     defaultVariants: {

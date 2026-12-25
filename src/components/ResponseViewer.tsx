@@ -263,13 +263,9 @@ export function ResponseViewer({
               </span>
             )}
 
-            <TabsList className="h-auto gap-1 rounded-xl bg-transparent p-0">
+            <TabsList>
               {(["body", "headers"] as const).map((item) => (
-                <TabsTrigger
-                  key={item}
-                  value={item}
-                  className="rounded-xl bg-transparent px-2.5 py-1.5 font-medium text-muted-foreground shadow-none data-[state=active]:bg-accent data-[state=active]:text-foreground data-[state=active]:shadow-none"
-                >
+                <TabsTrigger key={item} value={item}>
                   {item === "body" ? "Body" : `Headers (${headerCount})`}
                 </TabsTrigger>
               ))}

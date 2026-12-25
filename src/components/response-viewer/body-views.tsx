@@ -18,9 +18,9 @@ export function renderBodyViewTabs(
   return (
     <div className="border-b border-border/70 px-4 py-3">
       <Tabs value={bodyView} onValueChange={(value) => setBodyView(value as BodyView)}>
-        <TabsList className="h-9 rounded-xl bg-background/80">
+        <TabsList>
           {views.map((view) => (
-            <TabsTrigger key={view.id} value={view.id} className="gap-1 rounded-lg px-3 text-xs">
+            <TabsTrigger key={view.id} value={view.id}>
               {view.icon}
               {view.label}
             </TabsTrigger>

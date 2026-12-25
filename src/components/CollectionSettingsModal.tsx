@@ -1,3 +1,4 @@
+import { tabListVariants, tabTriggerVariants } from "@/components/ui/segment-variants";
 import { useMemo, useState } from "react";
 import { fieldLabelClass, fieldVariants } from "@/components/ui/field-variants";
 import { Callout } from "@/components/ui/surface";
@@ -123,7 +124,7 @@ export function CollectionSettingsModal() {
             <div
               role="tablist"
               aria-label={`${node.name} settings sections`}
-              className="flex flex-wrap gap-1 rounded-lg border border-border/80 bg-muted/40 p-1"
+              className={tabListVariants()}
             >
               {TABS.map((item) => (
                 <button
@@ -131,12 +132,7 @@ export function CollectionSettingsModal() {
                   role="tab"
                   aria-selected={tab === item.id}
                   onClick={() => setTab(item.id)}
-                  className={cn(
-                    "h-7 rounded-md px-3 text-2xs font-medium transition",
-                    tab === item.id
-                      ? "bg-background text-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
+                  className={tabTriggerVariants()}
                 >
                   {item.label}
                 </button>

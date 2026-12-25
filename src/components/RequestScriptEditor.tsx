@@ -1,8 +1,8 @@
+import { tabListVariants, tabTriggerVariants } from "@/components/ui/segment-variants";
 import { useState } from "react";
 import { useStore } from "@/stores/useStore";
 import type { ApiRequest, ScriptConfig } from "@/services/db";
 import { LazyTextCodeEditor } from "@/features/request-body/editors/LazyTextCodeEditor";
-import { cn } from "@/lib/utils";
 
 type Phase = "pre" | "post";
 
@@ -41,11 +41,7 @@ export function RequestScriptEditor({ request }: Props) {
 
   return (
     <div className="space-y-4">
-      <div
-        role="tablist"
-        aria-label="Script phase"
-        className="inline-flex gap-1 rounded-full border border-border/70 bg-muted/40 p-1"
-      >
+      <div role="tablist" aria-label="Script phase" className={tabListVariants()}>
         {(
           [
             { id: "pre" as const, label: "Pre-request", on: request.preRequestScript.enabled },
@@ -57,17 +53,12 @@ export function RequestScriptEditor({ request }: Props) {
             role="tab"
             aria-selected={phase === item.id}
             onClick={() => setPhase(item.id)}
-            className={cn(
-              "flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition",
-              phase === item.id
-                ? "bg-background text-foreground shadow-sm"
-                : "text-muted-foreground hover:text-foreground",
-            )}
+            className={tabTriggerVariants()}
           >
             {item.label}
             {item.on && (
               <span
-                className="h-1.5 w-1.5 rounded-full bg-[var(--primary)]"
+                className="h-1.5 w-1.5 rounded-full bg-primary"
                 aria-label="enabled"
                 title="Enabled"
               />

@@ -334,7 +334,7 @@ export function RequestBuilder({ request, onSend, onCancel, sending, result = nu
         {/* Tab strip */}
         <div className="flex items-center gap-1 border-b border-border px-3">
           <TabsList
-            className="h-9 gap-1 rounded-none bg-transparent p-0"
+            variant="underline"
             // Clicking a tab is a request to see its content — if the panel
             // is collapsed, expand it too, rather than just moving the
             // underline over a panel that stays hidden. Handled here (not in
@@ -346,11 +346,7 @@ export function RequestBuilder({ request, onSend, onCancel, sending, result = nu
             }}
           >
             {tabs.map((t) => (
-              <TabsTrigger
-                key={t.id}
-                value={t.id}
-                className="relative h-9 rounded-none bg-transparent px-2.5 text-xs font-medium text-muted-foreground shadow-none data-[state=active]:bg-transparent data-[state=active]:text-foreground data-[state=active]:shadow-none"
-              >
+              <TabsTrigger key={t.id} value={t.id} variant="underline">
                 {t.label}
                 {t.count !== undefined && (
                   <span className="ml-1 text-3xs text-muted-foreground">{t.count}</span>
