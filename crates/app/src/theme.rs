@@ -40,6 +40,13 @@ pub fn format_duration(d: std::time::Duration) -> String {
     if ms < 1000.0 { format!("{ms:.0} ms") } else { format!("{:.2} s", ms / 1000.0) }
 }
 
+/// A file drop target under the pointer: a primary tint with a primary
+/// edge, plain enough to see at a glance but lighter than a selection.
+pub fn drop_colors(cx: &App) -> (Hsla, Hsla) {
+    let primary = cx.theme().primary;
+    (primary.opacity(0.12), primary.opacity(0.7))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -231,7 +231,7 @@ impl Render for FormEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
-        let drop_bg = cx.theme().accent;
+        let (drop_bg, drop_edge) = crate::theme::drop_colors(cx);
         let last = self.rows.len().saturating_sub(1);
         let rows: Vec<AnyElement> = self
             .rows
@@ -257,7 +257,7 @@ impl Render for FormEditor {
                     .py_0p5()
                     .border_t_1()
                     .border_color(border)
-                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_bg))
+                    .drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_bg).border_color(drop_edge))
                     .on_drop(cx.listener(move |this, paths: &ExternalPaths, window, cx| {
                         this.add_files(&drop_id, paths.paths().to_vec(), window, cx)
                     }))

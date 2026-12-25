@@ -318,17 +318,18 @@ impl RequestEditor {
 
     fn render_binary(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
-        let (muted, danger, border, drop_bg) = (theme.muted_foreground, theme.danger, theme.border, theme.accent);
+        let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
+        let (drop_bg, drop_edge) = crate::theme::drop_colors(cx);
         let radius = theme.radius;
         // The body takes one file; of several dropped, the first.
         let drop_zone = |el: Stateful<Div>| {
-            el.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_bg)).on_drop(cx.listener(
-                |this, paths: &ExternalPaths, window, cx| {
+            el.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_bg).border_color(drop_edge)).on_drop(
+                cx.listener(|this, paths: &ExternalPaths, window, cx| {
                     if let Some(path) = paths.paths().first() {
                         this.attach_binary(path, window, cx);
                     }
-                },
-            ))
+                }),
+            )
         };
         let choose = |label: &'static str| {
             Button::new("choose-binary")
