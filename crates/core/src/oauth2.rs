@@ -45,7 +45,7 @@ pub fn resolve_config(config: &OAuth2Config, vars: &VarMap) -> Resolved {
     }
 }
 
-type Form = Vec<(String, String)>;
+pub type Form = Vec<(String, String)>;
 
 fn form(pairs: &[(&str, &str)]) -> Form {
     pairs.iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| ((*k).to_owned(), (*v).to_owned())).collect()

@@ -11,6 +11,7 @@ mod kv_editor;
 mod net;
 mod request_editor;
 mod response_view;
+mod runner_view;
 mod theme;
 mod workbench;
 mod ws_console;

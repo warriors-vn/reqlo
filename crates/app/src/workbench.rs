@@ -1,6 +1,8 @@
 //! The main window: the collection tree on the left, the open request and its
 //! response on the right.
 
+mod run;
+
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::{
@@ -30,6 +32,7 @@ use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
 use crate::request_editor::{Phase, RequestEditor, RequestEvent};
 use crate::response_view::ResponseView;
+use crate::runner_view::RunnerView;
 use crate::theme::request_badge;
 use crate::ws_console::{WsConsole, WsConsoleEvent};
 
@@ -46,6 +49,7 @@ enum Main {
     Environment(String),
     Globals,
     History,
+    Runner,
 }
 
 pub struct Workbench {
@@ -58,6 +62,14 @@ pub struct Workbench {
     response: Entity<ResponseView>,
     ws_console: Entity<WsConsole>,
     history: Entity<HistoryView>,
+    runner: Entity<RunnerView>,
+    run: Option<run::Run>,
+    /// Counts runs, so a stopped one's late answers are ignored.
+    run_generation: u64,
+    /// The request the run is waiting on.
+    run_flight: Option<InFlight>,
+    /// What Run Again runs.
+    last_run_target: Option<Main>,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
     /// A Get New Access Token in progress, and the auth form showing it.
@@ -98,6 +110,7 @@ impl Workbench {
         let response = cx.new(|cx| ResponseView::new(window, cx));
         let ws_console = cx.new(|cx| WsConsole::new(window, cx));
         let history = cx.new(|cx| HistoryView::new(window, cx));
+        let runner = cx.new(|cx| RunnerView::new(window, cx));
         let env_select = cx
             .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
@@ -108,6 +121,7 @@ impl Workbench {
         let subs = vec![
             cx.subscribe_in(&editor, window, Self::on_request_event),
             cx.subscribe_in(&history, window, Self::on_history_event),
+            cx.subscribe_in(&runner, window, Self::on_runner_event),
             cx.subscribe_in(&ws_console, window, |this, _, event: &WsConsoleEvent, _, cx| {
                 let WsConsoleEvent::Status(id, status) = event;
                 if this.main == Main::Request(id.clone()) {
@@ -145,6 +159,11 @@ impl Workbench {
             response,
             ws_console,
             history,
+            runner,
+            run: None,
+            run_generation: 0,
+            run_flight: None,
+            last_run_target: None,
             in_flight: None,
             token_job: None,
             responses: HashMap::new(),
@@ -161,6 +180,7 @@ impl Workbench {
         let request_auth = this.editor.read(cx).auth_editor();
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.refresh_env_select(window, cx);
+        this.restore_runner_options(window, cx);
         if let Some(id) = this.store.setting("openRequest").ok().flatten()
             && this.data.requests.iter().any(|r| r.id == id)
         {
@@ -304,7 +324,7 @@ impl Workbench {
                 self.load_settings(&name, &globals, None, window, cx);
             }
             Main::History => self.refresh_history(window, cx),
-            Main::Empty => {}
+            Main::Runner | Main::Empty => {}
         }
         self.loading_settings = false;
         self.main = main;
@@ -377,7 +397,7 @@ impl Workbench {
                 let ws = self.data.workspace.clone();
                 self.persist(&ws, window, cx);
             }
-            Main::Request(_) | Main::History | Main::Empty => {}
+            Main::Request(_) | Main::History | Main::Runner | Main::Empty => {}
         }
         cx.notify();
     }
@@ -439,21 +459,9 @@ impl Workbench {
             return self.dispatch(request, ancestors, vars, Vec::new(), window, cx);
         }
 
-        // The script sees the request as it would go out without it.
-        let prepared = match resolve::prepare_with(&request, &ancestors, &vars, reqlo_core::now_ms()) {
-            Ok(p) => p,
-            Err(e) => return self.notify_error(e.to_string(), window, cx),
-        };
-        let text_body = matches!(
-            request.body_type,
-            BodyType::Json | BodyType::Xml | BodyType::Raw | BodyType::UrlEncoded | BodyType::Graphql
-        );
-        let context = script::RequestContext {
-            method: prepared.method.as_str().to_owned(),
-            url: prepared.url.clone(),
-            headers: prepared.headers.iter().cloned().collect(),
-            body: prepared.body.clone().filter(|_| text_body).and_then(|b| String::from_utf8(b).ok()),
-            environment: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        let context = match pre_script_context(&request, &ancestors, &vars) {
+            Ok(c) => c,
+            Err(e) => return self.notify_error(e, window, cx),
         };
         let source = pre.source.clone();
         let id = request.id.clone();
@@ -472,6 +480,25 @@ impl Workbench {
             });
         })
         .detach();
+    }
+
+    /// The request as it goes out, with the headers a pre-request script set.
+    fn prepare_send(
+        &self,
+        request: &ApiRequest,
+        ancestors: &Ancestors,
+        vars: &reqlo_core::template::VarMap,
+        script_headers: Vec<(String, String)>,
+    ) -> Result<resolve::Prepared, String> {
+        let mut prepared =
+            resolve::prepare_with(request, ancestors, vars, reqlo_core::now_ms()).map_err(|e| e.to_string())?;
+        for (key, value) in script_headers {
+            resolve::set_header(&mut prepared.headers, &key, value);
+        }
+        if !prepared.missing_host.is_empty() {
+            return Err(self.missing_host_message(&prepared.missing_host));
+        }
+        Ok(prepared)
     }
 
     fn missing_host_message(&self, missing: &[String]) -> String {
@@ -647,32 +674,14 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let (auth, _) = inherit::resolve_auth(&request.auth, ancestors);
-        let Some(config) = auth.oauth2.filter(|_| auth.kind == AuthType::Oauth2) else { return false };
-        let owner = match inherit::auth_owner(&request.auth, ancestors) {
-            Some(inherit::AuthOwner::Request) => Main::Request(request.id.clone()),
-            Some(inherit::AuthOwner::Folder(id)) => Main::Folder(id),
-            Some(inherit::AuthOwner::Collection(id)) => Main::Collection(id),
-            None => return false,
-        };
-        let (token_url, form) = match oauth2::renewal(&config, vars, reqlo_core::now_ms()) {
-            Ok(Renewal::None) => return false,
-            Ok(Renewal::Fetch { token_url, form }) => (token_url, form),
-            Ok(Renewal::SignInAgain) => {
-                self.notify_error(
-                    "The OAuth 2.0 token has expired and the provider gave no refresh token. Get a new access \
-                     token in the Auth tab.",
-                    window,
-                    cx,
-                );
-                return true;
-            }
+        let TokenRenewal { owner, token_url, form, previous } = match token_renewal(request, ancestors, vars) {
+            Ok(Some(renewal)) => renewal,
+            Ok(None) => return false,
             Err(e) => {
-                self.notify_error(format!("Couldn't renew the expired OAuth 2.0 token: {e}"), window, cx);
+                self.notify_error(e, window, cx);
                 return true;
             }
         };
-        let previous = config.cached_token.clone();
         let (flight, response) = self.net.send(oauth2::token_request(&token_url, &form));
         let id = request.id.clone();
         self.in_flight = Some((id.clone(), Some(flight)));
@@ -775,30 +784,37 @@ impl Workbench {
             return self.notify_error(format!("The pre-request script failed, so nothing was sent: {e}"), window, cx);
         }
         vars.extend(environment.iter().cloned());
-        self.save_script_variables(&environment, window, cx);
+        if let Some(note) = self.save_script_variables(&environment, window, cx) {
+            window.push_notification(note, cx);
+        }
         self.dispatch(request, ancestors, vars, headers, window, cx);
     }
 
-    /// Keeps what a script set in the active environment.
-    fn save_script_variables(&mut self, values: &[(String, String)], window: &mut Window, cx: &mut Context<Self>) {
+    /// Keeps what a script set in the active environment; the warning to
+    /// show when there's none to keep it in.
+    fn save_script_variables(
+        &mut self,
+        values: &[(String, String)],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Notification> {
         if values.is_empty() {
-            return;
+            return None;
         }
         let names = values.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
         let Some(env_id) = self.active_env.clone() else {
-            window.push_notification(
-                Notification::warning(format!("The script set {names}, but no environment is selected to save to.")),
-                cx,
-            );
-            return;
+            return Some(Notification::warning(format!(
+                "The script set {names}, but no environment is selected to save to."
+            )));
         };
-        let Some(env) = self.data.environments.iter_mut().find(|e| e.id == env_id) else { return };
+        let env = self.data.environments.iter_mut().find(|e| e.id == env_id)?;
         check::merge_variables(&mut env.variables, values);
         let env = env.clone();
         self.persist(&env, window, cx);
         if self.main == Main::Environment(env_id.clone()) {
             self.open(Main::Environment(env_id), window, cx);
         }
+        None
     }
 
     /// Sends the request with `vars`, plus headers a pre-request script set.
@@ -817,17 +833,10 @@ impl Workbench {
             this.response.update(cx, |r, cx| r.set_sending(false, cx));
             this.notify_error(message, window, cx)
         };
-        let mut prepared = match resolve::prepare_with(&request, &ancestors, &vars, reqlo_core::now_ms()) {
+        let prepared = match self.prepare_send(&request, &ancestors, &vars, script_headers) {
             Ok(p) => p,
-            Err(e) => return stop(self, e.to_string(), window, cx),
+            Err(e) => return stop(self, e, window, cx),
         };
-        for (key, value) in script_headers {
-            resolve::set_header(&mut prepared.headers, &key, value);
-        }
-        if !prepared.missing_host.is_empty() {
-            let message = self.missing_host_message(&prepared.missing_host);
-            return stop(self, message, window, cx);
-        }
 
         let id = request.id.clone();
         let (flight, result) = self.net.send(prepared.clone());
@@ -851,7 +860,9 @@ impl Workbench {
                 if this.main == Main::History {
                     this.refresh_history(window, cx);
                 }
-                this.apply_extracts(&request, &response, window, cx);
+                if let Some(note) = this.apply_extracts(&request, &response, window, cx) {
+                    window.push_notification(note, cx);
+                }
                 this.run_post_script(&request, &prepared, &vars, &response, window, cx);
                 this.finish(id, response, window, cx);
             });
@@ -877,21 +888,7 @@ impl Workbench {
             }
             return;
         }
-        let context = script::RequestContext {
-            method: prepared.method.as_str().to_owned(),
-            url: prepared.url.clone(),
-            headers: prepared.headers.iter().cloned().collect(),
-            body: None,
-            environment: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
-        };
-        let received = script::ResponseContext {
-            status: (response.error.is_none() && response.status > 0).then_some(response.status),
-            status_text: response.status_text.clone(),
-            ok: response.is_ok(),
-            duration_ms: response.duration.as_millis() as u64,
-            headers: response.headers.iter().cloned().collect(),
-            body: String::from_utf8_lossy(&response.body).into_owned(),
-        };
+        let (context, received) = post_script_context(prepared, vars, response);
         let source = post.source.clone();
         let id = request.id.clone();
         let task = cx.background_spawn(async move { script::run_post(&source, &context, &received) });
@@ -901,8 +898,8 @@ impl Workbench {
                 if let Some(e) = &outcome.error {
                     window
                         .push_notification(Notification::warning(format!("The post-response script failed: {e}")), cx);
-                } else {
-                    this.save_script_variables(&outcome.environment, window, cx);
+                } else if let Some(note) = this.save_script_variables(&outcome.environment, window, cx) {
+                    window.push_notification(note, cx);
                 }
                 if this.main == Main::Request(id) {
                     this.editor.update(cx, |e, cx| e.set_script_run(Phase::Post, Some(outcome), cx));
@@ -923,30 +920,24 @@ impl Workbench {
     }
 
     /// Saves what the request's extract rules found in the response to the
-    /// active environment, and says what happened.
+    /// active environment; the note that says what happened.
     fn apply_extracts(
         &mut self,
         request: &ApiRequest,
         response: &Response,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
-        if check::active_extracts(&request.extracts).next().is_none() {
-            return;
-        }
+    ) -> Option<Notification> {
+        check::active_extracts(&request.extracts).next()?;
         let json = check::JsonBody::read(response.content_type(), &response.body);
         if json == check::JsonBody::NotJson {
-            return;
+            return None;
         }
         let Some(env_id) = self.active_env.clone() else {
-            window.push_notification(
-                Notification::warning("Select an environment to save the values this request extracts."),
-                cx,
-            );
-            return;
+            return Some(Notification::warning("Select an environment to save the values this request extracts."));
         };
         let extracted = check::extract(&request.extracts, &json);
-        let Some(env) = self.data.environments.iter_mut().find(|e| e.id == env_id) else { return };
+        let env = self.data.environments.iter_mut().find(|e| e.id == env_id)?;
         let name = env.name.clone();
         if !extracted.values.is_empty() {
             check::merge_variables(&mut env.variables, &extracted.values);
@@ -968,7 +959,7 @@ impl Workbench {
                 "Saved {saved} to “{name}”, but couldn't find {missing} in the response."
             )),
         };
-        window.push_notification(note, cx);
+        Some(note)
     }
 
     fn next_position<'a>(positions: impl Iterator<Item = &'a f64>) -> f64 {
@@ -1161,7 +1152,7 @@ impl Workbench {
             Main::Collection(id) => self.store.delete_collection(&self.data, id),
             Main::Folder(id) => self.store.delete_folder(&self.data, id),
             Main::Environment(id) => self.store.delete::<Environment>(id),
-            Main::Globals | Main::History | Main::Empty => Ok(()),
+            Main::Globals | Main::History | Main::Runner | Main::Empty => Ok(()),
         };
         if let Err(e) = result {
             return self.notify_error(format!("Couldn't delete: {e}"), window, cx);
@@ -1488,6 +1479,20 @@ impl Workbench {
                         })),
                 )
             })
+            .when(!confirming && matches!(target, Main::Collection(_) | Main::Folder(_)), |el| {
+                let target = target.clone();
+                el.child(
+                    Button::new(SharedString::from(format!("run-{key}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Play)
+                        .tooltip("Run every request")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.start_run(target.clone(), window, cx)
+                        })),
+                )
+            })
             .when_some(
                 match &target {
                     Main::Collection(id) if !confirming => Some(id.clone()),
@@ -1795,6 +1800,16 @@ impl Workbench {
                             .when(self.main == Main::History, |b| b.selected(true))
                             .on_click(cx.listener(|this, _, window, cx| this.open(Main::History, window, cx))),
                     )
+                    .when(self.runner.read(cx).has_run(), |el| {
+                        el.child(
+                            Button::new("open-runner")
+                                .ghost()
+                                .xsmall()
+                                .label("Runner")
+                                .when(self.main == Main::Runner, |b| b.selected(true))
+                                .on_click(cx.listener(|this, _, window, cx| this.open(Main::Runner, window, cx))),
+                        )
+                    })
                     .child(
                         Button::new("globals")
                             .ghost()
@@ -1838,6 +1853,12 @@ impl Workbench {
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().max_w(px(420.)).child(Input::new(&self.title).id("settings-name")))
+                    .when(container, |el| {
+                        let target = target.clone();
+                        el.child(Button::new("settings-run").small().icon(IconName::Play).label("Run").on_click(
+                            cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
+                        ))
+                    })
                     .when(deletable, |el| {
                         let key = target_key(&target);
                         let confirming = self.confirm_delete.as_deref() == Some(key.as_str());
@@ -1870,6 +1891,7 @@ fn target_key(target: &Main) -> String {
         Main::Request(id) | Main::Collection(id) | Main::Folder(id) | Main::Environment(id) => id.clone(),
         Main::Globals => "globals".into(),
         Main::History => "history".into(),
+        Main::Runner => "runner".into(),
         Main::Empty => String::new(),
     }
 }
@@ -1890,6 +1912,88 @@ fn read_token(
         Some(old) => oauth2::keep_refresh_token(token, old),
         None => token,
     })
+}
+
+/// What the pre-request script sees: the request as it would go out
+/// without it.
+fn pre_script_context(
+    request: &ApiRequest,
+    ancestors: &Ancestors,
+    vars: &reqlo_core::template::VarMap,
+) -> Result<script::RequestContext, String> {
+    let prepared = resolve::prepare_with(request, ancestors, vars, reqlo_core::now_ms()).map_err(|e| e.to_string())?;
+    let text_body = matches!(
+        request.body_type,
+        BodyType::Json | BodyType::Xml | BodyType::Raw | BodyType::UrlEncoded | BodyType::Graphql
+    );
+    Ok(script::RequestContext {
+        method: prepared.method.as_str().to_owned(),
+        url: prepared.url.clone(),
+        headers: prepared.headers.iter().cloned().collect(),
+        body: prepared.body.clone().filter(|_| text_body).and_then(|b| String::from_utf8(b).ok()),
+        environment: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+    })
+}
+
+/// What the post-response script sees.
+fn post_script_context(
+    prepared: &resolve::Prepared,
+    vars: &reqlo_core::template::VarMap,
+    response: &Response,
+) -> (script::RequestContext, script::ResponseContext) {
+    let request = script::RequestContext {
+        method: prepared.method.as_str().to_owned(),
+        url: prepared.url.clone(),
+        headers: prepared.headers.iter().cloned().collect(),
+        body: None,
+        environment: vars.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+    };
+    let received = script::ResponseContext {
+        status: (response.error.is_none() && response.status > 0).then_some(response.status),
+        status_text: response.status_text.clone(),
+        ok: response.is_ok(),
+        duration_ms: response.duration.as_millis() as u64,
+        headers: response.headers.iter().cloned().collect(),
+        body: String::from_utf8_lossy(&response.body).into_owned(),
+    };
+    (request, received)
+}
+
+/// A token request to make before sending, because the one the request
+/// uses has expired.
+struct TokenRenewal {
+    /// Where the auth that holds the token lives.
+    owner: Main,
+    token_url: String,
+    form: oauth2::Form,
+    previous: Option<OAuth2CachedToken>,
+}
+
+/// Whether the request's OAuth token must be renewed first, and how; an
+/// error when it can't be.
+fn token_renewal(
+    request: &ApiRequest,
+    ancestors: &Ancestors,
+    vars: &reqlo_core::template::VarMap,
+) -> Result<Option<TokenRenewal>, String> {
+    let (auth, _) = inherit::resolve_auth(&request.auth, ancestors);
+    let Some(config) = auth.oauth2.filter(|_| auth.kind == AuthType::Oauth2) else { return Ok(None) };
+    let owner = match inherit::auth_owner(&request.auth, ancestors) {
+        Some(inherit::AuthOwner::Request) => Main::Request(request.id.clone()),
+        Some(inherit::AuthOwner::Folder(id)) => Main::Folder(id),
+        Some(inherit::AuthOwner::Collection(id)) => Main::Collection(id),
+        None => return Ok(None),
+    };
+    match oauth2::renewal(&config, vars, reqlo_core::now_ms()) {
+        Ok(Renewal::None) => Ok(None),
+        Ok(Renewal::Fetch { token_url, form }) => {
+            Ok(Some(TokenRenewal { owner, token_url, form, previous: config.cached_token.clone() }))
+        }
+        Ok(Renewal::SignInAgain) => Err("The OAuth 2.0 token has expired and the provider gave no refresh token. \
+                                         Get a new access token in the Auth tab."
+            .into()),
+        Err(e) => Err(format!("Couldn't renew the expired OAuth 2.0 token: {e}")),
+    }
 }
 
 /// Opens a page in the user's browser. `REQLO_OPEN_URL` names a program to
@@ -2027,6 +2131,7 @@ impl Render for Workbench {
                 .child(div().text_sm().child("Pick a request on the left, or create one."))
                 .into_any_element(),
             Main::History => self.history.clone().into_any_element(),
+            Main::Runner => self.runner.clone().into_any_element(),
             _ => self.render_settings(cx).into_any_element(),
         };
         let theme = cx.theme();
