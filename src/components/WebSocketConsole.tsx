@@ -8,6 +8,8 @@ import type { WebSocketEvent, WebSocketStatus } from "@/services/websocket";
 import { WS_EVENT_LIMIT, type WsSessionState } from "@/stores/slices/websocket";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { fieldVariants } from "@/components/ui/field-variants";
+import { tabListVariants, tabTriggerVariants } from "@/components/ui/segment-variants";
+import { Callout } from "@/components/ui/surface";
 
 type DirectionFilter = "all" | "sent" | "received" | "system";
 
@@ -86,7 +88,7 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* Status bar */}
-      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-[var(--surface)] px-4 py-3 text-2xs">
+      <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-3 text-2xs">
         <StatusPill status={status} />
         {session?.url && (
           <span
@@ -97,7 +99,7 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
           </span>
         )}
         <span className="inline-flex items-center gap-2 rounded-full border border-border/70 bg-background/70 px-2.5 py-1">
-          <ArrowUp className="h-3 w-3 text-[var(--status-success)]" aria-hidden />
+          <ArrowUp className="h-3 w-3 text-status-success" aria-hidden />
           <span className="font-mono font-medium text-foreground/90">{counts.sent}</span>
           <ArrowDown className="h-3 w-3 text-primary" aria-hidden />
           <span className="font-mono font-medium text-foreground/90">{counts.received}</span>
@@ -114,18 +116,13 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
             placeholder="Filter messages…"
             className={cn(fieldVariants({ size: "sm" }), "h-7 w-40 px-2 text-2xs")}
           />
-          <div className="flex items-center gap-1 rounded-lg border border-border/70 p-0.5">
+          <div role="group" aria-label="Message filter" className={tabListVariants()}>
             {(["all", "sent", "received", "system"] as const).map((item) => (
               <button
                 key={item}
                 onClick={() => setFilter(item)}
                 aria-pressed={filter === item}
-                className={cn(
-                  "rounded-md px-2 py-1 text-3xs font-medium capitalize transition focus-ring",
-                  filter === item
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:bg-accent hover:text-foreground",
-                )}
+                className={cn(tabTriggerVariants(), "h-6 px-2 text-2xs capitalize")}
               >
                 {item}
               </button>
@@ -135,9 +132,9 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
             onClick={() => clearWebSocketLog(request.id)}
             disabled={events.length === 0}
             title="Clear the message log"
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }), "h-7 px-2 text-2xs")}
+            className={buttonVariants({ variant: "outline", size: "xs" })}
           >
-            <Eraser className="h-3 w-3" aria-hidden /> Clear
+            <Eraser aria-hidden /> Clear
           </button>
         </div>
       </div>
@@ -156,7 +153,7 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
 
       {/* Saved drafts */}
       {request.websocket.messageDrafts.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-[var(--surface)] px-4 py-2">
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border bg-surface px-4 py-2">
           <span className="text-3xs uppercase tracking-wide text-muted-foreground">Saved</span>
           {request.websocket.messageDrafts.map((draft) => (
             <button
@@ -164,7 +161,10 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
               onClick={() => sendDraft(draft.body)}
               disabled={!isOpen}
               title={draft.body.slice(0, 200) || "Empty message"}
-              className="max-w-[20ch] truncate rounded-full border border-border bg-background px-2.5 py-1 text-2xs font-medium transition hover:bg-accent disabled:opacity-40 focus-ring"
+              className={cn(
+                buttonVariants({ variant: "outline", size: "xs" }),
+                "block max-w-[20ch] truncate rounded-full",
+              )}
             >
               {draft.name || "Untitled"}
             </button>
@@ -173,11 +173,11 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
       )}
 
       {/* Composer */}
-      <div className="border-t border-border bg-[var(--surface-elevated)] px-4 py-3">
+      <div className="border-t border-border bg-surface-elevated px-4 py-3">
         {sendError && (
-          <p role="alert" className="mb-2 text-2xs text-destructive">
+          <Callout tone="destructive" className="mb-2">
             {sendError}
-          </p>
+          </Callout>
         )}
         <div className="flex items-end gap-2">
           <label className="sr-only" htmlFor={`ws-composer-${request.id}`}>
@@ -206,7 +206,7 @@ export function WebSocketConsole({ request }: { request: ApiRequest }) {
             disabled={!isOpen || !composer.trim()}
             className={buttonVariants()}
           >
-            <Send className="h-3.5 w-3.5" aria-hidden /> Send
+            <Send aria-hidden /> Send
           </button>
         </div>
       </div>
@@ -269,7 +269,7 @@ function EventLog({
   return (
     <ScrollArea className="h-full">
       {truncated && (
-        <div className="border-b border-border/70 bg-[var(--status-warn)]/10 px-4 py-2 text-2xs text-muted-foreground">
+        <div className="border-b border-border/70 bg-status-warn/10 px-4 py-2 text-2xs text-muted-foreground">
           Showing the most recent {WS_EVENT_LIMIT.toLocaleString()} messages — older ones were
           dropped to keep memory bounded.
         </div>
@@ -292,7 +292,7 @@ function EventLog({
 function EventRow({ event }: { event: WebSocketEvent }) {
   if (event.direction === "system") {
     return (
-      <li className="flex items-start gap-2 bg-[var(--surface)]/60 px-4 py-2 text-2xs text-muted-foreground">
+      <li className="flex items-start gap-2 bg-surface/60 px-4 py-2 text-2xs text-muted-foreground">
         <Info className="mt-px h-3 w-3 shrink-0" aria-hidden />
         <span className="min-w-0 break-words">{event.data}</span>
         <time className="ml-auto shrink-0 font-mono text-3xs tabular-nums">
@@ -309,9 +309,7 @@ function EventRow({ event }: { event: WebSocketEvent }) {
         <span
           className={cn(
             "inline-flex items-center gap-1 rounded-full px-2 py-0.5 font-semibold uppercase tracking-wide",
-            outgoing
-              ? "bg-[var(--status-success)]/10 text-[var(--status-success)]"
-              : "bg-primary/10 text-primary",
+            outgoing ? "bg-status-success/10 text-status-success" : "bg-primary/10 text-primary",
           )}
         >
           {outgoing ? (
@@ -334,9 +332,9 @@ function EventRow({ event }: { event: WebSocketEvent }) {
 function StatusPill({ status }: { status: WebSocketStatus }) {
   const tone =
     status === "open"
-      ? "text-[var(--status-success)]"
+      ? "text-status-success"
       : status === "connecting" || status === "closing"
-        ? "text-[var(--status-warn)]"
+        ? "text-status-warn"
         : "text-muted-foreground";
   return (
     <div
@@ -348,9 +346,9 @@ function StatusPill({ status }: { status: WebSocketStatus }) {
         className={cn(
           "h-1.5 w-1.5 rounded-full",
           status === "open"
-            ? "bg-[var(--status-success)]"
+            ? "bg-status-success"
             : status === "connecting"
-              ? "animate-pulse bg-[var(--status-warn)]"
+              ? "animate-pulse bg-status-warn"
               : "bg-muted-foreground/60",
         )}
         aria-hidden
