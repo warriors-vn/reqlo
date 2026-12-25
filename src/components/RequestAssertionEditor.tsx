@@ -1,3 +1,5 @@
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Button } from "@/components/ui/button";
 import { useStore } from "@/stores/useStore";
 import {
   createEmptyAssertionRule,
@@ -14,7 +16,7 @@ import {
 import type { ExecutionResult } from "@/services/execution";
 import { CheckCircle2, XCircle, Plus, X } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { fieldVariants } from "@/components/ui/field-variants";
+import { checkboxClass, fieldVariants, inlineFieldClass } from "@/components/ui/field-variants";
 
 interface Props {
   request: ApiRequest;
@@ -52,7 +54,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
       </p>
 
       {!!result?.scriptTests?.length && (
-        <div className="space-y-1.5 rounded-xl border border-border/80 bg-background/70 px-3 py-2">
+        <div className="space-y-1.5 rounded-xl border border-border/80 bg-background/60 px-3 py-2">
           <div className="text-3xs font-medium uppercase tracking-wide text-muted-foreground">
             From the post-response script
           </div>
@@ -61,7 +63,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
               <span
                 className={cn(
                   "mt-0.5 shrink-0 font-semibold",
-                  test.passed ? "text-[var(--status-ok)]" : "text-destructive",
+                  test.passed ? "text-status-success" : "text-destructive",
                 )}
               >
                 {test.passed ? "PASS" : "FAIL"}
@@ -78,7 +80,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
       )}
 
       {!!result?.scriptLogs?.length && (
-        <div className="space-y-1 rounded-xl border border-border/80 bg-background/70 px-3 py-2">
+        <div className="space-y-1 rounded-xl border border-border/80 bg-background/60 px-3 py-2">
           <div className="text-3xs font-medium uppercase tracking-wide text-muted-foreground">
             Console
           </div>
@@ -89,7 +91,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
                 className={cn(
                   "whitespace-pre-wrap break-all",
                   entry.level === "error" && "text-destructive",
-                  entry.level === "warn" && "text-[var(--status-warn)]",
+                  entry.level === "warn" && "text-status-warn",
                   (entry.level === "log" || entry.level === "info") && "text-foreground",
                 )}
               >
@@ -101,7 +103,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
       )}
 
       {result?.postScriptError && (
-        <p className="rounded-xl border border-destructive/30 bg-destructive/10 px-3 py-2 text-2xs text-destructive">
+        <p className="rounded-lg border border-destructive/25 bg-destructive/5 px-3 py-2 text-2xs text-destructive">
           Post-response script failed: {result.postScriptError}
         </p>
       )}
@@ -118,14 +120,14 @@ export function RequestAssertionEditor({ request, result }: Props) {
         return (
           <div
             key={rule.id}
-            className="space-y-2 rounded-xl border border-border/80 bg-background/70 px-3 py-2"
+            className="space-y-2 rounded-xl border border-border/80 bg-background/60 px-3 py-2"
           >
             <div className="flex flex-wrap items-center gap-2">
               <input
                 type="checkbox"
                 checked={rule.enabled}
                 onChange={(event) => update(rule.id, { enabled: event.target.checked })}
-                className="h-3.5 w-3.5 accent-[var(--primary)]"
+                className={checkboxClass}
               />
               <select
                 value={rule.kind}
@@ -153,7 +155,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
                   placeholder={rule.kind === "header" ? "content-type" : "data.id"}
                   aria-label={rule.kind === "header" ? "Header name" : "Body field path"}
                   spellCheck={false}
-                  className="h-8 flex-1 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
+                  className={cn(inlineFieldClass, "flex-1")}
                 />
               )}
 
@@ -188,7 +190,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
                     rule.kind === "status" || rule.kind === "responseTime" ? "numeric" : undefined
                   }
                   className={cn(
-                    "h-8 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background",
+                    inlineFieldClass,
                     rule.kind === "status" || rule.kind === "responseTime" ? "w-20" : "flex-1",
                   )}
                 />
@@ -204,9 +206,12 @@ export function RequestAssertionEditor({ request, result }: Props) {
                     ? `Remove rule for ${rule.path}`
                     : "Remove test rule"
                 }
-                className="ml-auto grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+                className={cn(
+                  buttonVariants({ variant: "ghost-destructive", size: "icon-sm" }),
+                  "ml-auto",
+                )}
               >
-                <X className="h-3 w-3" />
+                <X />
               </button>
             </div>
 
@@ -214,7 +219,7 @@ export function RequestAssertionEditor({ request, result }: Props) {
               <div
                 className={cn(
                   "flex items-center gap-1.5 text-2xs",
-                  outcome.passed ? "text-[var(--status-success)]" : "text-destructive",
+                  outcome.passed ? "text-status-success" : "text-destructive",
                 )}
               >
                 {outcome.passed ? (
@@ -229,12 +234,9 @@ export function RequestAssertionEditor({ request, result }: Props) {
         );
       })}
 
-      <button
-        onClick={add}
-        className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <Plus className="h-3 w-3" /> Add test
-      </button>
+      <Button variant="dashed" size="sm" onClick={add}>
+        <Plus /> Add test
+      </Button>
     </div>
   );
 }

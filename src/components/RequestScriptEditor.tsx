@@ -1,3 +1,4 @@
+import { checkboxClass } from "@/components/ui/field-variants";
 import { tabListVariants, tabTriggerVariants } from "@/components/ui/segment-variants";
 import { useState } from "react";
 import { useStore } from "@/stores/useStore";
@@ -67,7 +68,7 @@ export function RequestScriptEditor({ request }: Props) {
         ))}
       </div>
 
-      <div className="flex items-start justify-between gap-4 rounded-xl border border-border/80 bg-background/70 p-4">
+      <div className="flex items-start justify-between gap-4 rounded-xl border border-border/80 bg-background/60 p-4">
         <div>
           <div className="text-sm font-semibold tracking-tight">
             {phase === "pre" ? "Pre-request script" : "Post-response script"}
@@ -100,14 +101,14 @@ export function RequestScriptEditor({ request }: Props) {
             type="checkbox"
             checked={script.enabled}
             onChange={(event) => setScript({ enabled: event.target.checked })}
-            className="h-3.5 w-3.5 accent-[var(--primary)]"
+            className={checkboxClass}
           />
           <span className="text-xs font-medium">{script.enabled ? "On" : "Off"}</span>
         </label>
       </div>
 
       {phase === "pre" && request.preRequestScript.enabled && request.mock.enabled && (
-        <p className="rounded-xl border border-[var(--status-warn)]/30 bg-[var(--status-warn)]/10 px-3 py-2 text-2xs text-[var(--status-warn)]">
+        <p className="rounded-lg border border-status-warn/30 bg-status-warn/10 px-3 py-2 text-2xs text-status-warn">
           Mock is also on for this request — Send returns the saved mock response without ever
           calling the network, so this script won't run. (A post-response script still does: it runs
           against the mock.)

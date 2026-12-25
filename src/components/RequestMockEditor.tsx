@@ -1,6 +1,6 @@
 import { useStore } from "@/stores/useStore";
 import type { ApiRequest } from "@/services/db";
-import { fieldVariants } from "@/components/ui/field-variants";
+import { checkboxClass, fieldVariants } from "@/components/ui/field-variants";
 import { cn } from "@/lib/utils";
 
 interface Props {
@@ -16,7 +16,7 @@ export function RequestMockEditor({ request }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-start justify-between gap-4 rounded-xl border border-border/80 bg-background/70 p-4">
+      <div className="flex items-start justify-between gap-4 rounded-xl border border-border/80 bg-background/60 p-4">
         <div>
           <div className="text-sm font-semibold tracking-tight">Mock this request</div>
           <p className="mt-1 text-2xs text-muted-foreground">
@@ -30,7 +30,7 @@ export function RequestMockEditor({ request }: Props) {
             type="checkbox"
             checked={mock.enabled}
             onChange={(event) => setMock({ enabled: event.target.checked })}
-            className="h-3.5 w-3.5 accent-[var(--primary)]"
+            className={checkboxClass}
           />
           <span className="text-xs font-medium">{mock.enabled ? "On" : "Off"}</span>
         </label>

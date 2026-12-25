@@ -53,7 +53,7 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
           placeholder="graphql-transport-ws, json"
           spellCheck={false}
           aria-label="Subprotocols"
-          className="h-9 w-full rounded-lg border border-border bg-background px-3 font-mono text-xs outline-none focus-ring placeholder:text-muted-foreground/60"
+          className={cn(fieldVariants(), "font-mono")}
         />
       </section>
 
@@ -75,24 +75,24 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
                 ],
               })
             }
-            className={cn(
-              buttonVariants({ variant: "outline", size: "sm" }),
-              "h-7 px-2.5 text-2xs",
-            )}
+            className={buttonVariants({ variant: "outline", size: "xs" })}
           >
-            <Plus className="h-3 w-3" aria-hidden /> Add
+            <Plus aria-hidden /> Add
           </button>
         </div>
 
         {config.messageDrafts.length === 0 ? (
-          <p className="rounded-xl border border-dashed border-border/70 bg-muted/20 px-3 py-4 text-center text-2xs text-muted-foreground">
+          <p className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-6 text-center text-2xs leading-5 text-muted-foreground">
             No saved messages. Anything typed in the composer is still sendable without saving it
             here.
           </p>
         ) : (
           <ul className="space-y-2">
             {config.messageDrafts.map((draft) => (
-              <li key={draft.id} className="space-y-1.5 rounded-xl border border-border p-2.5">
+              <li
+                key={draft.id}
+                className="space-y-1.5 rounded-lg border border-border/80 bg-background/60 p-2"
+              >
                 <div className="flex items-center gap-2">
                   <input
                     value={draft.name}
@@ -124,9 +124,12 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
                       })
                     }
                     aria-label={`Remove ${draft.name || "message"}`}
-                    className="grid h-7 w-7 shrink-0 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-destructive focus-ring"
+                    className={cn(
+                      buttonVariants({ variant: "ghost-destructive", size: "icon-sm" }),
+                      "shrink-0",
+                    )}
                   >
-                    <X className="h-3.5 w-3.5" aria-hidden />
+                    <X aria-hidden />
                   </button>
                 </div>
                 <textarea
@@ -138,7 +141,7 @@ export function RequestWebSocketEditor({ request }: { request: ApiRequest }) {
                     draft.contentType === "json" ? `{"type":"subscribe"}` : "Message body"
                   }
                   aria-label={`${draft.name || "Message"} body`}
-                  className="w-full resize-y rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs outline-none focus-ring placeholder:text-muted-foreground/60"
+                  className={cn(fieldVariants({ size: "area" }), "resize-y px-2 font-mono")}
                 />
               </li>
             ))}

@@ -1,3 +1,7 @@
+import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Button } from "@/components/ui/button";
+import { checkboxClass, inlineFieldClass } from "@/components/ui/field-variants";
 import { useStore } from "@/stores/useStore";
 import { createEmptyExtractRule, type ApiRequest } from "@/services/db";
 import { resolveExtractPath, stringifyExtractedValue } from "@/services/extract";
@@ -40,20 +44,20 @@ export function RequestExtractEditor({ request, result }: Props) {
       {request.extracts.map((rule) => (
         <div
           key={rule.id}
-          className="grid items-center gap-2 rounded-xl border border-border/80 bg-background/70 px-3 py-2 md:grid-cols-[auto_1fr_auto_1fr_auto]"
+          className="grid items-center gap-2 rounded-xl border border-border/80 bg-background/60 px-3 py-2 md:grid-cols-[auto_1fr_auto_1fr_auto]"
         >
           <input
             type="checkbox"
             checked={rule.enabled}
             onChange={(event) => update(rule.id, { enabled: event.target.checked })}
-            className="h-3.5 w-3.5 accent-[var(--primary)]"
+            className={checkboxClass}
           />
           <input
             value={rule.path}
             onChange={(event) => update(rule.id, { path: event.target.value })}
             placeholder="data.token"
             spellCheck={false}
-            className="h-8 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
+            className={inlineFieldClass}
           />
           <span className="justify-self-center text-3xs uppercase tracking-wide text-muted-foreground">
             into
@@ -63,24 +67,24 @@ export function RequestExtractEditor({ request, result }: Props) {
             onChange={(event) => update(rule.id, { variableName: event.target.value })}
             placeholder="AUTH_TOKEN"
             spellCheck={false}
-            className="h-8 rounded-lg border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
+            className={inlineFieldClass}
           />
           <button
             onClick={() => remove(rule.id)}
             aria-label={rule.variableName ? `Remove rule for ${rule.variableName}` : "Remove rule"}
-            className="grid h-6 w-6 place-items-center rounded text-muted-foreground hover:bg-destructive/10 hover:text-destructive"
+            className={cn(
+              buttonVariants({ variant: "ghost-destructive", size: "icon-sm" }),
+              "shrink-0",
+            )}
           >
-            <X className="h-3 w-3" />
+            <X />
           </button>
         </div>
       ))}
 
-      <button
-        onClick={add}
-        className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-      >
-        <Plus className="h-3 w-3" /> Add extract rule
-      </button>
+      <Button variant="dashed" size="sm" onClick={add}>
+        <Plus /> Add extract rule
+      </Button>
 
       <LastResponsePreview request={request} result={result} />
     </div>
@@ -106,7 +110,7 @@ function LastResponsePreview({
   }
 
   return (
-    <div className="rounded-xl border border-border/80 bg-background/70 p-4">
+    <div className="rounded-xl border border-border/80 bg-background/60 p-4">
       <div className="text-sm font-semibold tracking-tight">Last response preview</div>
       <div className="mt-3 space-y-2 text-2xs">
         {request.extracts
@@ -116,7 +120,7 @@ function LastResponsePreview({
             return (
               <div
                 key={rule.id}
-                className="grid gap-2 rounded-xl border border-border/70 bg-background/70 px-3 py-2 md:grid-cols-[120px_1fr]"
+                className="grid gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 md:grid-cols-[120px_1fr]"
               >
                 <span className="truncate text-muted-foreground">{rule.path || "—"}</span>
                 <span className="truncate font-mono text-foreground/90">

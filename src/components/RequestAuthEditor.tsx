@@ -1,3 +1,4 @@
+import { Pill } from "@/components/ui/surface";
 import { useMemo, useState } from "react";
 import { Copy, Loader2 } from "lucide-react";
 import { toast } from "sonner";
@@ -106,7 +107,7 @@ export function RequestAuthEditor({ request }: Props) {
   return (
     <div className="space-y-4">
       {request.auth.type === "inherit" && (
-        <div className="rounded-xl border border-border/80 bg-muted/30 px-4 py-3 text-xs leading-relaxed text-muted-foreground">
+        <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-2xs leading-5 text-muted-foreground">
           {inheritedAuth.inheritedFrom ? (
             <>
               Inheriting{" "}
@@ -127,23 +128,26 @@ export function RequestAuthEditor({ request }: Props) {
           )}
         </div>
       )}
-      <div className="grid gap-2 lg:grid-cols-5">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {AUTH_TYPES.map((authType) => {
           const active = request.auth.type === authType.value;
           return (
             <button
               key={authType.value}
               type="button"
+              aria-pressed={active}
               onClick={() => setType(authType.value)}
               className={cn(
-                "rounded-xl border px-3 py-3 text-left transition",
+                "flex flex-col items-start justify-start rounded-lg border px-3 py-2.5 text-left transition-colors focus-ring",
                 active
-                  ? "border-primary/25 bg-primary/8"
-                  : "border-border/80 bg-background/70 hover:border-foreground/15 hover:bg-accent/30",
+                  ? "border-primary/30 bg-primary/10 ring-1 ring-primary/20"
+                  : "border-border/80 bg-background/60 hover:border-foreground/15 hover:bg-accent/40",
               )}
             >
-              <div className="text-sm font-semibold tracking-tight">{authType.label}</div>
-              <div className="mt-1 text-2xs text-muted-foreground">{authType.description}</div>
+              <div className="text-xs font-semibold tracking-tight">{authType.label}</div>
+              <div className="mt-0.5 text-2xs leading-4 text-muted-foreground">
+                {authType.description}
+              </div>
             </button>
           );
         })}
@@ -254,10 +258,10 @@ export function RequestAuthEditor({ request }: Props) {
                     void copyTextToClipboard(getOAuth2RedirectUri());
                     toast.success("Redirect URI copied");
                   }}
-                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/80 bg-background/80 text-muted-foreground transition hover:border-foreground/15 hover:text-foreground"
+                  className={cn(buttonVariants({ variant: "outline", size: "icon" }), "h-9 w-9")}
                   aria-label="Copy redirect URI"
                 >
-                  <Copy className="size-4" />
+                  <Copy />
                 </button>
               </div>
             </Field>
@@ -317,7 +321,7 @@ export function RequestAuthEditor({ request }: Props) {
             />
           </Field>
 
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-dashed border-border bg-muted/10 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/60 bg-muted/30 px-3 py-2.5">
             <TokenStatus token={oauth2.cachedToken} environmentId={environment?.id ?? null} />
             <button
               type="button"
@@ -325,14 +329,14 @@ export function RequestAuthEditor({ request }: Props) {
               disabled={isFetchingToken}
               className={buttonVariants()}
             >
-              {isFetchingToken && <Loader2 className="size-4 animate-spin" />}
+              {isFetchingToken && <Loader2 className="animate-spin" />}
               Get New Access Token
             </button>
           </div>
         </div>
       )}
 
-      <div className="rounded-xl border border-border/80 bg-background/70 p-4">
+      <div className="rounded-xl border border-border/80 bg-background/60 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-sm font-semibold tracking-tight">Resolved auth preview</div>
@@ -340,9 +344,7 @@ export function RequestAuthEditor({ request }: Props) {
               {environment ? `Environment: ${environment.name}` : "No environment selected"}
             </div>
           </div>
-          <span className="rounded-full bg-muted px-2.5 py-1 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-            {request.auth.type}
-          </span>
+          <Pill className="uppercase tracking-wider">{request.auth.type}</Pill>
         </div>
 
         <div className="mt-3 space-y-2 text-2xs">
@@ -356,7 +358,7 @@ export function RequestAuthEditor({ request }: Props) {
             />
           ) : null}
           {!authHeader && !injectedQuery && (
-            <div className="rounded-xl border border-dashed border-border bg-muted/20 px-3 py-2 text-muted-foreground">
+            <div className="rounded-lg border border-dashed border-border bg-muted/20 px-3 py-2 text-muted-foreground">
               No auth data will be injected for this request yet.
             </div>
           )}
@@ -390,7 +392,7 @@ function Field({
 
 function PreviewRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="grid gap-2 rounded-xl border border-border/70 bg-background/70 px-3 py-2 md:grid-cols-[72px_1fr]">
+    <div className="grid gap-2 rounded-lg border border-border/60 bg-muted/20 px-3 py-2 md:grid-cols-[72px_1fr]">
       <span className="text-muted-foreground">{label}</span>
       <span className="truncate font-mono text-foreground/90">{value}</span>
     </div>
@@ -409,20 +411,20 @@ function TokenStatus({
   }
   if (token.expiresAt !== null && token.expiresAt <= Date.now()) {
     return (
-      <span className="text-2xs font-medium text-[var(--status-warn)]">
+      <span className="text-2xs font-medium text-status-warn">
         Token expired — fetch a new one.
       </span>
     );
   }
   if (token.environmentId !== environmentId) {
     return (
-      <span className="text-2xs font-medium text-[var(--status-warn)]">
+      <span className="text-2xs font-medium text-status-warn">
         Fetched under a different environment — fetch again to use it here.
       </span>
     );
   }
   return (
-    <span className="text-2xs font-medium text-[var(--status-success)]">
+    <span className="text-2xs font-medium text-status-success">
       Valid token
       {token.expiresAt
         ? ` · expires ${new Date(token.expiresAt).toLocaleTimeString()}`
