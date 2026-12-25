@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import { memo } from "react";
 import {
   GripVertical,
@@ -121,7 +122,7 @@ const RequestRow = memo(function RequestRow({
           onDragEnd();
         }}
         className={cn(
-          "group flex items-center gap-2 rounded-md px-2 py-1.5 transition",
+          "group relative flex items-center gap-2 rounded-md px-2 py-1.5 transition",
           isActive ? "bg-accent text-accent-foreground" : "hover:bg-accent/60",
           reorderEnabled && "cursor-grab active:cursor-grabbing",
           isDropTarget && "bg-primary/5 ring-1 ring-primary/15",
@@ -143,21 +144,21 @@ const RequestRow = memo(function RequestRow({
           />
           <span className="truncate text-xs">{request.name || "Untitled"}</span>
         </button>
-        <div className="ml-auto flex items-center gap-0.5 opacity-100 md:opacity-0 md:transition md:group-hover:opacity-100">
+        {/* On desktop the actions float over the end of the row on hover/focus, so
+            they don't permanently steal width from the request name. */}
+        <div className="ml-auto flex items-center gap-0.5 md:absolute md:right-1 md:top-1/2 md:-translate-y-1/2 md:rounded-md md:border md:border-border/80 md:bg-popover md:p-0.5 md:opacity-0 md:shadow-sm md:transition-opacity md:group-hover:opacity-100 md:group-focus-within:opacity-100 md:has-[[data-state=open]]:opacity-100">
           <button
             type="button"
             onClick={(event) => {
               event.stopPropagation();
               onToggleFavorite(request.id);
             }}
-            className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
             title="Toggle favorite"
+            aria-label="Toggle favorite"
+            aria-pressed={!!request.favorite}
           >
-            {request.favorite ? (
-              <Heart className="h-3 w-3 fill-current text-primary" />
-            ) : (
-              <Star className="h-3 w-3" />
-            )}
+            {request.favorite ? <Heart className="fill-current text-primary" /> : <Star />}
           </button>
           <button
             type="button"
@@ -165,20 +166,22 @@ const RequestRow = memo(function RequestRow({
               event.stopPropagation();
               onDuplicate(request.id);
             }}
-            className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+            className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
             title="Duplicate request"
+            aria-label="Duplicate request"
           >
-            <Plus className="h-3 w-3" />
+            <Plus />
           </button>
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
               <button
                 type="button"
                 onClick={(event) => event.stopPropagation()}
-                className="grid h-5 w-5 place-items-center rounded text-muted-foreground hover:bg-accent hover:text-foreground"
+                className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
                 title="Request actions"
+                aria-label="Request actions"
               >
-                <MoreHorizontal className="h-3 w-3" />
+                <MoreHorizontal />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
@@ -306,7 +309,7 @@ export function RequestList({
           dragActive ? "border-primary/35 bg-primary/5" : "border-border/60",
         )}
       >
-        <div className="grid h-6 w-6 place-items-center rounded-full bg-muted text-muted-foreground/70">
+        <div className="grid h-6 w-6 place-items-center rounded-md bg-muted text-muted-foreground/70">
           {emptyIcon}
         </div>
         <div className="text-2xs font-medium text-muted-foreground">{emptyTitle}</div>

@@ -1,3 +1,5 @@
+import { cn } from "@/lib/utils";
+import { fieldVariants } from "@/components/ui/field-variants";
 import { useCallback, useMemo, useState } from "react";
 import { Search, FolderClosed, Heart, Inbox } from "lucide-react";
 import { useStore } from "@/stores/useStore";
@@ -194,7 +196,7 @@ export function Sidebar() {
   return (
     <aside
       aria-label="Sidebar"
-      className="flex h-full w-72 shrink-0 flex-col border-r border-border bg-[var(--surface)]"
+      className="flex h-full w-72 shrink-0 flex-col border-r border-border bg-surface"
     >
       {/* Brand */}
       <SidebarBrandRow
@@ -205,20 +207,21 @@ export function Sidebar() {
 
       {/* Search */}
       <div className="space-y-2 px-3 pb-2">
-        <label className="flex items-center gap-2 rounded-xl border border-border bg-[var(--surface-elevated)] px-2.5 py-2 text-xs text-muted-foreground transition focus-within:border-foreground/15">
+        <label className="flex h-9 items-center gap-2 rounded-lg border border-border/80 bg-background/80 px-3 text-xs text-muted-foreground transition-colors focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20">
           <Search className="h-3.5 w-3.5" />
           <input
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="Search requests…"
             aria-label="Search requests"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground/70"
+            className="min-w-0 flex-1 bg-transparent text-foreground outline-none placeholder:text-muted-foreground/60"
           />
           <button
             type="button"
             onClick={() => setPalette(true)}
-            className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-3xs text-muted-foreground/70 hover:text-foreground"
+            className="rounded-md border border-border bg-muted/40 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground hover:text-foreground"
             title="Open command palette"
+            aria-label="Open command palette"
           >
             ⌘K
           </button>
@@ -339,7 +342,7 @@ export function Sidebar() {
                       }
                       if (event.key === "Escape") collectionRename.cancel();
                     }}
-                    className="h-7 min-w-0 rounded-lg border border-border/80 bg-background/80 px-2 text-xs font-medium outline-none transition focus:border-foreground/15"
+                    className={cn(fieldVariants({ size: "sm" }), "h-7 px-2 font-medium")}
                   />
                 ) : (
                   col.name

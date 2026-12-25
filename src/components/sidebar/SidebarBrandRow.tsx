@@ -1,3 +1,4 @@
+import { IconButton } from "@/components/ui/button";
 import { Plug, Plus, Terminal, Upload } from "lucide-react";
 import { runCommand } from "@/hooks/useCommandSystem";
 import {
@@ -25,13 +26,7 @@ export function SidebarBrandRow({
         <ThemeSwitch />
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-ring"
-              title="Import"
-            >
-              <Upload className="h-4 w-4" />
-            </button>
+            <IconButton size="icon-sm" aria-label="Import" icon={<Upload />} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuItem onSelect={() => runCommand("import.curl")}>
@@ -56,13 +51,7 @@ export function SidebarBrandRow({
         </DropdownMenu>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <button
-              className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground focus-ring"
-              title="New request"
-              aria-label="New request"
-            >
-              <Plus className="h-4 w-4" />
-            </button>
+            <IconButton size="icon-sm" aria-label="New request" icon={<Plus />} />
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="w-52">
             <DropdownMenuItem onSelect={() => onCreateRequest()}>

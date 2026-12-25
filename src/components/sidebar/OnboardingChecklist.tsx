@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { CheckCircle2, Circle, X } from "lucide-react";
@@ -82,7 +83,7 @@ export function OnboardingChecklist({
   if (dismissed || complete) return null;
 
   return (
-    <div className="rounded-xl border border-border/80 bg-background/70 p-2.5">
+    <div className="rounded-xl border border-border/80 bg-background/60 p-2.5">
       <div className="mb-1.5 flex items-center justify-between">
         <span className="text-3xs font-semibold uppercase tracking-wider text-muted-foreground/80">
           Getting started
@@ -98,9 +99,9 @@ export function OnboardingChecklist({
               localStorage.setItem(ONBOARDING_DISMISSED_KEY, "1");
             }}
             aria-label="Dismiss getting-started checklist"
-            className="grid h-4 w-4 place-items-center rounded text-muted-foreground/70 hover:bg-accent hover:text-foreground"
+            className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
           >
-            <X className="h-3 w-3" />
+            <X />
           </button>
         </div>
       </div>

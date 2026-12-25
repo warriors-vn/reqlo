@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import {
   CopyPlus,
   Download,
@@ -56,10 +57,11 @@ export function CollectionActionsMenu({
         <button
           type="button"
           onClick={(event) => event.stopPropagation()}
-          className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+          className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
           title={`${collection.name} actions`}
+          aria-label={`${collection.name} actions`}
         >
-          <MoreHorizontal className="h-3.5 w-3.5" />
+          <MoreHorizontal />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
