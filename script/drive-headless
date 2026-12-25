@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+# Runs the debug app on a hidden X display (Xvfb, software Vulkan) and feeds it
+# a gpui-kit driver script, so nothing appears on the desktop.
+#
+#   script/drive-headless steps.txt [out-dir]
+#
+# Lines in steps.txt are driver commands (click label:Send, type ..., key enter,
+# wait 300, ...). A line "shot NAME" saves out-dir/NAME.png.
+# Builds the app with the driver feature first. Needs Xvfb (set XVFB=/path if it is
+# not on PATH), xwd and ffmpeg. Data goes to a throwaway dir unless
+# REQLO_DATA is set.
+set -euo pipefail
+
+steps=$1
+out=${2:-target/shots}
+root=$(cd "$(dirname "$0")/.." && pwd)
+xvfb=${XVFB:-$(command -v Xvfb || echo "$HOME/.local/xvfb/root/usr/bin/Xvfb")}
+display=${DISPLAY_NUM:-:99}
+data=${REQLO_DATA:-$(mktemp -d)}
+work=$(mktemp -d)
+mkdir -p "$out"
+
+# The driver only exists in builds with the `driver` feature.
+cargo build --quiet -p reqlo --features driver --manifest-path "$root/Cargo.toml"
+
+if ! DISPLAY=$display xwd -root -silent -out /dev/null 2>/dev/null; then
+  "$xvfb" "$display" -screen 0 1400x900x24 -nolisten tcp >"$work/xvfb.log" 2>&1 &
+  xvfb_pid=$!
+  trap 'kill $xvfb_pid 2>/dev/null; rm -rf "$work"' EXIT
+  sleep 1
+else
+  trap 'rm -rf "$work"' EXIT
+fi
+
+mkfifo "$work/in"
+env -u WAYLAND_DISPLAY DISPLAY="$display" XDG_DATA_HOME="$data" \
+  VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json \
+  GPUI_KIT_DRIVER=stdin GPUI_KIT_DRIVER_SIZE=1280x820 \
+  "$root/target/debug/reqlo" <"$work/in" 2>&1 >"$work/driver.log" | grep -v '^libEGL warning' >&2 &
+app=$!
+exec 3>"$work/in"
+sleep 2
+
+while IFS= read -r line || [[ -n $line ]]; do
+  case "$line" in
+    "" | \#*) ;;
+    shot\ *)
+      name=${line#shot }
+      sleep 0.4
+      DISPLAY=$display xwd -silent -name Reqlo -out "$work/$name.xwd"
+      ffmpeg -nostdin -loglevel error -y -i "$work/$name.xwd" "$out/$name.png"
+      ;;
+    *) echo "$line" >&3; sleep 0.3 ;;
+  esac
+done <"$steps"
+
+echo quit >&3
+exec 3>&-
+wait $app || true
+# Show only failures and query results.
+grep -v '^{"ok":true}$' "$work/driver.log" | grep -v '"ok":true,"x"' | grep -v '"ok":true,"frames"' || true
+echo "data: $data"
