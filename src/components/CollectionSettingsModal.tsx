@@ -151,16 +151,19 @@ export function CollectionSettingsModal() {
                 {AUTH_TYPES.map((item) => (
                   <button
                     key={item.value}
+                    aria-pressed={defaults.auth.type === item.value}
                     onClick={() => setAuthType(item.value)}
                     className={cn(
-                      "rounded-lg border p-3 text-left transition",
+                      "flex flex-col items-start justify-start rounded-lg border px-3 py-2.5 text-left transition-colors focus-ring",
                       defaults.auth.type === item.value
-                        ? "border-primary bg-primary/5"
-                        : "border-border/70 hover:border-border",
+                        ? "border-primary/30 bg-primary/10 ring-1 ring-primary/20"
+                        : "border-border/80 bg-background/60 hover:border-foreground/15 hover:bg-accent/40",
                     )}
                   >
                     <div className="text-xs font-medium text-foreground">{item.label}</div>
-                    <div className="mt-1 text-3xs text-muted-foreground">{item.description}</div>
+                    <div className="mt-0.5 text-2xs leading-4 text-muted-foreground">
+                      {item.description}
+                    </div>
                   </button>
                 ))}
               </div>

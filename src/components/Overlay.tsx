@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X } from "lucide-react";
+import { buttonVariants } from "@/components/ui/button-variants";
 
 interface Props {
   open: boolean;
@@ -122,9 +123,10 @@ export function Overlay({
               <button
                 onClick={onClose}
                 aria-label="Close"
-                className="grid h-7 w-7 place-items-center rounded-md text-muted-foreground hover:bg-accent hover:text-foreground"
+                title="Close (Esc)"
+                className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
               >
-                <X className="h-3.5 w-3.5" />
+                <X />
               </button>
             </div>
             <div className="max-h-[70vh] overflow-auto p-4">{children}</div>

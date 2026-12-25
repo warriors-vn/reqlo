@@ -94,7 +94,7 @@ export function CommandPalette() {
                   placeholder="Search commands, requests…"
                   className="h-12 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
                 />
-                <kbd className="rounded border border-border bg-[var(--surface)] px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+                <kbd className="rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
                   ESC
                 </kbd>
               </div>
@@ -167,7 +167,7 @@ export function CommandPalette() {
                 )}
               </Command.List>
 
-              <div className="flex items-center gap-3 border-t border-border bg-[var(--surface)]/80 px-3 py-1.5 text-3xs text-muted-foreground">
+              <div className="flex items-center gap-3 border-t border-border bg-muted/30 px-3 py-1.5 text-3xs text-muted-foreground">
                 <span>↑↓ navigate</span>
                 <span>↵ select</span>
                 <span className="ml-auto">
@@ -209,7 +209,7 @@ function CommandRow({ cmd, onRun }: { cmd: CommandDescriptor; onRun: () => void 
         <span className="ml-2 truncate text-3xs text-muted-foreground/80">{cmd.description}</span>
       )}
       {cmd.shortcut && (
-        <kbd className="ml-auto rounded border border-border bg-[var(--surface)] px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+        <kbd className="ml-auto rounded border border-border bg-muted/50 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
           {formatShortcut(cmd.shortcut)}
         </kbd>
       )}

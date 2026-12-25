@@ -3,7 +3,7 @@ import { CheckCircle2, Loader2, RotateCcw, Square, XCircle } from "lucide-react"
 import { Overlay } from "@/components/Overlay";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { fieldVariants } from "@/components/ui/field-variants";
+import { checkboxClass, fieldVariants } from "@/components/ui/field-variants";
 import { Callout, EmptyState } from "@/components/ui/surface";
 import { useStore } from "@/stores/useStore";
 import {
@@ -206,7 +206,7 @@ export function CollectionRunnerModal() {
     >
       <div className="space-y-3">
         {rows.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/80 bg-muted/20 px-3 py-2 text-2xs">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-2xs">
             <span className="font-medium">
               {passedRequests}/{rows.length} requests passed
             </span>
@@ -261,7 +261,7 @@ export function CollectionRunnerModal() {
               disabled={running}
               checked={options.stopOnFailure}
               onChange={(e) => changeOptions({ stopOnFailure: e.target.checked })}
-              className="h-3.5 w-3.5 accent-[var(--primary)]"
+              className={checkboxClass}
             />
             <span>Stop at the first failure</span>
           </label>
@@ -295,7 +295,7 @@ function RunRowView({ row }: { row: RunRow }) {
   ];
 
   return (
-    <div className="rounded-xl border border-border/70 bg-background/70 px-3 py-2">
+    <div className="rounded-lg border border-border/70 bg-background/60 px-3 py-2">
       <div className="flex items-center gap-2">
         <StatusIcon status={row.status} passed={passed} />
         <span className="w-14 shrink-0 font-mono text-3xs font-semibold uppercase tracking-wide text-muted-foreground">
@@ -309,26 +309,24 @@ function RunRowView({ row }: { row: RunRow }) {
         )}
       </div>
       {outcome?.result.error && (
-        <p className="mt-1.5 truncate text-3xs text-[var(--status-error)]">
-          {outcome.result.error}
-        </p>
+        <p className="mt-1.5 truncate text-3xs text-status-error">{outcome.result.error}</p>
       )}
       {!outcome?.result.error && outcome?.result.scriptError && (
-        <p className="mt-1.5 truncate text-3xs text-[var(--status-error)]">
+        <p className="mt-1.5 truncate text-3xs text-status-error">
           Script: {outcome.result.scriptError}
         </p>
       )}
       {/* `> 0` rather than a bare `.length`: an empty array would make the
           guard evaluate to 0, which React renders as a literal "0". */}
       {!outcome?.result.error && (outcome?.result.unresolvedVariables?.length ?? 0) > 0 && (
-        <p className="mt-1.5 truncate text-3xs text-[var(--status-warn)]">
+        <p className="mt-1.5 truncate text-3xs text-status-warn">
           Sent empty: {outcome?.result.unresolvedVariables?.map((name) => `{{${name}}}`).join(", ")}
         </p>
       )}
       {!outcome?.result.error &&
         !outcome?.result.scriptError &&
         outcome?.scriptEnvironmentDropped && (
-          <p className="mt-1.5 truncate text-3xs text-[var(--status-error)]">
+          <p className="mt-1.5 truncate text-3xs text-status-error">
             Script's environment variable(s) not saved — no active environment.
           </p>
         )}
@@ -336,7 +334,7 @@ function RunRowView({ row }: { row: RunRow }) {
         !outcome?.result.scriptError &&
         !outcome?.scriptEnvironmentDropped &&
         failedAssertions.length > 0 && (
-          <p className="mt-1.5 truncate text-3xs text-[var(--status-error)]">
+          <p className="mt-1.5 truncate text-3xs text-status-error">
             {failedAssertions.slice(0, 2).join(" · ")}
           </p>
         )}
@@ -352,8 +350,8 @@ function StatusIcon({ status, passed }: { status: RunRow["status"]; passed: bool
     return <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
   }
   return passed ? (
-    <CheckCircle2 className="size-3.5 shrink-0 text-[var(--status-success)]" />
+    <CheckCircle2 className="size-3.5 shrink-0 text-status-success" />
   ) : (
-    <XCircle className="size-3.5 shrink-0 text-[var(--status-error)]" />
+    <XCircle className="size-3.5 shrink-0 text-status-error" />
   );
 }
