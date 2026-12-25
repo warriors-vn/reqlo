@@ -1,6 +1,7 @@
 //! Everything about a Reqlo request that isn't UI or I/O: the data model,
 //! variables, inheritance and turning a saved request into wire bytes.
 
+pub mod curl;
 pub mod export;
 pub mod history;
 pub mod inherit;

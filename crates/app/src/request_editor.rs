@@ -56,6 +56,9 @@ pub enum RequestEvent {
     Changed(Box<ApiRequest>),
     Send,
     Cancel,
+    /// A cURL command was pasted into the URL field: replace the request
+    /// with it.
+    PasteCurl(String),
 }
 
 impl EventEmitter<RequestEvent> for RequestEditor {}
@@ -378,7 +381,19 @@ impl Render for RequestEditor {
                             .text_color(method_color(self.request.method, cx))
                             .child(Select::new(&self.method).small().id("method")),
                     )
-                    .child(div().flex_1().child(Input::new(&self.url).small().id("url")))
+                    .child(div().flex_1().child(Input::new(&self.url).small().id("url").on_paste({
+                        let this = cx.entity().downgrade();
+                        move |item, _, cx| {
+                            // A plain URL pastes as text, as usual.
+                            let Some(text) = item.text().filter(|t| reqlo_core::curl::looks_like_curl(t)) else {
+                                return false;
+                            };
+                            if reqlo_core::curl::parse(&text).url.is_empty() {
+                                return false;
+                            }
+                            this.update(cx, |_, cx| cx.emit(RequestEvent::PasteCurl(text))).is_ok()
+                        }
+                    })))
                     .child(if self.sending {
                         Button::new("cancel")
                             .small()

@@ -6,6 +6,7 @@ use std::collections::{HashMap, HashSet};
 use gpui_kit::component::{
     ActiveTheme as _, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
+    dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::{Input, InputEvent, InputState},
     notification::Notification,
@@ -20,6 +21,7 @@ use reqlo_core::{Ancestors, inherit, resolve};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::curl_import::CurlImport;
 use crate::history_view::{HistoryEvent, HistoryView, saved_response};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
@@ -364,6 +366,7 @@ impl Workbench {
                 cx.notify();
             }
             RequestEvent::Send => self.send(window, cx),
+            RequestEvent::PasteCurl(text) => self.apply_curl(text, window, cx),
             RequestEvent::Cancel => {
                 if let Some((id, flight)) = self.in_flight.take() {
                     flight.cancel();
@@ -465,6 +468,104 @@ impl Workbench {
         if let Some(c) = &request.collection_id {
             self.collapsed.remove(c);
         }
+        self.persist(&request, window, cx);
+        let id = request.id.clone();
+        self.data.requests.push(request);
+        self.open(Main::Request(id), window, cx);
+    }
+
+    /// Replaces the open request's method, URL, headers, body and auth with a
+    /// pasted cURL command's, keeping its name and place, with an Undo.
+    fn apply_curl(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let parsed = reqlo_core::curl::parse(text);
+        if parsed.url.is_empty() || !matches!(self.main, Main::Request(_)) {
+            return;
+        }
+        let before = self.editor.update(cx, |e, cx| e.collect(cx));
+        let after = ApiRequest {
+            method: parsed.method,
+            url: parsed.url,
+            headers: parsed.headers,
+            query_params: parsed.query_params,
+            body: parsed.body,
+            body_type: parsed.body_type,
+            body_drafts: parsed.body_drafts,
+            auth: parsed.auth,
+            updated_at: reqlo_core::now_ms(),
+            ..before.clone()
+        };
+        let files = after.body_drafts.form_data.iter().filter(|r| r.kind == FormDataKind::File).count();
+        self.replace_request(after, window, cx);
+
+        let mut message = "Request replaced from the pasted cURL command.".to_string();
+        if files > 0 {
+            let s = if files == 1 { "" } else { "s" };
+            message.push_str(&format!(" Its {files} file field{s} came over without the file{s}."));
+        }
+        let this = cx.entity().downgrade();
+        let note = Notification::info(message).action(move |_, _, cx| {
+            let this = this.clone();
+            let before = before.clone();
+            Button::new("undo-curl").small().label("Undo").on_click(cx.listener(move |note, _, window, cx| {
+                let before = before.clone();
+                let _ = this.update(cx, |this, cx| this.replace_request(before, window, cx));
+                note.dismiss(window, cx);
+            }))
+        });
+        window.push_notification(note, cx);
+    }
+
+    /// Saves a new version of a request and shows it if it's open.
+    fn replace_request(&mut self, request: ApiRequest, window: &mut Window, cx: &mut Context<Self>) {
+        self.persist(&request, window, cx);
+        let Some(slot) = self.data.requests.iter_mut().find(|r| r.id == request.id) else { return };
+        let id = request.id.clone();
+        *slot = request;
+        if self.main == Main::Request(id.clone()) {
+            self.open(Main::Request(id), window, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_curl_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let form = cx.new(|cx| CurlImport::new(window, cx));
+        let this = cx.entity().downgrade();
+        let ok = form.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let form = ok.clone();
+            let this = this.clone();
+            dialog
+                .title("Import cURL")
+                .w(px(640.))
+                .child(ok.clone())
+                .footer(
+                    DialogFooter::new()
+                        .child(DialogClose::new().trigger(|b| b.outline().small().label("Cancel")))
+                        .child(DialogAction::new().child(Button::new("import-curl").primary().small().label("Import"))),
+                )
+                .on_ok(move |_, window, cx| {
+                    let Some(request) = form.read(cx).parsed(cx) else { return false };
+                    this.update(cx, |this, cx| this.import_curl(request, window, cx)).is_ok()
+                })
+        });
+        form.update(cx, |f, cx| f.focus(window, cx));
+    }
+
+    /// Adds an imported request next to the open one, or to Drafts.
+    fn import_curl(&mut self, parsed: ApiRequest, window: &mut Window, cx: &mut Context<Self>) {
+        let (collection, folder) = match &self.main {
+            Main::Request(id) => self.request(id).map(|r| (r.collection_id.clone(), r.folder_id.clone())),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let siblings = self.data.requests.iter().filter(|r| r.collection_id == collection && r.folder_id == folder);
+        let request = ApiRequest {
+            workspace_id: self.data.workspace.id.clone(),
+            position: Self::next_position(siblings.map(|r| &r.position)),
+            collection_id: collection,
+            folder_id: folder,
+            ..parsed
+        };
         self.persist(&request, window, cx);
         let id = request.id.clone();
         self.data.requests.push(request);
@@ -942,6 +1043,14 @@ impl Workbench {
                                     .icon(IconName::ArrowDown)
                                     .tooltip("Import a Reqlo export")
                                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+                            )
+                            .child(
+                                Button::new("import-curl-open")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::SquareTerminal)
+                                    .tooltip("Import a cURL command")
+                                    .on_click(cx.listener(|this, _, window, cx| this.open_curl_import(window, cx))),
                             )
                             .child(
                                 Button::new("export")
