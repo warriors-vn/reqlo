@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import { Route } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -22,10 +23,8 @@ export function FollowRedirectsControl({
       }
       onClick={() => onChange(!follow)}
       className={cn(
-        "flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-2xs font-medium transition",
-        follow
-          ? "border-border/80 bg-background/70 text-muted-foreground hover:border-foreground/15 hover:bg-accent/30"
-          : "border-primary/25 bg-primary/8 text-primary",
+        buttonVariants({ variant: !follow ? "soft" : "outline" }),
+        "px-2.5 text-2xs font-medium",
       )}
     >
       <Route className="h-3.5 w-3.5" />

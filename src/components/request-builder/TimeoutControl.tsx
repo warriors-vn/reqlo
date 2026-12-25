@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import { Timer } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverTrigger, PopoverContent } from "@/components/ui/popover";
@@ -24,10 +25,8 @@ export function TimeoutControl({
             timeoutMs > 0 ? `Times out after ${formatTimeoutBadge(timeoutMs)}` : "No timeout set"
           }
           className={cn(
-            "flex h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 text-2xs font-medium transition",
-            timeoutMs > 0
-              ? "border-primary/25 bg-primary/8 text-primary"
-              : "border-border/80 bg-background/70 text-muted-foreground hover:border-foreground/15 hover:bg-accent/30",
+            buttonVariants({ variant: timeoutMs > 0 ? "soft" : "outline" }),
+            "px-2.5 text-2xs font-medium",
           )}
         >
           <Timer className="h-3.5 w-3.5" />

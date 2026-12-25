@@ -1,3 +1,7 @@
+import { tabListVariants, tabTriggerVariants } from "@/components/ui/segment-variants";
+import { checkboxClass, fieldVariants, inlineFieldClass } from "@/components/ui/field-variants";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Button } from "@/components/ui/button";
 import { useEffect, useRef, useState } from "react";
 import { Plus, X, AlignLeft, Rows3 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -65,18 +69,18 @@ export function KVEditor({
   return (
     <div className="space-y-1">
       <div className="flex justify-end">
-        <div className="flex items-center gap-0.5 rounded-lg border border-border/70 bg-muted/30 p-0.5">
+        <div className={tabListVariants()}>
           <ModeButton
             active={mode === "rows"}
             onClick={() => setMode("rows")}
             title="Edit as rows"
-            icon={<Rows3 className="h-3 w-3" />}
+            icon={<Rows3 />}
           />
           <ModeButton
             active={mode === "text"}
             onClick={enterTextMode}
             title="Edit as text"
-            icon={<AlignLeft className="h-3 w-3" />}
+            icon={<AlignLeft />}
           />
         </div>
       </div>
@@ -86,53 +90,49 @@ export function KVEditor({
           onChange={(event) => applyText(event.target.value)}
           placeholder={`${placeholder[0]}: ${placeholder[1]}\n# disabled-${placeholder[0].toLowerCase()}: value`}
           spellCheck={false}
-          className="h-40 w-full resize-y rounded-md border border-transparent bg-transparent px-2 py-1.5 font-mono text-xs leading-relaxed outline-none focus:border-border focus:bg-background"
+          className={cn(fieldVariants({ size: "area" }), "h-40 resize-y font-mono")}
         />
       ) : (
         <>
           {list.length === 0 && (
-            <div className="py-6 text-center text-xs text-muted-foreground">
-              No entries. Add one to get started.
-            </div>
+            <div className="py-6 text-center text-2xs text-muted-foreground">No entries yet.</div>
           )}
           {list.map((item) => (
-            <div
-              key={item.id}
-              className="group flex items-center gap-2 rounded-md hover:bg-accent/40"
-            >
+            <div key={item.id} className="group flex items-center gap-1.5 rounded-md pl-1.5">
               <input
                 type="checkbox"
                 checked={item.enabled}
                 onChange={(e) => update(item.id, { enabled: e.target.checked })}
-                className="h-3 w-3 accent-[var(--primary)]"
+                aria-label={`Enable ${item.key || placeholder[0].toLowerCase()}`}
+                className={checkboxClass}
               />
               <TemplateInput
                 value={item.key}
                 onChange={(key) => update(item.id, { key })}
                 placeholder={placeholder[0]}
-                className="h-7 flex-1 rounded-md border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
+                className={cn(inlineFieldClass, "flex-1", !item.enabled && "opacity-55")}
               />
               <TemplateInput
                 value={item.value}
                 onChange={(value) => update(item.id, { value })}
                 placeholder={placeholder[1]}
-                className="h-7 flex-[2] rounded-md border border-transparent bg-transparent px-2 font-mono text-xs outline-none focus:border-border focus:bg-background"
+                className={cn(inlineFieldClass, "flex-[2]", !item.enabled && "opacity-55")}
               />
               <button
                 onClick={() => remove(item.id)}
                 aria-label={`Remove ${item.key || placeholder[0].toLowerCase()}`}
-                className="grid h-6 w-6 place-items-center rounded text-muted-foreground opacity-0 hover:bg-destructive/10 hover:text-destructive group-hover:opacity-100"
+                className={cn(
+                  buttonVariants({ variant: "ghost-destructive", size: "icon-sm" }),
+                  "opacity-0 focus-visible:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100",
+                )}
               >
-                <X className="h-3 w-3" />
+                <X />
               </button>
             </div>
           ))}
-          <button
-            onClick={add}
-            className="mt-1 flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground hover:bg-accent hover:text-foreground"
-          >
-            <Plus className="h-3 w-3" /> Add
-          </button>
+          <Button variant="dashed" size="sm" onClick={add} className="mt-1">
+            <Plus /> Add
+          </Button>
         </>
       )}
     </div>
@@ -156,12 +156,8 @@ function ModeButton({
       onClick={onClick}
       aria-pressed={active}
       title={title}
-      className={cn(
-        "grid h-6 w-6 place-items-center rounded-md transition",
-        active
-          ? "bg-background text-foreground shadow-sm"
-          : "text-muted-foreground hover:text-foreground",
-      )}
+      aria-label={title}
+      className={cn(tabTriggerVariants(), "w-7 px-0")}
     >
       {icon}
     </button>

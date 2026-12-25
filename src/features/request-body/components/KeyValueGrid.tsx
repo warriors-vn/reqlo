@@ -1,3 +1,6 @@
+import { checkboxClass, inlineFieldClass } from "@/components/ui/field-variants";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Button, IconButton } from "@/components/ui/button";
 import { useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CopyPlus, Eye, EyeOff, GripVertical, Lock, LockOpen, Plus, Trash2 } from "lucide-react";
@@ -75,7 +78,7 @@ export function KeyValueGrid({
     <div className="space-y-2">
       <div
         className={cn(
-          "grid gap-2 px-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground/80",
+          "grid gap-2 px-1.5 text-3xs font-medium uppercase tracking-wider text-muted-foreground",
           gridTemplate,
         )}
       >
@@ -86,7 +89,7 @@ export function KeyValueGrid({
         {supportsSecret && <div />}
         <div className="text-right">Actions</div>
       </div>
-      <div className="space-y-2">
+      <div className="space-y-1">
         <AnimatePresence initial={false}>
           {rows.map((row) => (
             <motion.div
@@ -103,19 +106,22 @@ export function KeyValueGrid({
               exit={{ opacity: 0, y: -4 }}
               transition={{ duration: 0.16 }}
               className={cn(
-                "grid items-center gap-2 rounded-xl border border-border/70 bg-background/75 p-2 backdrop-blur",
+                "group grid items-center gap-2 rounded-lg border border-border/70 bg-background/60 p-1",
                 gridTemplate,
               )}
             >
-              <div className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground hover:bg-accent/70">
+              <div
+                className="grid h-8 w-8 cursor-grab place-items-center rounded-md text-muted-foreground/60 hover:bg-accent hover:text-foreground active:cursor-grabbing"
+                aria-hidden="true"
+              >
                 <GripVertical className="h-3.5 w-3.5" />
               </div>
-              <label className="flex items-center gap-2 rounded-xl px-2 py-1 text-xs text-muted-foreground">
+              <label className="flex cursor-pointer items-center gap-2 px-1 text-2xs text-muted-foreground">
                 <input
                   type="checkbox"
                   checked={row.enabled}
                   onChange={(event) => updateRow(row.id, { enabled: event.target.checked })}
-                  className="h-4 w-4 rounded accent-[var(--primary)]"
+                  className={checkboxClass}
                 />
                 <span>{row.enabled ? "Enabled" : "Off"}</span>
               </label>
@@ -124,10 +130,7 @@ export function KeyValueGrid({
                   value={row.key}
                   onChange={(v) => updateRow(row.id, { key: v })}
                   placeholder={keyLabel}
-                  className={cn(
-                    "h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
-                    !row.enabled && "opacity-55",
-                  )}
+                  className={cn(inlineFieldClass, "bg-muted/40", !row.enabled && "opacity-55")}
                 />
               ) : (
                 <input
@@ -135,10 +138,7 @@ export function KeyValueGrid({
                   onChange={(event) => updateRow(row.id, { key: event.target.value })}
                   placeholder={keyLabel}
                   aria-label={keyLabel}
-                  className={cn(
-                    "h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
-                    !row.enabled && "opacity-55",
-                  )}
+                  className={cn(inlineFieldClass, "bg-muted/40", !row.enabled && "opacity-55")}
                 />
               )}
               <div className="relative">
@@ -150,7 +150,8 @@ export function KeyValueGrid({
                     placeholder={valueLabel}
                     autoComplete="off"
                     className={cn(
-                      "h-9 w-full rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+                      inlineFieldClass,
+                      "bg-muted/40",
                       row.secret && "pr-9",
                       !row.enabled && "opacity-55",
                     )}
@@ -170,7 +171,8 @@ export function KeyValueGrid({
                     aria-label={valueLabel}
                     autoComplete="off"
                     className={cn(
-                      "h-9 w-full rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
+                      inlineFieldClass,
+                      "bg-muted/40",
                       row.secret && "pr-9",
                       !row.enabled && "opacity-55",
                     )}
@@ -186,8 +188,12 @@ export function KeyValueGrid({
                   <button
                     type="button"
                     onClick={() => toggleRevealed(row.id)}
-                    className="absolute inset-y-0 right-2 grid place-items-center text-muted-foreground transition hover:text-foreground"
+                    className={cn(
+                      buttonVariants({ variant: "ghost", size: "icon-xs" }),
+                      "absolute right-1 top-1/2 -translate-y-1/2",
+                    )}
                     title={revealedIds.has(row.id) ? "Hide value" : "Reveal value"}
+                    aria-label={revealedIds.has(row.id) ? "Hide value" : "Reveal value"}
                   >
                     {revealedIds.has(row.id) ? (
                       <EyeOff className="h-3.5 w-3.5" />
@@ -201,13 +207,14 @@ export function KeyValueGrid({
                 <button
                   type="button"
                   onClick={() => updateRow(row.id, { secret: !row.secret })}
+                  aria-pressed={!!row.secret}
                   className={cn(
-                    "grid h-8 w-8 place-items-center rounded-xl transition",
-                    row.secret
-                      ? "bg-primary/10 text-primary"
-                      : "text-muted-foreground hover:bg-accent hover:text-foreground",
+                    buttonVariants({ variant: "ghost", size: "icon" }),
+                    row.secret &&
+                      "bg-primary/10 text-primary hover:bg-primary/15 hover:text-primary",
                   )}
                   title={row.secret ? "Marked as secret" : "Mark as secret"}
+                  aria-label={row.secret ? "Marked as secret" : "Mark as secret"}
                 >
                   {row.secret ? (
                     <Lock className="h-3.5 w-3.5" />
@@ -216,32 +223,26 @@ export function KeyValueGrid({
                   )}
                 </button>
               )}
-              <div className="flex items-center justify-end gap-1">
-                <button
+              <div className="flex items-center justify-end gap-0.5">
+                <IconButton
                   onClick={() => duplicateRow(row.id)}
-                  className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground"
-                  title="Duplicate row"
-                >
-                  <CopyPlus className="h-3.5 w-3.5" />
-                </button>
-                <button
+                  aria-label="Duplicate row"
+                  icon={<CopyPlus />}
+                />
+                <IconButton
+                  variant="ghost-destructive"
                   onClick={() => deleteRow(row.id)}
-                  className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
-                  title="Delete row"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                </button>
+                  aria-label="Delete row"
+                  icon={<Trash2 />}
+                />
               </div>
             </motion.div>
           ))}
         </AnimatePresence>
       </div>
-      <button
-        onClick={addRow}
-        className="inline-flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-xs font-medium text-muted-foreground transition hover:border-foreground/15 hover:bg-accent/60 hover:text-foreground"
-      >
-        <Plus className="h-3.5 w-3.5" /> Add row
-      </button>
+      <Button variant="dashed" size="sm" onClick={addRow}>
+        <Plus /> Add row
+      </Button>
     </div>
   );
 }
