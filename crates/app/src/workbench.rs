@@ -836,14 +836,7 @@ impl Workbench {
                 }
                 window.push_notification(Notification::success(format!("Imported the {what}{count}.")), cx);
                 if !imported.warnings.is_empty() {
-                    let mut lines: Vec<String> = imported.warnings.iter().take(4).cloned().collect();
-                    if imported.warnings.len() > 4 {
-                        lines.push(format!("…and {} more.", imported.warnings.len() - 4));
-                    }
-                    window.push_notification(
-                        Notification::warning(lines.join("\n")).title("Some things didn't come across").autohide(false),
-                        cx,
-                    );
+                    notify_warnings(&imported.warnings, window, cx);
                 }
             }
             Err(e) => self.notify_error(format!("Import failed: {e}"), window, cx),
@@ -870,6 +863,79 @@ impl Workbench {
         let name = format!("{}.reqlo.json", slug(&self.data.workspace.name));
         let json = serde_json::to_string_pretty(&export).map_err(|e| e.to_string());
         self.save_export(name, json, redact::summary(redactor.left_out), window, cx);
+    }
+
+    fn open_collection_export(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(name) = self.data.collections.iter().find(|c| c.id == id).map(|c| c.name.clone()) else { return };
+        let this = cx.entity().downgrade();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let theme = cx.theme();
+            let (muted, border, hover) = (theme.muted_foreground, theme.border, theme.accent);
+            let option = |format: ExportFormat, title: &'static str, about: &'static str| {
+                let this = this.clone();
+                let id = id.clone();
+                v_flex()
+                    .id(format.id())
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .gap_0p5()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(border)
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(hover))
+                    .child(div().text_sm().child(title))
+                    .child(div().text_xs().text_color(muted).child(about))
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let _ = this.update(cx, |this, cx| this.export_collection(&id, format, window, cx));
+                    })
+            };
+            dialog.title(format!("Export “{name}”")).w(px(460.)).child(
+                v_flex()
+                    .gap_2()
+                    .child(option(ExportFormat::Reqlo, "Reqlo", "Everything, for importing back into Reqlo."))
+                    .child(option(
+                        ExportFormat::Postman,
+                        "Postman Collection v2.1",
+                        "Folders, requests, auth and variables; no scripts.",
+                    ))
+                    .child(option(
+                        ExportFormat::OpenApi,
+                        "OpenAPI 3.1",
+                        "Paths, parameters and example bodies, as a starting spec.",
+                    ))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child("Passwords, tokens and secret variables are left out; {{variables}} stay."),
+                    ),
+            )
+        });
+    }
+
+    fn export_collection(&mut self, id: &str, format: ExportFormat, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut export) = self.store.export_collection(&self.data, id) else { return };
+        let mut redactor = redact::Redactor::default();
+        redactor.collection_export(&mut export);
+        let base = slug(&export.collection.name);
+        let (name, json, warnings) = match format {
+            ExportFormat::Reqlo => (format!("{base}.reqlo.json"), serde_json::to_string_pretty(&export), Vec::new()),
+            ExportFormat::Postman => {
+                let (doc, warnings) = reqlo_core::postman_export::build(&export);
+                (format!("{base}.postman_collection.json"), serde_json::to_string_pretty(&doc), warnings)
+            }
+            ExportFormat::OpenApi => {
+                let (doc, warnings) = reqlo_core::openapi_export::build(&export);
+                (format!("{base}.openapi.json"), serde_json::to_string_pretty(&doc), warnings)
+            }
+        };
+        if !warnings.is_empty() {
+            notify_warnings(&warnings, window, cx);
+        }
+        self.save_export(name, json.map_err(|e| e.to_string()), redact::summary(redactor.left_out), window, cx);
     }
 
     /// Asks where to save, writes the file and says how it went.
@@ -945,6 +1011,25 @@ impl Workbench {
                         })),
                 )
             })
+            .when_some(
+                match &target {
+                    Main::Collection(id) if !confirming => Some(id.clone()),
+                    _ => None,
+                },
+                |el, id| {
+                    el.child(
+                        Button::new(SharedString::from(format!("export-{key}")))
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::ArrowUp)
+                            .tooltip("Export collection")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.open_collection_export(id.clone(), window, cx)
+                            })),
+                    )
+                },
+            )
             .child(if confirming {
                 Button::new(SharedString::from(format!("del-{key}"))).danger().xsmall().label("Delete?").on_click(
                     cx.listener(move |this, _, window, cx| {
@@ -1309,6 +1394,35 @@ fn target_key(target: &Main) -> String {
         Main::Globals => "globals".into(),
         Main::History => "history".into(),
         Main::Empty => String::new(),
+    }
+}
+
+/// What didn't come across in an import or export, at most four lines.
+fn notify_warnings(warnings: &[String], window: &mut Window, cx: &mut App) {
+    let mut lines: Vec<String> = warnings.iter().take(4).cloned().collect();
+    if warnings.len() > 4 {
+        lines.push(format!("…and {} more.", warnings.len() - 4));
+    }
+    window.push_notification(
+        Notification::warning(lines.join("\n")).title("Some things didn't come across").autohide(false),
+        cx,
+    );
+}
+
+#[derive(Clone, Copy)]
+enum ExportFormat {
+    Reqlo,
+    Postman,
+    OpenApi,
+}
+
+impl ExportFormat {
+    fn id(self) -> &'static str {
+        match self {
+            Self::Reqlo => "export-reqlo",
+            Self::Postman => "export-postman",
+            Self::OpenApi => "export-openapi",
+        }
     }
 }
 
