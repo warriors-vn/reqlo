@@ -2,6 +2,8 @@ import { motion } from "framer-motion";
 import { CheckCircle2, ExternalLink, Heart, Pin, Play, Save, Star, Trash2 } from "lucide-react";
 import { MethodBadge } from "@/components/MethodBadge";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Pill } from "@/components/ui/surface";
 import type { MockFromResponseResult } from "@/services/mock-from-response";
 import { formatRelativeHistoryTime } from "@/features/request-history/utils/history";
 import type { HistoryEntry } from "@/features/request-history/types";
@@ -46,7 +48,7 @@ export function HistoryRow({
   compareSelected,
   onToggleCompare,
 }: HistoryRowProps) {
-  const statusTone = entry.ok ? "text-[var(--status-success)]" : "text-destructive";
+  const statusTone = entry.ok ? "text-status-success" : "text-destructive";
 
   return (
     <motion.div
@@ -61,10 +63,10 @@ export function HistoryRow({
         // and derives total scroll height from it, so a row that grows to fit a
         // long name would drift every row below it out of its slot and break
         // both the scrollbar and arrow-key scroll-into-view.
-        "group mb-2 h-[96px] overflow-hidden rounded-xl border px-3 py-3 transition",
+        "group mb-2 h-[96px] overflow-hidden rounded-lg border px-3 py-3 transition-colors",
         selected
-          ? "border-primary/25 bg-accent/55"
-          : "border-border/70 bg-background/80 hover:border-foreground/10 hover:bg-accent/30",
+          ? "border-primary/30 bg-primary/5"
+          : "border-border/70 bg-background/60 hover:border-foreground/10 hover:bg-accent/40",
       )}
       onClick={onSelect}
     >
@@ -75,15 +77,13 @@ export function HistoryRow({
             <button
               type="button"
               onClick={onOpen}
-              className="truncate text-left text-sm font-medium tracking-tight hover:underline"
+              className="truncate rounded-sm text-left text-xs font-medium tracking-tight hover:underline focus-ring"
             >
               {entry.requestName || entry.url}
             </button>
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-3xs font-medium text-muted-foreground">
-              {formatRelativeHistoryTime(entry.executedAt)}
-            </span>
+            <Pill className="shrink-0">{formatRelativeHistoryTime(entry.executedAt)}</Pill>
             {entry.environmentName && (
-              <span className="max-w-[10rem] shrink-0 truncate rounded-full bg-background px-2 py-0.5 text-3xs text-muted-foreground">
+              <span className="max-w-[10rem] shrink-0 truncate rounded-full border border-border/70 px-2 py-0.5 text-3xs text-muted-foreground">
                 {entry.environmentName}
               </span>
             )}
@@ -106,7 +106,7 @@ export function HistoryRow({
             )}
           </div>
         </div>
-        <div className="flex shrink-0 items-center gap-1 opacity-100 md:opacity-0 md:transition md:group-hover:opacity-100">
+        <div className="flex shrink-0 items-center gap-0.5 opacity-100 md:opacity-0 md:transition md:group-focus-within:opacity-100 md:group-hover:opacity-100">
           {compareMode && (
             <button
               type="button"
@@ -114,10 +114,11 @@ export function HistoryRow({
                 event.stopPropagation();
                 onToggleCompare();
               }}
-              className={actionButtonClass(compareSelected)}
+              aria-pressed={compareSelected}
+              className={actionButtonClass()}
               title={compareSelected ? "Selected for compare" : "Select for compare"}
             >
-              <CheckCircle2 className="h-3.5 w-3.5" />
+              <CheckCircle2 />
             </button>
           )}
           <button
@@ -126,10 +127,11 @@ export function HistoryRow({
               event.stopPropagation();
               onTogglePinned();
             }}
-            className={actionButtonClass(entry.pinned)}
+            aria-pressed={entry.pinned}
+            className={actionButtonClass()}
             title="Pin history item"
           >
-            <Pin className="h-3.5 w-3.5" />
+            <Pin />
           </button>
           <button
             type="button"
@@ -137,14 +139,11 @@ export function HistoryRow({
               event.stopPropagation();
               onToggleFavorite();
             }}
-            className={actionButtonClass(entry.favorite)}
+            aria-pressed={entry.favorite}
+            className={actionButtonClass()}
             title="Favorite history item"
           >
-            {entry.favorite ? (
-              <Heart className="h-3.5 w-3.5 fill-current" />
-            ) : (
-              <Star className="h-3.5 w-3.5" />
-            )}
+            {entry.favorite ? <Heart className="fill-current" /> : <Star />}
           </button>
           <button
             type="button"
@@ -155,7 +154,7 @@ export function HistoryRow({
             className={actionButtonClass()}
             title="Re-run request"
           >
-            <Play className="h-3.5 w-3.5" />
+            <Play />
           </button>
           <button
             type="button"
@@ -166,7 +165,7 @@ export function HistoryRow({
             className={actionButtonClass()}
             title="Restore in new tab"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink />
           </button>
           <button
             type="button"
@@ -175,14 +174,14 @@ export function HistoryRow({
               event.stopPropagation();
               onSaveAsMock();
             }}
-            className={cn(actionButtonClass(), "disabled:cursor-not-allowed disabled:opacity-40")}
+            className={actionButtonClass()}
             title={
               mockEligibility.ok
                 ? "Save this response as the request's mock"
                 : mockEligibility.reason
             }
           >
-            <Save className="h-3.5 w-3.5" />
+            <Save />
           </button>
           <button
             type="button"
@@ -190,10 +189,10 @@ export function HistoryRow({
               event.stopPropagation();
               onDelete();
             }}
-            className={cn(actionButtonClass(), "hover:bg-destructive/10 hover:text-destructive")}
+            className={buttonVariants({ variant: "ghost-destructive", size: "icon-sm" })}
             title="Delete history item"
           >
-            <Trash2 className="h-3.5 w-3.5" />
+            <Trash2 />
           </button>
         </div>
       </div>
@@ -201,11 +200,6 @@ export function HistoryRow({
   );
 }
 
-function actionButtonClass(active = false) {
-  return cn(
-    "grid h-8 w-8 place-items-center rounded-xl transition",
-    active
-      ? "bg-accent text-foreground"
-      : "text-muted-foreground hover:bg-accent hover:text-foreground",
-  );
+function actionButtonClass() {
+  return buttonVariants({ variant: "toggle", size: "icon-sm" });
 }

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { AnimatePresence } from "framer-motion";
-import { Eraser, GitCompareArrows, Search, Download, Trash2, X } from "lucide-react";
+import { Eraser, GitCompareArrows, History, Search, Download, Trash2, X } from "lucide-react";
 import { LazyConfirmDeleteDialog as ConfirmDeleteDialog } from "@/components/LazyConfirmDeleteDialog";
 import { cn } from "@/lib/utils";
 import { useStore } from "@/stores/useStore";
@@ -23,6 +23,7 @@ import type {
 } from "@/features/request-history/types";
 import { fieldVariants } from "@/components/ui/field-variants";
 import { buttonVariants } from "@/components/ui/button-variants";
+import { EmptyState } from "@/components/ui/surface";
 
 const METHOD_FILTERS: HistoryMethodFilter[] = [
   "ALL",
@@ -223,7 +224,7 @@ export function RequestHistoryPanel() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-background/70 p-3 backdrop-blur-xl">
+      <div className="flex flex-col gap-3 rounded-xl border border-border/80 bg-background/60 p-3">
         <div className="flex flex-col gap-3 lg:flex-row lg:items-center">
           <label className="relative flex-1">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-muted-foreground" />
@@ -262,7 +263,7 @@ export function RequestHistoryPanel() {
               ))}
             </select>
             <button onClick={resetFilters} className={buttonVariants({ variant: "outline" })}>
-              <Eraser className="h-3.5 w-3.5" /> Reset
+              <Eraser /> Reset
             </button>
           </div>
         </div>
@@ -279,18 +280,10 @@ export function RequestHistoryPanel() {
                 }
                 setCompareMode(true);
               }}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 font-medium transition",
-                compareMode
-                  ? "border-primary/25 bg-primary/10 text-primary"
-                  : "border-border text-muted-foreground hover:bg-accent hover:text-foreground",
-              )}
+              aria-pressed={compareMode}
+              className={buttonVariants({ variant: compareMode ? "soft" : "outline", size: "sm" })}
             >
-              {compareMode ? (
-                <X className="h-3.5 w-3.5" />
-              ) : (
-                <GitCompareArrows className="h-3.5 w-3.5" />
-              )}
+              {compareMode ? <X /> : <GitCompareArrows />}
               {compareMode
                 ? `Exit compare${compareIds.length ? ` (${compareIds.length}/2)` : ""}`
                 : "Compare executions"}
@@ -301,14 +294,14 @@ export function RequestHistoryPanel() {
               title="Save every recorded execution as a HAR file — the format browser devtools and HAR viewers read"
               className={buttonVariants({ variant: "outline", size: "sm" })}
             >
-              <Download className="h-3.5 w-3.5" /> Export as HAR
+              <Download /> Export as HAR
             </button>
             <button
               onClick={() => void clearHistory()}
               disabled={history.length === 0}
-              className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-1.5 font-medium transition hover:bg-destructive/10 hover:text-destructive disabled:opacity-40"
+              className={buttonVariants({ variant: "destructive-soft", size: "sm" })}
             >
-              <Trash2 className="h-3.5 w-3.5" /> Clear history
+              <Trash2 /> Clear history
             </button>
           </div>
         </div>
@@ -319,7 +312,7 @@ export function RequestHistoryPanel() {
       )}
 
       {compareMode && compareEntries.length < 2 && (
-        <div className="rounded-xl border border-dashed border-border bg-background/60 px-4 py-4 text-sm text-muted-foreground">
+        <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-4 text-xs text-muted-foreground">
           Select {2 - compareEntries.length} more history{" "}
           {compareEntries.length === 1 ? "entry" : "entries"} to compare snapshots, headers, JSON
           fields, and textual response bodies.
@@ -327,14 +320,14 @@ export function RequestHistoryPanel() {
       )}
 
       {filteredHistory.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-border bg-muted/20 px-4 py-14 text-center text-sm text-muted-foreground">
+        <EmptyState icon={<History />} title="No history yet" className="py-14">
           No history matches yet. Send a request to build a local timeline.
-        </div>
+        </EmptyState>
       ) : (
         <div
           ref={scrollerRef}
           onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
-          className="max-h-[62vh] overflow-auto rounded-xl border border-border/80 bg-[color-mix(in_oklab,var(--surface-elevated)_82%,transparent)] backdrop-blur-xl"
+          className="max-h-[62vh] overflow-auto rounded-xl border border-border/80 bg-surface-elevated"
         >
           <div style={{ height: virtualRows.totalHeight, position: "relative" }}>
             <div

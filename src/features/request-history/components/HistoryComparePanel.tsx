@@ -13,9 +13,9 @@ export function HistoryComparePanel({ left, right }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="rounded-xl border border-border/80 bg-background/70 p-4 backdrop-blur-xl">
+      <div className="rounded-xl border border-border/80 bg-background/60 p-4">
         <div className="flex items-start gap-3">
-          <div className="grid h-9 w-9 place-items-center rounded-xl border border-border/70 bg-background/70 text-primary shadow-sm">
+          <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
             <GitCompareArrows className="h-4 w-4" />
           </div>
           <div>
@@ -31,7 +31,7 @@ export function HistoryComparePanel({ left, right }: Props) {
       {sections.map((section) => (
         <div
           key={section.title}
-          className="overflow-hidden rounded-xl border border-border/80 bg-[color-mix(in_oklab,var(--surface-elevated)_84%,transparent)] backdrop-blur-xl"
+          className="overflow-hidden rounded-xl border border-border/80 bg-surface-elevated"
         >
           <div className="border-b border-border/70 px-4 py-3 text-2xs font-semibold uppercase tracking-wider text-muted-foreground">
             {section.title}
