@@ -9,11 +9,14 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
     notification::Notification,
+    popover::Popover,
     select::{SearchableVec, Select, SelectEvent, SelectState},
     tab::{Tab, TabBar},
     v_flex,
 };
 use std::rc::Rc;
+
+use gpui_kit::assets::IconName as AssetIcon;
 
 use gpui_kit::{prelude::*, *};
 use reqlo_core::check;
@@ -96,6 +99,8 @@ pub struct RequestEditor {
     mock_content_type: Entity<InputState>,
     mock_delay: Entity<InputState>,
     mock_body: Entity<EditorState>,
+    /// Milliseconds; empty for none.
+    timeout: Entity<InputState>,
     ws_drafts: Entity<KvEditor>,
     ws_status: WsStatus,
     /// What each script did the last time it ran.
@@ -150,6 +155,7 @@ impl RequestEditor {
         let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
         let mock_delay = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let timeout = cx.new(|cx| InputState::new(window, cx).placeholder("No timeout"));
         let mock_body = code_editor(window, cx);
         let ws_drafts = cx.new(|cx| {
             KvEditor::new("ws-drafts", &[], "Subscribe", "{\"type\":\"subscribe\"}", window, cx)
@@ -219,7 +225,7 @@ impl RequestEditor {
                 }
             }),
         ];
-        for input in [&subprotocols, &mock_status, &mock_content_type, &mock_delay] {
+        for input in [&subprotocols, &mock_status, &mock_content_type, &mock_delay, &timeout] {
             subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -272,6 +278,7 @@ impl RequestEditor {
             mock_content_type,
             mock_delay,
             mock_body,
+            timeout,
             ws_drafts,
             ws_status: WsStatus::Idle,
             script_runs: [None, None],
@@ -330,6 +337,8 @@ impl RequestEditor {
         self.pre_script.update(cx, |s, cx| s.set_value(pre, window, cx));
         self.post_script.update(cx, |s, cx| s.set_value(post, window, cx));
         self.load_mock(window, cx);
+        let timeout = if request.timeout_ms > 0 { request.timeout_ms.to_string() } else { String::new() };
+        self.timeout.update(cx, |s, cx| s.set_value(timeout, window, cx));
         let protocols = request.websocket.subprotocols.join(", ");
         self.subprotocols.update(cx, |s, cx| s.set_value(protocols, window, cx));
         let drafts: Vec<Kv> = request
@@ -518,12 +527,71 @@ impl RequestEditor {
         r.mock.content_type = self.mock_content_type.read(cx).value().trim().to_owned();
         r.mock.delay_ms = reqlo_core::runner::parse_delay(&self.mock_delay.read(cx).value());
         r.mock.body = self.mock_body.read(cx).value().to_string();
+        r.timeout_ms = self.timeout.read(cx).value().trim().parse().unwrap_or(0);
         r.pre_request_script.source = self.pre_script.read(cx).value().to_string();
         r.post_response_script.source = self.post_script.read(cx).value().to_string();
         let auth: Auth = self.auth.read(cx).auth();
         r.auth = Auth { oauth2: auth.oauth2.clone().filter(|_| auth.kind == reqlo_core::AuthType::Oauth2), ..auth };
         r.updated_at = reqlo_core::now_ms();
         r.clone()
+    }
+
+    /// A timer that shows the timeout once one is set, opening a field for it.
+    fn render_timeout(&self, cx: &App) -> AnyElement {
+        let ms: u64 = self.timeout.read(cx).value().trim().parse().unwrap_or(0);
+        let label = match ms {
+            0 => None,
+            ms if ms % 1000 == 0 => Some(format!("{}s", ms / 1000)),
+            ms => Some(format!("{ms}ms")),
+        };
+        let input = self.timeout.clone();
+        let muted = cx.theme().muted_foreground;
+        Popover::new("timeout-popover")
+            .anchor(Anchor::TopRight)
+            .trigger(
+                Button::new("timeout")
+                    .small()
+                    .map(|b| if ms > 0 { b.outline() } else { b.ghost() })
+                    .icon(Icon::new(AssetIcon::Timer))
+                    .when_some(label.clone(), |b, l| b.label(l))
+                    .tooltip(match label {
+                        Some(l) => format!("Times out after {l}"),
+                        None => "No timeout set".into(),
+                    }),
+            )
+            .content(move |_, _, _| {
+                v_flex()
+                    .w(px(240.))
+                    .gap_2()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Timeout"))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child("Cancel this request if it hasn't finished within this many milliseconds."),
+                    )
+                    .child(Input::new(&input).small().id("timeout-ms"))
+            })
+            .into_any_element()
+    }
+
+    /// Off is the unusual state, so it is the one that gets a label.
+    fn render_redirects(&self, cx: &mut Context<Self>) -> AnyElement {
+        let follow = self.request.follows_redirects();
+        Button::new("follow-redirects")
+            .small()
+            .icon(Icon::new(AssetIcon::Route))
+            .map(|b| if follow { b.ghost() } else { b.outline().label("No redirects") })
+            .tooltip(if follow {
+                "Redirects are followed. Click to stop at the 3xx response instead."
+            } else {
+                "Redirects aren't followed: the 3xx response is shown as is. Click to follow them."
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.request.follow_redirects = Some(!follow);
+                this.changed(cx);
+            }))
+            .into_any_element()
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
@@ -996,6 +1064,7 @@ impl Render for RequestEditor {
             .iter()
             .filter(|s| s.enabled && !s.source.trim().is_empty())
             .count();
+        let net_controls = if is_ws { None } else { Some((self.render_timeout(cx), self.render_redirects(cx))) };
         let theme = cx.theme();
 
         v_flex()
@@ -1024,6 +1093,7 @@ impl Render for RequestEditor {
                             this.update(cx, |_, cx| cx.emit(RequestEvent::PasteCurl(text))).is_ok()
                         }
                     })))
+                    .when_some(net_controls, |el, (timeout, redirects)| el.child(timeout).child(redirects))
                     .when(!is_ws, |el| {
                         el.child(
                             Button::new("show-code")

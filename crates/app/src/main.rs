@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod assertion_editor;
+mod assets;
 mod auth_editor;
 mod code_view;
 mod curl_import;
@@ -29,7 +30,7 @@ fn main() {
         }
     };
 
-    gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
+    gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
         workbench::keys::init(cx);
         #[cfg(feature = "driver")]
