@@ -2,6 +2,7 @@
 //! variables, inheritance and turning a saved request into wire bytes.
 
 pub mod export;
+pub mod history;
 pub mod inherit;
 pub mod model;
 pub mod resolve;

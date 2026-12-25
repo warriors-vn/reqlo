@@ -1,0 +1,422 @@
+//! Past executions: a searchable list grouped by day on the left, the chosen
+//! entry's request and saved response on the right.
+
+use std::time::Duration;
+
+use gpui_kit::component::{
+    ActiveTheme as _, IconName, Sizable as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
+    input::{Input, InputEvent, InputState},
+    resizable::{h_resizable, resizable_panel},
+    tab::{Tab, TabBar},
+    v_flex,
+};
+use gpui_kit::{prelude::*, *};
+use reqlo_core::history::{self, StatusFilter};
+use reqlo_core::model::{HistoryEntry, Millis, now_ms};
+
+use crate::net::Response;
+use crate::response_view::ResponseView;
+use crate::theme::{format_bytes, method_color, status_color};
+
+pub enum HistoryEvent {
+    /// Open the request an entry was sent from, or a copy of it if it's gone.
+    Open(String),
+    /// A new draft holding the entry's request as it was sent.
+    Restore(String),
+    TogglePin(String),
+    Delete(String),
+    Clear,
+}
+
+impl EventEmitter<HistoryEvent> for HistoryView {}
+
+pub struct HistoryView {
+    entries: Vec<HistoryEntry>,
+    selected: Option<String>,
+    status: StatusFilter,
+    query: Entity<InputState>,
+    response: Entity<ResponseView>,
+    confirm_clear: bool,
+    _subscriptions: Vec<Subscription>,
+}
+
+/// What the response panel shows for a saved entry.
+pub fn saved_response(entry: &HistoryEntry) -> Response {
+    Response {
+        status: entry.status.unwrap_or(0),
+        status_text: entry.status.map(reason).unwrap_or_default().into(),
+        headers: entry.response_headers.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+        url: entry.resolved_url.clone().unwrap_or_else(|| entry.url.clone()),
+        body: entry.response_body.clone().into_bytes(),
+        size: entry.size_bytes as usize,
+        truncated: entry.response_body_truncated,
+        duration: Duration::from_secs_f64(entry.duration_ms.max(0.0) / 1000.0),
+        error: entry.error_message.clone(),
+    }
+}
+
+/// History only keeps the code; the common reason phrases read better.
+fn reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "",
+    }
+}
+
+/// Local midnight today, so "Today" and "Yesterday" follow the user's clock.
+fn today_start() -> Millis {
+    jiff::ZonedDateTime::now().start_of_day().map(|d| d.timestamp().as_millisecond()).unwrap_or_else(|_| now_ms())
+}
+
+/// "Thu 24 Dec 2026, 14:05" in local time.
+fn local_time(at: Millis) -> String {
+    jiff::Timestamp::from_millisecond(at)
+        .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%a %-d %b %Y, %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+impl HistoryView {
+    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search history"));
+        let response = cx.new(|cx| ResponseView::new(window, cx));
+        let subs = vec![cx.subscribe_in(&query, window, |this, _, e: &InputEvent, window, cx| {
+            if let InputEvent::Change = e {
+                this.select_first_visible(window, cx);
+            }
+        })];
+        Self {
+            entries: Vec::new(),
+            selected: None,
+            status: StatusFilter::All,
+            query,
+            response,
+            confirm_clear: false,
+            _subscriptions: subs,
+        }
+    }
+
+    /// Replaces the list, keeping the selection when the entry is still there.
+    pub fn set_entries(&mut self, entries: Vec<HistoryEntry>, window: &mut Window, cx: &mut Context<Self>) {
+        self.entries = entries;
+        self.confirm_clear = false;
+        let keep = self.selected.clone().filter(|id| self.entries.iter().any(|e| &e.id == id));
+        match keep {
+            Some(id) => self.select(Some(id), window, cx),
+            None => self.select_first_visible(window, cx),
+        }
+    }
+
+    fn visible(&self, query: &str) -> Vec<&HistoryEntry> {
+        history::filter(&self.entries, query, self.status)
+    }
+
+    fn select_first_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let query = self.query.read(cx).value().to_string();
+        let visible = self.visible(&query);
+        if self.selected.as_ref().is_some_and(|id| visible.iter().any(|e| &e.id == id)) {
+            return cx.notify();
+        }
+        // The first row on screen: pinned entries are listed first.
+        let first = history::group(&visible, today_start(), now_ms())
+            .first()
+            .and_then(|(_, items)| items.first())
+            .map(|e| e.id.clone());
+        self.select(first, window, cx);
+    }
+
+    fn select(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
+        let response = id.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id)).map(saved_response);
+        self.response.update(cx, |r, cx| r.set_response(response, window, cx));
+        self.selected = id;
+        cx.notify();
+    }
+
+    fn row(&self, entry: &HistoryEntry, now: Millis, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let selected = self.selected.as_deref() == Some(entry.id.as_str());
+        let id = entry.id.clone();
+        let name = if entry.request_name.trim().is_empty() { "Untitled request" } else { entry.request_name.as_str() };
+        let url = entry.resolved_url.as_deref().unwrap_or(&entry.url).to_owned();
+        let status = match entry.status {
+            Some(s) => div().text_color(status_color(s, cx)).child(s.to_string()),
+            None => div().text_color(theme.danger).child("ERR"),
+        };
+        let muted = theme.muted_foreground;
+        h_flex()
+            .id(SharedString::from(format!("history-{}", entry.id)))
+            .px_2()
+            .py_1()
+            .gap_2()
+            .rounded_md()
+            .cursor_pointer()
+            .when(selected, |el| el.bg(theme.accent).text_color(theme.accent_foreground))
+            .when(!selected, |el| el.hover(|s| s.bg(theme.accent.opacity(0.5))))
+            .child(
+                div()
+                    .w(px(52.))
+                    .flex_none()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(method_color(entry.method, cx))
+                    .child(entry.method.as_str()),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().truncate().child(name.to_owned()))
+                    .child(div().text_xs().text_color(muted).truncate().child(url)),
+            )
+            .child(
+                v_flex()
+                    .flex_none()
+                    .items_end()
+                    .text_xs()
+                    .child(status.font_weight(FontWeight::SEMIBOLD))
+                    .child(div().text_color(muted).child(history::relative_time(entry.executed_at, now))),
+            )
+            .on_click(cx.listener(move |this, _, window, cx| this.select(Some(id.clone()), window, cx)))
+            .into_any_element()
+    }
+
+    fn render_list(&self, cx: &mut Context<Self>) -> AnyElement {
+        let query = self.query.read(cx).value().to_string();
+        let visible = self.visible(&query);
+        let shown = visible.len();
+        let now = now_ms();
+        let groups = history::group(&visible, today_start(), now);
+        let mut rows: Vec<AnyElement> = Vec::new();
+        for (label, items) in groups {
+            rows.push(
+                div()
+                    .px_2()
+                    .pt_3()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(label)
+                    .into_any_element(),
+            );
+            for e in items {
+                rows.push(self.row(e, now, cx));
+            }
+        }
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let empty = if self.entries.is_empty() {
+            Some("No history yet. Every request you send is recorded here.")
+        } else if shown == 0 {
+            Some("Nothing matches this search.")
+        } else {
+            None
+        };
+        let filter_ix = StatusFilter::ALL.iter().position(|s| *s == self.status).unwrap_or(0);
+        let confirming = self.confirm_clear;
+        v_flex()
+            .size_full()
+            .child(
+                v_flex()
+                    .p_2()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(Input::new(&self.query).small().id("history-search").cleanable(true))
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .child(
+                                TabBar::new("history-status")
+                                    .segmented()
+                                    .xsmall()
+                                    .selected_index(filter_ix)
+                                    .children(StatusFilter::ALL.iter().map(|s| Tab::new().label(s.label())))
+                                    .on_click(cx.listener(|this, ix: &usize, window, cx| {
+                                        this.status = StatusFilter::ALL[*ix];
+                                        this.select_first_visible(window, cx);
+                                    })),
+                            )
+                            .when(!self.entries.is_empty(), |el| {
+                                el.child(
+                                    Button::new("history-clear")
+                                        .xsmall()
+                                        .map(|b| if confirming { b.danger() } else { b.ghost() })
+                                        .label(if confirming { "Click again to clear" } else { "Clear" })
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            if this.confirm_clear {
+                                                this.confirm_clear = false;
+                                                cx.emit(HistoryEvent::Clear);
+                                            } else {
+                                                this.confirm_clear = true;
+                                                cx.notify();
+                                            }
+                                        })),
+                                )
+                            }),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .id("history-list")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .px_2()
+                    .pb_2()
+                    .children(rows)
+                    .when_some(empty, |el, text| el.child(div().p_3().text_sm().text_color(muted).child(text))),
+            )
+            .child(div().px_3().py_1().border_t_1().border_color(theme.border).text_xs().text_color(muted).child(
+                if shown == self.entries.len() {
+                    format!("{} executions", self.entries.len())
+                } else {
+                    format!("{shown} of {} executions", self.entries.len())
+                },
+            ))
+            .into_any_element()
+    }
+
+    fn render_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let Some(entry) = self.selected.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id)) else {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(muted)
+                .child("Pick an execution to see what was sent and received.")
+                .into_any_element();
+        };
+        let id = entry.id.clone();
+        let name = if entry.request_name.trim().is_empty() { "Untitled request" } else { entry.request_name.as_str() };
+        let url = entry.resolved_url.as_deref().unwrap_or(&entry.url).to_owned();
+        let mut meta = vec![local_time(entry.executed_at)];
+        if let Some(env) = &entry.environment_name {
+            meta.push(format!("Environment: {env}"));
+        }
+        meta.push(format_bytes(entry.size_bytes as usize));
+        let action = |id: &str, label: &'static str, icon: IconName| {
+            Button::new(SharedString::from(format!("history-{label}-{id}"))).small().icon(icon).label(label)
+        };
+        v_flex()
+            .size_full()
+            .child(
+                v_flex()
+                    .p_3()
+                    .gap_1()
+                    .border_b_1()
+                    .border_color(theme.border)
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(name.to_owned()),
+                            )
+                            .child(action(&id, "Open", IconName::ExternalLink).on_click({
+                                let id = id.clone();
+                                cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::Open(id.clone())))
+                            }))
+                            .child(action(&id, "Restore as new", IconName::Copy).ghost().on_click({
+                                let id = id.clone();
+                                cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::Restore(id.clone())))
+                            }))
+                            .child(
+                                Button::new("history-pin")
+                                    .small()
+                                    .ghost()
+                                    .icon(if entry.pinned { IconName::StarFill } else { IconName::Star })
+                                    .tooltip(if entry.pinned { "Unpin" } else { "Pin: kept past the history limit" })
+                                    .on_click({
+                                        let id = id.clone();
+                                        cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::TogglePin(id.clone())))
+                                    }),
+                            )
+                            .child(
+                                Button::new("history-delete")
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Delete)
+                                    .tooltip("Delete this entry")
+                                    .on_click(
+                                        cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::Delete(id.clone()))),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .text_sm()
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(method_color(entry.method, cx))
+                                    .child(entry.method.as_str()),
+                            )
+                            .child(div().flex_1().min_w_0().truncate().child(url)),
+                    )
+                    .child(div().text_xs().text_color(muted).child(meta.join(" · "))),
+            )
+            .child(div().flex_1().min_h_0().child(self.response.clone()))
+            .into_any_element()
+    }
+}
+
+impl Render for HistoryView {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let list = self.render_list(cx);
+        let detail = self.render_detail(cx);
+        let border = cx.theme().border;
+        h_resizable("history")
+            .child(resizable_panel().size(px(380.)).size_range(px(280.)..px(640.)).child(list))
+            .child(resizable_panel().child(div().size_full().border_l_1().border_color(border).child(detail)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Duration, HistoryEntry, saved_response};
+
+    #[test]
+    fn saved_response_carries_status_and_body() {
+        let entry = HistoryEntry {
+            status: Some(404),
+            duration_ms: 1500.0,
+            response_body: "{}".into(),
+            size_bytes: 2,
+            ..HistoryEntry::default()
+        };
+        let r = saved_response(&entry);
+        assert_eq!((r.status, r.status_text.as_str()), (404, "Not Found"));
+        assert_eq!(r.duration, Duration::from_millis(1500));
+        assert_eq!(r.body, b"{}");
+        assert!(saved_response(&HistoryEntry::default()).status_text.is_empty());
+    }
+}

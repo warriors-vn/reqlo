@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, IndexPath, Sizable as _, WindowExt as _,
+    ActiveTheme as _, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -17,9 +17,10 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::export::{self, Export};
 use reqlo_core::model::*;
 use reqlo_core::{Ancestors, inherit, resolve};
-use reqlo_store::{Store, WorkspaceData};
+use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::history_view::{HistoryEvent, HistoryView, saved_response};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
 use crate::request_editor::{RequestEditor, RequestEvent};
@@ -38,6 +39,7 @@ enum Main {
     Folder(String),
     Environment(String),
     Globals,
+    History,
 }
 
 pub struct Workbench {
@@ -48,6 +50,7 @@ pub struct Workbench {
     main: Main,
     editor: Entity<RequestEditor>,
     response: Entity<ResponseView>,
+    history: Entity<HistoryView>,
     in_flight: Option<(String, InFlight)>,
     responses: HashMap<String, Response>,
     env_select: Entity<Choice>,
@@ -83,6 +86,7 @@ impl Workbench {
 
         let editor = cx.new(|cx| RequestEditor::new(window, cx));
         let response = cx.new(|cx| ResponseView::new(window, cx));
+        let history = cx.new(|cx| HistoryView::new(window, cx));
         let env_select = cx
             .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
@@ -92,6 +96,7 @@ impl Workbench {
 
         let subs = vec![
             cx.subscribe_in(&editor, window, Self::on_request_event),
+            cx.subscribe_in(&history, window, Self::on_history_event),
             cx.subscribe_in(&env_select, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
                 let SelectEvent::Confirm(choice) = event;
                 let id = choice
@@ -120,6 +125,7 @@ impl Workbench {
             main: Main::Empty,
             editor,
             response,
+            history,
             in_flight: None,
             responses: HashMap::new(),
             env_select,
@@ -260,6 +266,7 @@ impl Workbench {
                 let name = self.data.workspace.name.clone();
                 self.load_settings(&name, &globals, None, window, cx);
             }
+            Main::History => self.refresh_history(window, cx),
             Main::Empty => {}
         }
         self.loading_settings = false;
@@ -333,7 +340,7 @@ impl Workbench {
                 let ws = self.data.workspace.clone();
                 self.persist(&ws, window, cx);
             }
-            Main::Request(_) | Main::Empty => {}
+            Main::Request(_) | Main::History | Main::Empty => {}
         }
         cx.notify();
     }
@@ -414,6 +421,9 @@ impl Workbench {
                 let entry = history_entry(&request, &prepared, &response, &workspace_id, env);
                 if let Err(e) = this.store.add_history(&entry) {
                     eprintln!("reqlo: history not saved: {e}");
+                }
+                if this.main == Main::History {
+                    this.refresh_history(window, cx);
                 }
                 this.finish(id, response, window, cx);
             });
@@ -506,7 +516,7 @@ impl Workbench {
             Main::Collection(id) => self.store.delete_collection(&self.data, id),
             Main::Folder(id) => self.store.delete_folder(&self.data, id),
             Main::Environment(id) => self.store.delete::<Environment>(id),
-            Main::Globals | Main::Empty => Ok(()),
+            Main::Globals | Main::History | Main::Empty => Ok(()),
         };
         if let Err(e) = result {
             return self.notify_error(format!("Couldn't delete: {e}"), window, cx);
@@ -523,6 +533,94 @@ impl Workbench {
             self.main = Main::Empty;
         }
         cx.notify();
+    }
+
+    // ---- history ----
+
+    fn refresh_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let entries = match self.store.history(&self.data.workspace.id, HISTORY_LIMIT) {
+            Ok(entries) => entries,
+            Err(e) => {
+                self.notify_error(format!("Couldn't load the history: {e}"), window, cx);
+                Vec::new()
+            }
+        };
+        self.history.update(cx, |h, cx| h.set_entries(entries, window, cx));
+    }
+
+    fn on_history_event(
+        &mut self,
+        _: &Entity<HistoryView>,
+        event: &HistoryEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let entry = |this: &Self, id: &str| this.store.get::<HistoryEntry>(id).ok().flatten();
+        let result = match event {
+            HistoryEvent::Open(id) => {
+                let Some(entry) = entry(self, id) else { return };
+                match entry.request_id.clone().filter(|rid| self.request(rid).is_some()) {
+                    Some(rid) => {
+                        // Show what that run got back, unless it was sent again since.
+                        if self.in_flight.as_ref().is_none_or(|(id, _)| id != &rid) {
+                            self.responses.insert(rid.clone(), saved_response(&entry));
+                        }
+                        self.open(Main::Request(rid), window, cx)
+                    }
+                    None => {
+                        self.restore(&entry, window, cx);
+                        window.push_notification(
+                            Notification::info("That request was deleted, so a copy was restored to Drafts."),
+                            cx,
+                        );
+                    }
+                }
+                return;
+            }
+            HistoryEvent::Restore(id) => {
+                if let Some(entry) = entry(self, id) {
+                    self.restore(&entry, window, cx);
+                }
+                return;
+            }
+            HistoryEvent::TogglePin(id) => match entry(self, id) {
+                Some(mut entry) => {
+                    entry.pinned = !entry.pinned;
+                    self.store.put(&entry)
+                }
+                None => Ok(()),
+            },
+            HistoryEvent::Delete(id) => self.store.delete::<HistoryEntry>(id),
+            HistoryEvent::Clear => self.store.clear_history(&self.data.workspace.id),
+        };
+        if let Err(e) = result {
+            self.notify_error(format!("Couldn't update the history: {e}"), window, cx);
+        }
+        self.refresh_history(window, cx);
+    }
+
+    /// A new draft with the request exactly as the entry sent it.
+    fn restore(&mut self, entry: &HistoryEntry, window: &mut Window, cx: &mut Context<Self>) {
+        let snap = &entry.snapshot;
+        let drafts = self.data.requests.iter().filter(|r| r.collection_id.is_none());
+        let request = ApiRequest {
+            workspace_id: self.data.workspace.id.clone(),
+            position: Self::next_position(drafts.map(|r| &r.position)),
+            name: snap.request_name.clone(),
+            method: snap.method,
+            url: snap.url.clone(),
+            headers: snap.headers.clone(),
+            query_params: snap.query_params.clone(),
+            body: snap.body.clone(),
+            body_type: snap.body_type,
+            body_drafts: snap.body_drafts.clone(),
+            auth: snap.auth.clone(),
+            ..ApiRequest::default()
+        };
+        self.persist(&request, window, cx);
+        let id = request.id.clone();
+        self.data.requests.push(request);
+        self.open(Main::Request(id), window, cx);
     }
 
     // ---- import / export ----
@@ -914,6 +1012,15 @@ impl Workbench {
                     .py_1()
                     .gap_1()
                     .child(
+                        Button::new("open-history")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Inbox)
+                            .label("History")
+                            .when(self.main == Main::History, |b| b.selected(true))
+                            .on_click(cx.listener(|this, _, window, cx| this.open(Main::History, window, cx))),
+                    )
+                    .child(
                         Button::new("globals")
                             .ghost()
                             .xsmall()
@@ -987,6 +1094,7 @@ fn target_key(target: &Main) -> String {
     match target {
         Main::Request(id) | Main::Collection(id) | Main::Folder(id) | Main::Environment(id) => id.clone(),
         Main::Globals => "globals".into(),
+        Main::History => "history".into(),
         Main::Empty => String::new(),
     }
 }
@@ -1067,6 +1175,7 @@ impl Render for Workbench {
                 .child(div().text_lg().child("Reqlo"))
                 .child(div().text_sm().child("Pick a request on the left, or create one."))
                 .into_any_element(),
+            Main::History => self.history.clone().into_any_element(),
             _ => self.render_settings(cx).into_any_element(),
         };
         let theme = cx.theme();

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod auth_editor;
+mod history_view;
 mod kv_editor;
 mod net;
 mod request_editor;

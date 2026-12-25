@@ -6218,6 +6218,7 @@ dependencies = [
  "bytes",
  "futures-channel",
  "gpui-kit",
+ "jiff 1.1.1",
  "reqlo-core",
  "reqlo-http",
  "reqlo-store",

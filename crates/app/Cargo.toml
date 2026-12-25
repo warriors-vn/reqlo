@@ -9,6 +9,7 @@ publish.workspace = true
 bytes = "1.12.2"
 futures-channel = "0.3.34"
 gpui-kit = "1.1.0"
+jiff = "1.1.1"
 reqlo-core = { version = "1.6.0", path = "../core" }
 reqlo-http = { version = "1.6.0", path = "../http" }
 reqlo-store = { version = "1.6.0", path = "../store" }
