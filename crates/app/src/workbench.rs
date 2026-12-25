@@ -17,7 +17,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::export::{self, Export};
 use reqlo_core::model::*;
-use reqlo_core::{Ancestors, inherit, resolve};
+use reqlo_core::{Ancestors, check, inherit, resolve};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
@@ -242,6 +242,7 @@ impl Workbench {
                 self.editor.update(cx, |e, cx| e.load(&request, ancestors.contributions(), auth_from, window, cx));
                 let response = self.responses.get(id).cloned();
                 let sending = self.in_flight.as_ref().is_some_and(|(rid, _)| rid == id);
+                self.editor.update(cx, |e, cx| e.set_last_response(response.as_ref(), cx));
                 self.response.update(cx, |r, cx| {
                     r.set_response(response, window, cx);
                     r.set_sending(sending, cx);
@@ -430,6 +431,7 @@ impl Workbench {
                 if this.main == Main::History {
                     this.refresh_history(window, cx);
                 }
+                this.apply_extracts(&request, &response, window, cx);
                 this.finish(id, response, window, cx);
             });
         })
@@ -440,9 +442,59 @@ impl Workbench {
         self.responses.insert(id.clone(), response.clone());
         if self.main == Main::Request(id) {
             self.editor.update(cx, |e, cx| e.set_sending(false, cx));
+            self.editor.update(cx, |e, cx| e.set_last_response(Some(&response), cx));
             self.response.update(cx, |r, cx| r.set_response(Some(response), window, cx));
         }
         cx.notify();
+    }
+
+    /// Saves what the request's extract rules found in the response to the
+    /// active environment, and says what happened.
+    fn apply_extracts(
+        &mut self,
+        request: &ApiRequest,
+        response: &Response,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if check::active_extracts(&request.extracts).next().is_none() {
+            return;
+        }
+        let json = check::JsonBody::read(response.content_type(), &response.body);
+        if json == check::JsonBody::NotJson {
+            return;
+        }
+        let Some(env_id) = self.active_env.clone() else {
+            window.push_notification(
+                Notification::warning("Select an environment to save the values this request extracts."),
+                cx,
+            );
+            return;
+        };
+        let extracted = check::extract(&request.extracts, &json);
+        let Some(env) = self.data.environments.iter_mut().find(|e| e.id == env_id) else { return };
+        let name = env.name.clone();
+        if !extracted.values.is_empty() {
+            check::merge_variables(&mut env.variables, &extracted.values);
+            let env = env.clone();
+            self.persist(&env, window, cx);
+            if self.main == Main::Environment(env_id.clone()) {
+                self.open(Main::Environment(env_id), window, cx);
+            }
+        }
+        let saved = extracted.values.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
+        let missing = extracted.failed.join(", ");
+        let note = match (saved.is_empty(), missing.is_empty()) {
+            (_, true) => Notification::info(format!("Saved {saved} to “{name}”.")),
+            _ if json == check::JsonBody::TooLarge => {
+                Notification::warning(format!("The response is too large to extract {missing} from."))
+            }
+            (true, false) => Notification::warning(format!("Couldn't find {missing} in the response.")),
+            (false, false) => Notification::warning(format!(
+                "Saved {saved} to “{name}”, but couldn't find {missing} in the response."
+            )),
+        };
+        window.push_notification(note, cx);
     }
 
     fn next_position<'a>(positions: impl Iterator<Item = &'a f64>) -> f64 {

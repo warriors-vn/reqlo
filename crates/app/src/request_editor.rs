@@ -1,4 +1,5 @@
-//! The open request: method, URL, and its Params / Headers / Body / Auth tabs.
+//! The open request: method, URL, and its Params / Headers / Body / Auth /
+//! Extract / Tests tabs.
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
@@ -10,9 +11,14 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
     v_flex,
 };
+use std::rc::Rc;
+
 use gpui_kit::{prelude::*, *};
+use reqlo_core::check;
 use reqlo_core::file;
-use reqlo_core::model::{ApiRequest, Auth, BodyType, HttpMethod, Kv};
+use reqlo_core::model::{ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv};
+
+use crate::assertion_editor::{AssertionEditor, AssertionEvent, Received};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
 use crate::form_editor::{FormEditor, FormEvent};
@@ -27,9 +33,12 @@ enum TabKind {
     Headers,
     Body,
     Auth,
+    Extract,
+    Tests,
 }
 
-const TABS: [TabKind; 4] = [TabKind::Params, TabKind::Headers, TabKind::Body, TabKind::Auth];
+const TABS: [TabKind; 6] =
+    [TabKind::Params, TabKind::Headers, TabKind::Body, TabKind::Auth, TabKind::Extract, TabKind::Tests];
 
 pub struct RequestEditor {
     request: ApiRequest,
@@ -45,6 +54,10 @@ pub struct RequestEditor {
     url_encoded: Entity<KvEditor>,
     form_data: Entity<FormEditor>,
     auth: Entity<AuthEditor>,
+    extracts: Entity<KvEditor>,
+    assertions: Entity<AssertionEditor>,
+    /// The last response to this request, for the Extract and Tests tabs.
+    last: Option<Rc<Received>>,
     /// Headers and params inherited from the collection and folders, shown
     /// read-only under the request's own.
     inherited_headers: Vec<Kv>,
@@ -89,6 +102,10 @@ impl RequestEditor {
         let body_text = code_editor(window, cx);
         let graphql_vars = code_editor(window, cx);
         let auth = cx.new(|cx| AuthEditor::new(true, window, cx));
+        let extracts = cx.new(|cx| {
+            KvEditor::new("extracts", &[], "data.token", "TOKEN", window, cx).columns("JSON path", "Variable")
+        });
+        let assertions = cx.new(|_| AssertionEditor::new());
 
         let mut subs = vec![
             cx.subscribe_in(&method, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
@@ -121,7 +138,8 @@ impl RequestEditor {
             }));
         }
         subs.push(cx.subscribe_in(&form_data, window, |this, _, _: &FormEvent, _, cx| this.changed(cx)));
-        for kv in [&params, &headers, &url_encoded] {
+        subs.push(cx.subscribe_in(&assertions, window, |this, _, _: &AssertionEvent, _, cx| this.changed(cx)));
+        for kv in [&params, &headers, &url_encoded, &extracts] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
         for editor in [&body_text, &graphql_vars] {
@@ -146,6 +164,9 @@ impl RequestEditor {
             url_encoded,
             form_data,
             auth,
+            extracts,
+            assertions,
+            last: None,
             inherited_headers: Vec::new(),
             inherited_params: Vec::new(),
             sending: false,
@@ -179,7 +200,28 @@ impl RequestEditor {
         self.graphql_vars.update(cx, |s, cx| s.set_value(vars, window, cx));
         self.load_body_text(window, cx);
         self.auth.update(cx, |s, cx| s.set_auth(&request.auth, auth_from, window, cx));
+        let extracts: Vec<Kv> = request
+            .extracts
+            .iter()
+            .map(|r| Kv {
+                id: r.id.clone(),
+                key: r.path.clone(),
+                value: r.variable_name.clone(),
+                enabled: r.enabled,
+                secret: None,
+            })
+            .collect();
+        self.extracts.update(cx, |s, cx| s.set_items(&extracts, window, cx));
+        self.assertions.update(cx, |s, cx| s.set_items(&request.assertions, window, cx));
         self.loading = false;
+        cx.notify();
+    }
+
+    /// The response the Extract and Tests tabs preview against.
+    pub fn set_last_response(&mut self, response: Option<&crate::net::Response>, cx: &mut Context<Self>) {
+        self.last = response.map(|r| Rc::new(Received::of(r)));
+        let last = self.last.clone();
+        self.assertions.update(cx, |s, cx| s.set_last(last, cx));
         cx.notify();
     }
 
@@ -230,6 +272,14 @@ impl RequestEditor {
         r.body_drafts.url_encoded = self.url_encoded.read(cx).items(cx);
         r.body_drafts.graphql.variables = self.graphql_vars.read(cx).value().to_string();
         r.body_drafts.form_data = self.form_data.read(cx).items(cx);
+        r.extracts = self
+            .extracts
+            .read(cx)
+            .items(cx)
+            .into_iter()
+            .map(|kv| ExtractRule { id: kv.id, path: kv.key, variable_name: kv.value, enabled: kv.enabled })
+            .collect();
+        r.assertions = self.assertions.read(cx).items(cx);
         let auth: Auth = self.auth.read(cx).auth();
         r.auth = Auth { oauth2: r.auth.oauth2.take().filter(|_| auth.kind == reqlo_core::AuthType::Oauth2), ..auth };
         r.updated_at = reqlo_core::now_ms();
@@ -367,6 +417,56 @@ impl RequestEditor {
         })
     }
 
+    fn render_extract(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
+        let rules: Vec<ExtractRule> = self
+            .extracts
+            .read(cx)
+            .items(cx)
+            .into_iter()
+            .map(|kv| ExtractRule { id: kv.id, path: kv.key, variable_name: kv.value, enabled: kv.enabled })
+            .collect();
+        let preview = self.last.as_ref().and_then(|last| {
+            let value = last.json.value()?;
+            let rows: Vec<_> = rules.iter().filter(|r| r.enabled && !r.path.trim().is_empty()).collect();
+            (!rows.is_empty()).then(|| {
+                v_flex()
+                    .id("extract-preview")
+                    .mt_3()
+                    .gap_1()
+                    .child(div().text_xs().text_color(muted).child("From the last response"))
+                    .children(rows.into_iter().map(|r| {
+                        let found = check::resolve_path(value, &r.path).map(check::stringify);
+                        h_flex()
+                            .gap_2()
+                            .px_1()
+                            .py_0p5()
+                            .border_t_1()
+                            .border_color(border)
+                            .text_sm()
+                            .child(div().w(px(22.)))
+                            .child(div().flex_1().truncate().text_color(muted).child(r.path.clone()))
+                            .child(match found {
+                                Some(v) => {
+                                    div().flex_1().truncate().font_family(theme.mono_font_family.clone()).child(v)
+                                }
+                                None => div().flex_1().text_color(danger).child("Not found in the last response"),
+                            })
+                            .child(div().w(px(28.)))
+                    }))
+            })
+        });
+        v_flex()
+            .child(self.extracts.clone())
+            .children(preview)
+            .child(div().mt_3().text_xs().text_color(muted).child(
+                "After each send, these values from the JSON response are saved as variables in the active \
+                 environment, so the next request can use {{TOKEN}}.",
+            ))
+            .into_any_element()
+    }
+
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let note = |text: &'static str| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
@@ -422,6 +522,13 @@ impl Render for RequestEditor {
                 .into_any_element(),
             TabKind::Body => self.render_body(cx),
             TabKind::Auth => self.auth.clone().into_any_element(),
+            TabKind::Extract => self.render_extract(cx),
+            TabKind::Tests => self.assertions.clone().into_any_element(),
+        };
+        let extract_n = check::active_extracts(&self.request.extracts).count();
+        let tests_label = match self.assertions.read(cx).outcomes(cx).filter(|o| !o.is_empty()) {
+            Some(o) => format!("Tests {}/{}", o.iter().filter(|o| o.passed).count(), o.len()),
+            None => format!("Tests{}", count(self.assertions.read(cx).enabled_count())),
         };
         let theme = cx.theme();
 
@@ -482,6 +589,8 @@ impl Render for RequestEditor {
                             Tab::new().label(format!("Headers{}", count(headers_n))),
                             Tab::new().label("Body"),
                             Tab::new().label("Auth"),
+                            Tab::new().label(format!("Extract{}", count(extract_n))),
+                            Tab::new().label(tests_label),
                         ])
                         .on_click(cx.listener(|this, ix: &usize, _, cx| {
                             this.tab = TABS[*ix];

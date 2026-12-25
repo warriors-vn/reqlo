@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod assertion_editor;
 mod auth_editor;
 mod code_view;
 mod curl_import;

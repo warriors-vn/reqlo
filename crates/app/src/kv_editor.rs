@@ -25,6 +25,7 @@ pub struct KvEditor {
     rows: Vec<Row>,
     key_placeholder: SharedString,
     value_placeholder: SharedString,
+    columns: (SharedString, SharedString),
     _subscriptions: Vec<Subscription>,
 }
 
@@ -48,10 +49,17 @@ impl KvEditor {
             rows: Vec::new(),
             key_placeholder: SharedString::from(key_placeholder.to_owned()),
             value_placeholder: SharedString::from(value_placeholder.to_owned()),
+            columns: ("Key".into(), "Value".into()),
             _subscriptions: Vec::new(),
         };
         this.set_items(items, window, cx);
         this
+    }
+
+    /// The column headings, "Key" and "Value" unless set.
+    pub fn columns(mut self, key: &'static str, value: &'static str) -> Self {
+        self.columns = (key.into(), value.into());
+        self
     }
 
     /// Replaces every row, e.g. when another request is opened.
@@ -141,8 +149,8 @@ impl Render for KvEditor {
                     .text_xs()
                     .text_color(muted)
                     .child(div().w(px(22.)))
-                    .child(div().flex_1().child("Key"))
-                    .child(div().flex_1().child("Value"))
+                    .child(div().flex_1().child(self.columns.0.clone()))
+                    .child(div().flex_1().child(self.columns.1.clone()))
                     .child(div().w(px(28.))),
             )
             .children(self.rows.iter().enumerate().map(|(ix, row)| {
