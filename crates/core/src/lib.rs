@@ -18,6 +18,7 @@ pub mod resolve;
 pub mod script;
 pub mod snippet;
 pub mod template;
+pub mod ws;
 
 pub use inherit::Ancestors;
 pub use model::*;

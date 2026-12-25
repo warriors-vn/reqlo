@@ -2,7 +2,7 @@
 
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla};
-use reqlo_core::model::HttpMethod;
+use reqlo_core::model::{ApiRequest, HttpMethod, Protocol};
 
 /// The same hue per method as the web build's method badge.
 pub fn method_color(method: HttpMethod, cx: &App) -> Hsla {
@@ -14,6 +14,14 @@ pub fn method_color(method: HttpMethod, cx: &App) -> Hsla {
         HttpMethod::Patch => t.magenta,
         HttpMethod::Delete => t.red,
         HttpMethod::Head | HttpMethod::Options => t.cyan,
+    }
+}
+
+/// The badge a request shows in lists: its method, or WS for a WebSocket.
+pub fn request_badge(request: &ApiRequest, cx: &App) -> (&'static str, Hsla) {
+    match request.protocol {
+        Protocol::Websocket => ("WS", cx.theme().cyan),
+        Protocol::Http => (request.method.as_str(), method_color(request.method, cx)),
     }
 }
 

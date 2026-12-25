@@ -251,5 +251,7 @@ fn describe(error: &reqwest::Error, url: &Url) -> SendError {
     SendError::Other(text)
 }
 
+pub mod ws;
+
 #[cfg(test)]
 mod tests;

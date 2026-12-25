@@ -29,7 +29,8 @@ use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
 use crate::request_editor::{Phase, RequestEditor, RequestEvent};
 use crate::response_view::ResponseView;
-use crate::theme::method_color;
+use crate::theme::request_badge;
+use crate::ws_console::{WsConsole, WsConsoleEvent};
 
 type Choice = SelectState<SearchableVec<SharedString>>;
 
@@ -54,6 +55,7 @@ pub struct Workbench {
     main: Main,
     editor: Entity<RequestEditor>,
     response: Entity<ResponseView>,
+    ws_console: Entity<WsConsole>,
     history: Entity<HistoryView>,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
@@ -91,6 +93,7 @@ impl Workbench {
 
         let editor = cx.new(|cx| RequestEditor::new(window, cx));
         let response = cx.new(|cx| ResponseView::new(window, cx));
+        let ws_console = cx.new(|cx| WsConsole::new(window, cx));
         let history = cx.new(|cx| HistoryView::new(window, cx));
         let env_select = cx
             .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
@@ -102,6 +105,13 @@ impl Workbench {
         let subs = vec![
             cx.subscribe_in(&editor, window, Self::on_request_event),
             cx.subscribe_in(&history, window, Self::on_history_event),
+            cx.subscribe_in(&ws_console, window, |this, _, event: &WsConsoleEvent, _, cx| {
+                let WsConsoleEvent::Status(id, status) = event;
+                if this.main == Main::Request(id.clone()) {
+                    this.editor.update(cx, |e, cx| e.set_ws_status(*status, cx));
+                }
+                cx.notify();
+            }),
             cx.subscribe_in(&env_select, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
                 let SelectEvent::Confirm(choice) = event;
                 let id = choice
@@ -130,6 +140,7 @@ impl Workbench {
             main: Main::Empty,
             editor,
             response,
+            ws_console,
             history,
             in_flight: None,
             responses: HashMap::new(),
@@ -250,6 +261,7 @@ impl Workbench {
                     r.set_sending(sending, cx);
                 });
                 self.editor.update(cx, |e, cx| e.set_sending(sending, cx));
+                self.show_ws(&request, cx);
                 let _ = self.store.set_setting("openRequest", Some(id));
             }
             Main::Collection(id) => {
@@ -364,12 +376,16 @@ impl Workbench {
             RequestEvent::Changed(request) => {
                 let request = (**request).clone();
                 self.persist(&request, window, cx);
+                self.show_ws(&request, cx);
                 if let Some(slot) = self.data.requests.iter_mut().find(|r| r.id == request.id) {
                     *slot = request;
                 }
                 cx.notify();
             }
-            RequestEvent::Send => self.send(window, cx),
+            RequestEvent::Send => {
+                let ws = matches!(&self.main, Main::Request(id) if self.request(id).is_some_and(|r| r.protocol == Protocol::Websocket));
+                if ws { self.toggle_ws(window, cx) } else { self.send(window, cx) }
+            }
             RequestEvent::PasteCurl(text) => self.apply_curl(text, window, cx),
             RequestEvent::ShowCode => self.show_code(window, cx),
             RequestEvent::Cancel => {
@@ -434,6 +450,64 @@ impl Workbench {
             });
         })
         .detach();
+    }
+
+    fn missing_host_message(&self, missing: &[String]) -> String {
+        let names = missing.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ");
+        let where_ = match self.active_environment() {
+            Some(e) => format!("the “{}” environment", e.name),
+            None => "any environment (none is selected)".into(),
+        };
+        format!("{names} isn't defined in {where_}, so the URL has no host.")
+    }
+
+    // ---- WebSocket ----
+
+    /// Points the console at a WebSocket request, and the editor's Connect
+    /// button at its connection.
+    fn show_ws(&mut self, request: &ApiRequest, cx: &mut Context<Self>) {
+        if request.protocol != Protocol::Websocket {
+            return;
+        }
+        let has_url = !request.url.trim().is_empty();
+        let status = self.ws_console.update(cx, |c, cx| {
+            c.show(&request.id, has_url, &request.websocket.message_drafts, cx);
+            c.status(&request.id)
+        });
+        self.editor.update(cx, |e, cx| e.set_ws_status(status, cx));
+    }
+
+    /// Connects the open WebSocket request, or disconnects it.
+    fn toggle_ws(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = self.editor.update(cx, |e, cx| e.collect(cx));
+        if self.ws_console.read(cx).status(&request.id).is_live() {
+            self.ws_console.update(cx, |c, cx| c.disconnect(&request.id, cx));
+            return;
+        }
+        if request.url.trim().is_empty() {
+            return self.notify_error("Enter a WebSocket URL to connect to.", window, cx);
+        }
+        self.persist(&request, window, cx);
+        let ancestors = self.ancestors_of(&request);
+        let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        let prepared = match reqlo_core::ws::prepare(&request, &ancestors, &vars, reqlo_core::now_ms()) {
+            Ok(p) => p,
+            Err(e) => return self.notify_error(e, window, cx),
+        };
+        if !prepared.missing_host.is_empty() {
+            return self.notify_error(self.missing_host_message(&prepared.missing_host), window, cx);
+        }
+        if !prepared.url.starts_with("ws://") && !prepared.url.starts_with("wss://") {
+            let message = format!("{} has no host to connect to. Start it with ws:// or wss://.", prepared.url);
+            return self.notify_error(message, window, cx);
+        }
+        let target = reqlo_http::ws::WsTarget {
+            url: prepared.url.clone(),
+            headers: prepared.headers,
+            protocols: prepared.protocols,
+        };
+        let connection = self.net.connect_ws(target);
+        self.ws_console.update(cx, |c, cx| c.attach(&request.id, prepared.url, connection, window, cx));
     }
 
     fn after_pre_script(
@@ -508,12 +582,8 @@ impl Workbench {
             resolve::set_header(&mut prepared.headers, &key, value);
         }
         if !prepared.missing_host.is_empty() {
-            let names = prepared.missing_host.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ");
-            let where_ = match self.active_environment() {
-                Some(e) => format!("the “{}” environment", e.name),
-                None => "any environment (none is selected)".into(),
-            };
-            return stop(self, format!("{names} isn't defined in {where_}, so the URL has no host."), window, cx);
+            let message = self.missing_host_message(&prepared.missing_host);
+            return stop(self, message, window, cx);
         }
 
         let id = request.id.clone();
@@ -854,6 +924,10 @@ impl Workbench {
             return self.notify_error(format!("Couldn't delete: {e}"), window, cx);
         }
         self.reload(window, cx);
+        // Connections of requests that are gone close with them.
+        let orphans: Vec<String> =
+            self.ws_console.read(cx).live().filter(|id| self.request(id).is_none()).map(str::to_owned).collect();
+        self.ws_console.update(cx, |c, cx| orphans.iter().for_each(|id| c.disconnect(id, cx)));
         let still_open = match &self.main {
             Main::Request(id) => self.request(id).is_some(),
             Main::Collection(id) => self.data.collections.iter().any(|c| &c.id == id),
@@ -1274,8 +1348,8 @@ impl Workbench {
                 .flex_none()
                 .text_xs()
                 .font_weight(FontWeight::SEMIBOLD)
-                .text_color(method_color(r.method, cx))
-                .child(r.method.as_str())
+                .text_color(request_badge(&r, cx).1)
+                .child(request_badge(&r, cx).0)
                 .into_any_element();
             let label = if r.name.trim().is_empty() { "Untitled request".to_string() } else { r.name.clone() };
             let target = Main::Request(r.id.clone());
@@ -1658,13 +1732,20 @@ impl Render for Workbench {
         let sidebar = self.render_sidebar(cx);
         let theme = cx.theme();
         let main: AnyElement = match &self.main {
-            Main::Request(_) => v_resizable("request-response")
-                .child(resizable_panel().size(px(360.)).child(self.editor.clone()))
-                .child(
-                    resizable_panel()
-                        .child(div().size_full().border_t_1().border_color(theme.border).child(self.response.clone())),
-                )
-                .into_any_element(),
+            Main::Request(id) => {
+                let ws = self.request(id).is_some_and(|r| r.protocol == Protocol::Websocket);
+                let lower: AnyElement = if ws {
+                    self.ws_console.clone().into_any_element()
+                } else {
+                    self.response.clone().into_any_element()
+                };
+                v_resizable("request-response")
+                    .child(resizable_panel().size(px(360.)).child(self.editor.clone()))
+                    .child(
+                        resizable_panel().child(div().size_full().border_t_1().border_color(theme.border).child(lower)),
+                    )
+                    .into_any_element()
+            }
             Main::Empty => v_flex()
                 .size_full()
                 .items_center()

@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::export::CollectionExport;
 use crate::inherit::Ancestors;
-use crate::model::{ApiKeyLocation, ApiRequest, Auth, AuthType, BodyType, FormDataKind, Kv};
+use crate::model::{ApiKeyLocation, ApiRequest, Auth, AuthType, BodyType, FormDataKind, Kv, Protocol};
 
 pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
     let mut warnings = Vec::new();
@@ -61,6 +61,10 @@ fn items(e: &CollectionExport, parent: Option<&str>, warnings: &mut Vec<String>)
         out.push(Value::Object(item));
     }
     for r in requests {
+        if r.protocol == Protocol::Websocket {
+            warnings.push(format!("“{}”: left out; Postman collection files can't hold WebSocket requests.", name(r)));
+            continue;
+        }
         out.push(request(e, r, warnings));
     }
     out

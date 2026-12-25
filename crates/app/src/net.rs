@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
 use reqlo_core::Prepared;
+use reqlo_http::ws::{WsCommand, WsEvent, WsTarget};
 use reqlo_http::{HttpClient, OutgoingRequest};
 
 /// The most body kept in memory for display; the rest is counted, not kept.
@@ -109,5 +110,30 @@ impl Net {
             let _ = tx.send(response);
         });
         (InFlight { abort: task.abort_handle() }, rx)
+    }
+
+    /// Opens a WebSocket; its events arrive on the connection's receiver
+    /// until `Closed`.
+    pub fn connect_ws(&self, target: WsTarget) -> WsConnection {
+        let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (event_tx, events) = futures_channel::mpsc::unbounded();
+        let task = self.runtime.spawn(reqlo_http::ws::run(target, command_rx, move |event| {
+            let _ = event_tx.unbounded_send(event);
+        }));
+        WsConnection { commands, events: Some(events), abort: task.abort_handle() }
+    }
+}
+
+/// An open (or opening) WebSocket. Dropping it closes the connection.
+pub struct WsConnection {
+    pub commands: tokio::sync::mpsc::UnboundedSender<WsCommand>,
+    pub events: Option<futures_channel::mpsc::UnboundedReceiver<WsEvent>>,
+    abort: tokio::task::AbortHandle,
+}
+
+impl WsConnection {
+    /// Gives up at once, without a closing handshake.
+    pub fn abort(&self) {
+        self.abort.abort();
     }
 }

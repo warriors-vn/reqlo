@@ -13,6 +13,7 @@ mod request_editor;
 mod response_view;
 mod theme;
 mod workbench;
+mod ws_console;
 
 use gpui_kit::*;
 use reqlo_store::Store;

@@ -7,7 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::export::CollectionExport;
 use crate::inherit::Ancestors;
-use crate::model::{ApiRequest, BodyType, FormDataKind, Kv};
+use crate::model::{ApiRequest, BodyType, FormDataKind, Kv, Protocol};
 
 pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
     let mut warnings = vec![
@@ -23,6 +23,10 @@ pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
     requests.sort_by(|a, b| a.position.total_cmp(&b.position).then(a.created_at.cmp(&b.created_at)));
     for r in requests {
         let name = if r.name.trim().is_empty() { "Untitled request" } else { r.name.as_str() };
+        if r.protocol == Protocol::Websocket {
+            warnings.push(format!("“{name}”: left out; OpenAPI describes HTTP operations, not WebSocket connections."));
+            continue;
+        }
         let Some(split) = split_url(&r.url) else {
             no_url.push(name);
             continue;

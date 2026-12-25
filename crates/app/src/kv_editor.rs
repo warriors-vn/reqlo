@@ -26,6 +26,8 @@ pub struct KvEditor {
     key_placeholder: SharedString,
     value_placeholder: SharedString,
     columns: (SharedString, SharedString),
+    /// Whether rows have an on/off checkbox.
+    toggles: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -50,6 +52,7 @@ impl KvEditor {
             key_placeholder: SharedString::from(key_placeholder.to_owned()),
             value_placeholder: SharedString::from(value_placeholder.to_owned()),
             columns: ("Key".into(), "Value".into()),
+            toggles: true,
             _subscriptions: Vec::new(),
         };
         this.set_items(items, window, cx);
@@ -59,6 +62,12 @@ impl KvEditor {
     /// The column headings, "Key" and "Value" unless set.
     pub fn columns(mut self, key: &'static str, value: &'static str) -> Self {
         self.columns = (key.into(), value.into());
+        self
+    }
+
+    /// Rows without an on/off checkbox, for lists where every row counts.
+    pub fn without_toggles(mut self) -> Self {
+        self.toggles = false;
         self
     }
 
@@ -148,7 +157,7 @@ impl Render for KvEditor {
                     .pb_1()
                     .text_xs()
                     .text_color(muted)
-                    .child(div().w(px(22.)))
+                    .when(self.toggles, |el| el.child(div().w(px(22.))))
                     .child(div().flex_1().child(self.columns.0.clone()))
                     .child(div().flex_1().child(self.columns.1.clone()))
                     .child(div().w(px(28.))),
@@ -161,17 +170,19 @@ impl Render for KvEditor {
                     .py_0p5()
                     .border_t_1()
                     .border_color(border)
-                    .child(div().w(px(22.)).child(
-                        Checkbox::new((self.id.clone(), ix)).checked(row.enabled).disabled(is_blank).on_click(
-                            cx.listener(move |this, checked: &bool, _, cx| {
-                                if let Some(row) = this.rows.get_mut(ix) {
-                                    row.enabled = *checked;
-                                    cx.emit(KvEvent::Changed);
-                                    cx.notify();
-                                }
-                            }),
-                        ),
-                    ))
+                    .when(self.toggles, |el| {
+                        el.child(div().w(px(22.)).child(
+                            Checkbox::new((self.id.clone(), ix)).checked(row.enabled).disabled(is_blank).on_click(
+                                cx.listener(move |this, checked: &bool, _, cx| {
+                                    if let Some(row) = this.rows.get_mut(ix) {
+                                        row.enabled = *checked;
+                                        cx.emit(KvEvent::Changed);
+                                        cx.notify();
+                                    }
+                                }),
+                            ),
+                        ))
+                    })
                     .child(div().flex_1().child(Input::new(&row.key).small().appearance(false)))
                     .child(div().flex_1().child(Input::new(&row.value).small().appearance(false)))
                     .child(div().w(px(28.)).when(!is_blank, |el| {

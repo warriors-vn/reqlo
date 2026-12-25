@@ -1,8 +1,9 @@
 //! The open request: method, URL, and its Params / Headers / Body / Auth /
-//! Extract / Scripts / Tests tabs.
+//! Extract / Scripts / Tests tabs; for a WebSocket, Params / Headers / Auth /
+//! Message.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -17,7 +18,9 @@ use std::rc::Rc;
 use gpui_kit::{prelude::*, *};
 use reqlo_core::check;
 use reqlo_core::file;
-use reqlo_core::model::{ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv, ScriptConfig};
+use reqlo_core::model::{
+    ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv, Protocol, ScriptConfig, WsContentType, WsMessageDraft,
+};
 use reqlo_core::script::{LogLevel, Outcome as ScriptOutcome};
 
 use crate::assertion_editor::{AssertionEditor, AssertionEvent, Received};
@@ -25,7 +28,8 @@ use crate::assertion_editor::{AssertionEditor, AssertionEvent, Received};
 use crate::auth_editor::{AuthEditor, AuthEvent};
 use crate::form_editor::{FormEditor, FormEvent};
 use crate::kv_editor::{KvEditor, KvEvent};
-use crate::theme::{format_bytes, method_color};
+use crate::theme::{format_bytes, request_badge};
+use crate::ws_console::WsStatus;
 
 type Choice = SelectState<SearchableVec<SharedString>>;
 
@@ -38,6 +42,7 @@ enum TabKind {
     Extract,
     Scripts,
     Tests,
+    Message,
 }
 
 const TABS: [TabKind; 7] = [
@@ -49,6 +54,15 @@ const TABS: [TabKind; 7] = [
     TabKind::Scripts,
     TabKind::Tests,
 ];
+
+/// A handshake has no body, and nothing to extract from or test.
+const WS_TABS: [TabKind; 4] = [TabKind::Params, TabKind::Headers, TabKind::Auth, TabKind::Message];
+
+/// The method list's last entry, which makes the request a WebSocket.
+const WS_CHOICE: &str = "WS";
+
+const HTTP_URL_HINT: &str = "https://api.example.com/users or {{baseUrl}}/users";
+const WS_URL_HINT: &str = "wss://example.com/socket or {{wsUrl}}";
 
 /// Which of a request's two scripts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -75,6 +89,9 @@ pub struct RequestEditor {
     assertions: Entity<AssertionEditor>,
     pre_script: Entity<EditorState>,
     post_script: Entity<EditorState>,
+    subprotocols: Entity<InputState>,
+    ws_drafts: Entity<KvEditor>,
+    ws_status: WsStatus,
     /// What each script did the last time it ran.
     script_runs: [Option<ScriptOutcome>; 2],
     /// The last response to this request, for the Extract and Tests tabs.
@@ -115,14 +132,20 @@ fn script_editor(placeholder: &str, window: &mut Window, cx: &mut Context<Reques
 
 impl RequestEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let methods: Vec<SharedString> = HttpMethod::ALL.iter().map(|m| m.as_str().into()).collect();
+        let mut methods: Vec<SharedString> = HttpMethod::ALL.iter().map(|m| m.as_str().into()).collect();
+        methods.push(WS_CHOICE.into());
         let method = cx.new(|cx| SelectState::new(SearchableVec::new(methods), Some(IndexPath::new(0)), window, cx));
         let body_types: Vec<SharedString> = BodyType::ALL.iter().map(|b| b.label().into()).collect();
         let body_type =
             cx.new(|cx| SelectState::new(SearchableVec::new(body_types), Some(IndexPath::new(0)), window, cx));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Request name"));
-        let url =
-            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com/users or {{baseUrl}}/users"));
+        let url = cx.new(|cx| InputState::new(window, cx).placeholder(HTTP_URL_HINT));
+        let subprotocols = cx.new(|cx| InputState::new(window, cx).placeholder("graphql-transport-ws, json"));
+        let ws_drafts = cx.new(|cx| {
+            KvEditor::new("ws-drafts", &[], "Subscribe", "{\"type\":\"subscribe\"}", window, cx)
+                .columns("Name", "Message")
+                .without_toggles()
+        });
         let params = cx.new(|cx| KvEditor::new("params", &[], "Parameter", "Value", window, cx));
         let headers = cx.new(|cx| KvEditor::new("headers", &[], "Header", "Value", window, cx));
         let url_encoded = cx.new(|cx| KvEditor::new("urlencoded", &[], "Field", "Value", window, cx));
@@ -150,13 +173,23 @@ impl RequestEditor {
         );
 
         let mut subs = vec![
-            cx.subscribe_in(&method, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
-                let SelectEvent::Confirm(Some(label)) = event else { return };
-                if let Some(m) = HttpMethod::parse(label) {
-                    this.request.method = m;
+            cx.subscribe_in(
+                &method,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                    let SelectEvent::Confirm(Some(label)) = event else { return };
+                    if label.as_ref() == WS_CHOICE {
+                        this.request.protocol = Protocol::Websocket;
+                    } else if let Some(m) = HttpMethod::parse(label) {
+                        this.request.protocol = Protocol::Http;
+                        this.request.method = m;
+                    } else {
+                        return;
+                    }
+                    this.sync_url_hint(window, cx);
                     this.changed(cx);
-                }
-            }),
+                },
+            ),
             cx.subscribe_in(
                 &body_type,
                 window,
@@ -172,16 +205,24 @@ impl RequestEditor {
             ),
             cx.subscribe_in(&auth, window, |this, _, _: &AuthEvent, _, cx| this.changed(cx)),
         ];
+        subs.push(cx.subscribe_in(&subprotocols, window, |this, _, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                this.changed(cx);
+            }
+        }));
         for input in [&name, &url] {
-            subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| match event {
-                InputEvent::Change => this.changed(cx),
+            subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| match event {
+                InputEvent::Change => {
+                    this.switch_to_ws_if_asked(window, cx);
+                    this.changed(cx)
+                }
                 InputEvent::PressEnter { .. } => cx.emit(RequestEvent::Send),
                 _ => {}
             }));
         }
         subs.push(cx.subscribe_in(&form_data, window, |this, _, _: &FormEvent, _, cx| this.changed(cx)));
         subs.push(cx.subscribe_in(&assertions, window, |this, _, _: &AssertionEvent, _, cx| this.changed(cx)));
-        for kv in [&params, &headers, &url_encoded, &extracts] {
+        for kv in [&params, &headers, &url_encoded, &extracts, &ws_drafts] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
         for editor in [&body_text, &graphql_vars, &pre_script, &post_script] {
@@ -210,6 +251,9 @@ impl RequestEditor {
             assertions,
             pre_script,
             post_script,
+            subprotocols,
+            ws_drafts,
+            ws_status: WsStatus::Idle,
             script_runs: [None, None],
             last: None,
             inherited_headers: Vec::new(),
@@ -234,7 +278,10 @@ impl RequestEditor {
         (self.inherited_headers, self.inherited_params) = inherited;
         self.name.update(cx, |s, cx| s.set_value(request.name.clone(), window, cx));
         self.url.update(cx, |s, cx| s.set_value(request.url.clone(), window, cx));
-        let m = HttpMethod::ALL.iter().position(|m| *m == request.method);
+        let m = match request.protocol {
+            Protocol::Websocket => Some(HttpMethod::ALL.len()),
+            Protocol::Http => HttpMethod::ALL.iter().position(|m| *m == request.method),
+        };
         self.method.update(cx, |s, cx| s.set_selected_index(m.map(IndexPath::new), window, cx));
         let b = BodyType::ALL.iter().position(|b| *b == request.body_type);
         self.body_type.update(cx, |s, cx| s.set_selected_index(b.map(IndexPath::new), window, cx));
@@ -262,6 +309,16 @@ impl RequestEditor {
         let (pre, post) = (request.pre_request_script.source.clone(), request.post_response_script.source.clone());
         self.pre_script.update(cx, |s, cx| s.set_value(pre, window, cx));
         self.post_script.update(cx, |s, cx| s.set_value(post, window, cx));
+        let protocols = request.websocket.subprotocols.join(", ");
+        self.subprotocols.update(cx, |s, cx| s.set_value(protocols, window, cx));
+        let drafts: Vec<Kv> = request
+            .websocket
+            .message_drafts
+            .iter()
+            .map(|d| Kv { id: d.id.clone(), key: d.name.clone(), value: d.body.clone(), enabled: true, secret: None })
+            .collect();
+        self.ws_drafts.update(cx, |s, cx| s.set_items(&drafts, window, cx));
+        self.sync_url_hint(window, cx);
         if !same {
             self.script_runs = [None, None];
         }
@@ -281,6 +338,38 @@ impl RequestEditor {
     pub fn set_script_run(&mut self, phase: Phase, outcome: Option<ScriptOutcome>, cx: &mut Context<Self>) {
         self.script_runs[phase as usize] = outcome;
         cx.notify();
+    }
+
+    pub fn set_ws_status(&mut self, status: WsStatus, cx: &mut Context<Self>) {
+        self.ws_status = status;
+        cx.notify();
+    }
+
+    fn is_ws(&self) -> bool {
+        self.request.protocol == Protocol::Websocket
+    }
+
+    fn tabs(&self) -> &'static [TabKind] {
+        if self.is_ws() { &WS_TABS } else { &TABS }
+    }
+
+    /// A ws:// or wss:// URL in an HTTP request means a WebSocket was meant.
+    fn switch_to_ws_if_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_ws() {
+            return;
+        }
+        let url = self.url.read(cx).value().trim_start().to_ascii_lowercase();
+        if url.starts_with("ws://") || url.starts_with("wss://") {
+            self.request.protocol = Protocol::Websocket;
+            let ix = IndexPath::new(HttpMethod::ALL.len());
+            self.method.update(cx, |s, cx| s.set_selected_index(Some(ix), window, cx));
+            self.sync_url_hint(window, cx);
+        }
+    }
+
+    fn sync_url_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let hint = if self.is_ws() { WS_URL_HINT } else { HTTP_URL_HINT };
+        self.url.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
     }
 
     pub fn set_sending(&mut self, sending: bool, cx: &mut Context<Self>) {
@@ -338,6 +427,32 @@ impl RequestEditor {
             .map(|kv| ExtractRule { id: kv.id, path: kv.key, variable_name: kv.value, enabled: kv.enabled })
             .collect();
         r.assertions = self.assertions.read(cx).items(cx);
+        r.websocket.subprotocols = self
+            .subprotocols
+            .read(cx)
+            .value()
+            .split(',')
+            .map(|p| p.trim().to_owned())
+            .filter(|p| !p.is_empty())
+            .collect();
+        let previous = std::mem::take(&mut r.websocket.message_drafts);
+        r.websocket.message_drafts = self
+            .ws_drafts
+            .read(cx)
+            .items(cx)
+            .into_iter()
+            .map(|kv| {
+                let content_type =
+                    previous.iter().find(|d| d.id == kv.id).map(|d| d.content_type).unwrap_or_else(|| {
+                        if kv.value.trim_start().starts_with(['{', '[']) {
+                            WsContentType::Json
+                        } else {
+                            WsContentType::Text
+                        }
+                    });
+                WsMessageDraft { id: kv.id, name: kv.key, content_type, body: kv.value }
+            })
+            .collect();
         r.pre_request_script.source = self.pre_script.read(cx).value().to_string();
         r.post_response_script.source = self.post_script.read(cx).value().to_string();
         let auth: Auth = self.auth.read(cx).auth();
@@ -638,6 +753,43 @@ impl RequestEditor {
         )
     }
 
+    fn render_message(&self, cx: &App) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let heading = |title: &'static str, detail: &'static str| {
+            v_flex()
+                .gap_0p5()
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
+                .child(div().text_xs().text_color(muted).child(detail))
+        };
+        v_flex()
+            .gap_4()
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(heading(
+                        "Subprotocols",
+                        "Offered as Sec-WebSocket-Protocol during the handshake; the server picks one. \
+                         Comma-separated.",
+                    ))
+                    .child(Input::new(&self.subprotocols).small()),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(heading(
+                        "Saved messages",
+                        "Messages you send often, like a subscribe frame or a ping. Once connected they appear \
+                         as buttons above the composer. Saved with the request; the message log is not.",
+                    ))
+                    .child(self.ws_drafts.clone()),
+            )
+            .child(div().text_xs().text_color(muted).child(
+                "Unlike a browser, Reqlo sends the Headers and Auth tabs on the handshake, so a server that wants \
+                 a token in a header gets one.",
+            ))
+            .into_any_element()
+    }
+
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let note = |text: &'static str| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
@@ -678,7 +830,12 @@ impl RequestEditor {
 
 impl Render for RequestEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let tabs = self.tabs();
+        if !tabs.contains(&self.tab) {
+            self.tab = tabs[0];
+        }
+        let selected = tabs.iter().position(|t| *t == self.tab).unwrap_or(0);
+        let is_ws = self.is_ws();
         let count = |n: usize| if n > 0 { format!(" {n}") } else { String::new() };
         let params_n = self.request.query_params.iter().filter(|k| k.enabled && !k.key.is_empty()).count();
         let headers_n = self.request.headers.iter().filter(|k| k.enabled && !k.key.is_empty()).count();
@@ -698,6 +855,7 @@ impl Render for RequestEditor {
             TabKind::Tests => {
                 v_flex().child(self.assertions.clone()).children(self.render_script_tests(cx)).into_any_element()
             }
+            TabKind::Message => self.render_message(cx),
         };
         let extract_n = check::active_extracts(&self.request.extracts).count();
         let mut results: Vec<bool> =
@@ -726,7 +884,7 @@ impl Render for RequestEditor {
                     .child(
                         div()
                             .w(px(110.))
-                            .text_color(method_color(self.request.method, cx))
+                            .text_color(request_badge(&self.request, cx).1)
                             .child(Select::new(&self.method).small().id("method")),
                     )
                     .child(div().flex_1().child(Input::new(&self.url).small().id("url").on_paste({
@@ -742,15 +900,29 @@ impl Render for RequestEditor {
                             this.update(cx, |_, cx| cx.emit(RequestEvent::PasteCurl(text))).is_ok()
                         }
                     })))
-                    .child(
-                        Button::new("show-code")
+                    .when(!is_ws, |el| {
+                        el.child(
+                            Button::new("show-code")
+                                .small()
+                                .ghost()
+                                .label("Code")
+                                .tooltip("Copy this request as cURL, JavaScript or Python")
+                                .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::ShowCode))),
+                        )
+                    })
+                    .child(if is_ws {
+                        let (id, label, primary) = match self.ws_status {
+                            WsStatus::Connecting => ("ws-cancel", "Cancel", false),
+                            WsStatus::Open | WsStatus::Closing => ("disconnect", "Disconnect", false),
+                            WsStatus::Idle | WsStatus::Closed => ("connect", "Connect", true),
+                        };
+                        Button::new(id)
                             .small()
-                            .ghost()
-                            .label("Code")
-                            .tooltip("Copy this request as cURL, JavaScript or Python")
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::ShowCode))),
-                    )
-                    .child(if self.sending {
+                            .label(label)
+                            .when(primary, |b| b.primary())
+                            .disabled(self.ws_status == WsStatus::Closing)
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::Send)))
+                    } else if self.sending {
                         Button::new("cancel")
                             .small()
                             .label("Cancel")
@@ -768,17 +940,24 @@ impl Render for RequestEditor {
                     TabBar::new("request-tabs")
                         .small()
                         .selected_index(selected)
-                        .children([
-                            Tab::new().label(format!("Params{}", count(params_n))),
-                            Tab::new().label(format!("Headers{}", count(headers_n))),
-                            Tab::new().label("Body"),
-                            Tab::new().label("Auth"),
-                            Tab::new().label(format!("Extract{}", count(extract_n))),
-                            Tab::new().label(format!("Scripts{}", count(scripts_on))),
-                            Tab::new().label(tests_label),
-                        ])
+                        .children(tabs.iter().map(|tab| {
+                            Tab::new().label(match tab {
+                                TabKind::Params => format!("Params{}", count(params_n)),
+                                TabKind::Headers => format!("Headers{}", count(headers_n)),
+                                TabKind::Body => "Body".into(),
+                                TabKind::Auth => "Auth".into(),
+                                TabKind::Extract => format!("Extract{}", count(extract_n)),
+                                TabKind::Scripts => format!("Scripts{}", count(scripts_on)),
+                                TabKind::Tests => tests_label.clone(),
+                                TabKind::Message => {
+                                    format!("Message{}", count(self.request.websocket.message_drafts.len()))
+                                }
+                            })
+                        }))
                         .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                            this.tab = TABS[*ix];
+                            if let Some(tab) = this.tabs().get(*ix) {
+                                this.tab = *tab;
+                            }
                             cx.notify();
                         })),
                 ),
