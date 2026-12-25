@@ -1,7 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod auth_editor;
+mod code_view;
 mod curl_import;
+mod files;
+mod form_editor;
 mod history_view;
 mod kv_editor;
 mod net;
@@ -25,6 +28,8 @@ fn main() {
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        #[cfg(feature = "driver")]
+        files::drop_keys::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

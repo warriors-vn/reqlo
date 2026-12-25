@@ -84,6 +84,50 @@ pub fn prepare_with(
     vars: &VarMap,
     now: i64,
 ) -> Result<Prepared, PrepareError> {
+    let parts = resolve_parts(request, ancestors, vars, now);
+    let mut headers = parts.headers;
+    let body = serialize_body(parts.body_type, &parts.drafts)?;
+    if let Some(body) = &body {
+        let has_type = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
+        if parts.body_type == BodyType::FormData {
+            // The boundary is ours; a hand-written multipart type can't match it.
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+            headers.push(("Content-Type".into(), body.content_type.clone()));
+        } else if !has_type && !body.content_type.is_empty() {
+            headers.push(("Content-Type".into(), body.content_type.clone()));
+        }
+    }
+    Ok(Prepared {
+        method: parts.method,
+        url: parts.url,
+        headers,
+        body: body.map(|b| b.bytes),
+        follow_redirects: parts.follow_redirects,
+        timeout_ms: parts.timeout_ms,
+        unresolved: parts.unresolved,
+        missing_host: parts.missing_host,
+    })
+}
+
+/// A request with defaults inherited, variables filled and auth applied, its
+/// body still in drafts: what [`prepare_with`] serializes and what code
+/// snippets are written from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parts {
+    pub method: HttpMethod,
+    pub url: String,
+    /// Without the body's automatic Content-Type.
+    pub headers: Vec<(String, String)>,
+    /// `None` when the method can't carry the body.
+    pub body_type: BodyType,
+    pub drafts: BodyDrafts,
+    pub follow_redirects: bool,
+    pub timeout_ms: u64,
+    pub unresolved: Vec<String>,
+    pub missing_host: Vec<String>,
+}
+
+pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap, now: i64) -> Parts {
     let request = apply_defaults(request, ancestors);
     let mut misses = BTreeSet::new();
     let mut query = resolve_rows(&request.query_params, vars, &mut misses);
@@ -140,36 +184,23 @@ pub fn prepare_with(
         format!("{base}{}{encoded}", if base.contains('?') { '&' } else { '?' })
     };
 
-    let body = if request.method.allows_body() || request.body_type == BodyType::None {
-        serialize_body(request.body_type, &resolve_drafts(&request.body_drafts, vars, &mut misses))?
-    } else {
-        // The web build still serializes (and fetch then refuses); here a
-        // GET's body is simply not sent, but its variables still count.
-        let _ = resolve_drafts(&request.body_drafts, vars, &mut misses);
-        None
-    };
-    if let Some(body) = &body {
-        let has_type = headers.iter().any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
-        if request.body_type == BodyType::FormData {
-            // The boundary is ours; a hand-written multipart type can't match it.
-            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
-            headers.push(("Content-Type".into(), body.content_type.clone()));
-        } else if !has_type && !body.content_type.is_empty() {
-            headers.push(("Content-Type".into(), body.content_type.clone()));
-        }
-    }
+    // The web build still serializes a GET's body (and fetch then refuses);
+    // here it is simply not sent, but its variables still count.
+    let drafts = resolve_drafts(&request.body_drafts, vars, &mut misses);
+    let body_type = if request.method.allows_body() { request.body_type } else { BodyType::None };
 
     let missing_host = missing_host_variables(template_url, &base, &misses);
-    Ok(Prepared {
+    Parts {
         method: request.method,
         url,
         headers,
-        body: body.map(|b| b.bytes),
+        body_type,
+        drafts,
         follow_redirects: request.follows_redirects(),
         timeout_ms: request.timeout_ms,
         unresolved: misses.into_iter().collect(),
         missing_host,
-    })
+    }
 }
 
 fn resolve_drafts(drafts: &BodyDrafts, vars: &VarMap, misses: &mut BTreeSet<String>) -> BodyDrafts {

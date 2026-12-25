@@ -6,7 +6,8 @@
 //! `$'…'`, backslash line continuations).
 
 use crate::model::{
-    ApiRequest, Auth, AuthType, BodyDrafts, BodyType, FormDataKind, FormDataRow, GraphqlBody, HttpMethod, Kv,
+    ApiRequest, Auth, AuthType, BinaryBody, BodyDrafts, BodyType, FormDataKind, FormDataRow, GraphqlBody, HttpMethod,
+    Kv, StoredFile,
 };
 
 /// Whether the text is meant as a cURL command, as opposed to a URL.
@@ -63,6 +64,8 @@ pub fn parse(input: &str) -> ApiRequest {
     let mut form: Vec<FormDataRow> = Vec::new();
     let mut auth = Auth::of(AuthType::None);
     let mut url_encode = false;
+    // `--data-binary @file`: the body is that file.
+    let mut data_file: Option<String> = None;
     let mut get = false;
 
     let mut it = tokens.into_iter().peekable();
@@ -90,7 +93,14 @@ pub fn parse(input: &str) -> ApiRequest {
                     push_header(&mut headers, k.trim(), v.trim());
                 }
             }
-            "-d" | "--data" | "--data-raw" | "--data-binary" | "--data-ascii" => data.push(value()),
+            "-d" | "--data" | "--data-binary" | "--data-ascii" => {
+                let v = value();
+                match v.strip_prefix('@') {
+                    Some(path) if path != "-" => data_file = Some(path.to_string()),
+                    _ => data.push(v),
+                }
+            }
+            "--data-raw" => data.push(value()),
             "--json" => {
                 data.push(value());
                 push_header(&mut headers, "Content-Type", "application/json");
@@ -102,13 +112,29 @@ pub fn parse(input: &str) -> ApiRequest {
             "-F" | "--form" | "--form-string" => {
                 let field = value();
                 let (key, v) = field.split_once('=').unwrap_or((&field, ""));
-                let file = t != "--form-string" && v.starts_with('@');
-                form.push(FormDataRow {
-                    key: key.to_string(),
-                    kind: if file { FormDataKind::File } else { FormDataKind::Text },
-                    value: if file { String::new() } else { v.to_string() },
-                    ..FormDataRow::default()
-                });
+                let row = match v.strip_prefix('@').filter(|_| t != "--form-string") {
+                    // `@path;type=image/png;filename=me.png`
+                    Some(spec) => {
+                        let mut parts = spec.split(';');
+                        let mut file = placeholder(parts.next().unwrap_or_default());
+                        let mut content_type = None;
+                        for part in parts {
+                            match part.split_once('=') {
+                                Some(("type", ty)) => content_type = Some(ty.to_string()),
+                                Some(("filename", name)) => file.name = name.to_string(),
+                                _ => {}
+                            }
+                        }
+                        FormDataRow {
+                            kind: FormDataKind::File,
+                            files: vec![file],
+                            content_type,
+                            ..FormDataRow::default()
+                        }
+                    }
+                    None => FormDataRow { value: v.to_string(), ..FormDataRow::default() },
+                };
+                form.push(FormDataRow { key: key.to_string(), ..row });
             }
             "-u" | "--user" => {
                 let cred = value();
@@ -155,6 +181,7 @@ pub fn parse(input: &str) -> ApiRequest {
     let mut body_type = BodyType::None;
     let mut body = String::new();
     let mut url_encoded = Vec::new();
+    let mut binary = BinaryBody::default();
     let joined = data.join("&");
 
     if !form.is_empty() {
@@ -165,6 +192,12 @@ pub fn parse(input: &str) -> ApiRequest {
         // The multipart boundary is made at send time; one copied from the
         // command would be stale and break the upload.
         headers.retain(|h| !h.key.eq_ignore_ascii_case("content-type"));
+    } else if let Some(path) = data_file.filter(|_| joined.is_empty()) {
+        body_type = BodyType::Binary;
+        binary.file = Some(placeholder(&path));
+        if !explicit_method {
+            method = HttpMethod::Post;
+        }
     } else if get && !joined.is_empty() {
         url = append_query(&url, &joined);
     } else if !joined.is_empty() {
@@ -205,12 +238,12 @@ pub fn parse(input: &str) -> ApiRequest {
         xml: text_for(BodyType::Xml),
         form_data: form,
         url_encoded,
+        binary,
         graphql: GraphqlBody {
             query: text_for(BodyType::Graphql),
             variables: "{\n  \n}".into(),
             operation_name: String::new(),
         },
-        ..BodyDrafts::default()
     };
 
     ApiRequest {
@@ -223,6 +256,18 @@ pub fn parse(input: &str) -> ApiRequest {
         body_drafts,
         auth,
         ..ApiRequest::default()
+    }
+}
+
+/// A file the command names but the app can't read yet: it shows as "not
+/// attached" until the user picks it.
+fn placeholder(path: &str) -> StoredFile {
+    let name = path.rsplit(['/', '\\']).next().unwrap_or(path).to_string();
+    StoredFile {
+        id: crate::model::new_id(),
+        mime_type: crate::file::mime_for(&name).to_string(),
+        name,
+        ..StoredFile::default()
     }
 }
 
@@ -469,6 +514,11 @@ mod tests {
         assert!(r.headers.is_empty());
         let rows: Vec<_> = r.body_drafts.form_data.iter().map(|f| (f.key.as_str(), f.kind, f.value.as_str())).collect();
         assert_eq!(rows, [("name", FormDataKind::Text, "Ann"), ("avatar", FormDataKind::File, "")]);
+        let file = &r.body_drafts.form_data[1].files[0];
+        assert_eq!((file.name.as_str(), file.mime_type.as_str(), file.path.as_deref()), ("me.png", "image/png", None));
+        let typed = parse("curl https://x.io -F 'doc=@/tmp/a.bin;type=text/csv;filename=report.csv'");
+        let row = &typed.body_drafts.form_data[0];
+        assert_eq!((row.content_type.as_deref(), row.files[0].name.as_str()), (Some("text/csv"), "report.csv"));
     }
 
     #[test]
@@ -481,6 +531,14 @@ mod tests {
         assert_eq!(parse("curl https://x.io").auth.kind, AuthType::None);
         let c = parse("curl -H 'cookie: a=1' -b b=2 --cookie 'c=3' -A bot/1 -e https://ref.io https://x.io");
         assert_eq!(headers(&c), [("cookie", "a=1; b=2; c=3"), ("User-Agent", "bot/1"), ("Referer", "https://ref.io")]);
+    }
+
+    #[test]
+    fn data_from_a_file_is_a_binary_body() {
+        let r = parse("curl --data-binary @./dump/payload.bin https://x.io");
+        assert_eq!((r.method, r.body_type), (HttpMethod::Post, BodyType::Binary));
+        assert_eq!(r.body_drafts.binary.file.as_ref().map(|f| f.name.as_str()), Some("payload.bin"));
+        assert_eq!(parse("curl --data-raw @literal https://x.io").body, "@literal");
     }
 
     #[test]

@@ -3,10 +3,12 @@
 
 pub mod curl;
 pub mod export;
+pub mod file;
 pub mod history;
 pub mod inherit;
 pub mod model;
 pub mod resolve;
+pub mod snippet;
 pub mod template;
 
 pub use inherit::Ancestors;

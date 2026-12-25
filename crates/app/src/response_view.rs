@@ -29,6 +29,30 @@ pub fn display_body(response: &Response) -> String {
     text.into_owned()
 }
 
+/// The highlighting for a response body, from its Content-Type, or from the
+/// text itself when the server didn't say.
+pub fn language_for(response: &Response, shown: &str) -> &'static str {
+    let ct = response.content_type().to_ascii_lowercase();
+    let start = shown.trim_start();
+    if ct.contains("json") || (!ct.contains("html") && start.starts_with(['{', '['])) {
+        "json"
+    } else if ct.contains("html") {
+        "html"
+    } else if ct.contains("xml") || start.starts_with("<?xml") {
+        "xml"
+    } else if ct.contains("javascript") || ct.contains("ecmascript") {
+        "javascript"
+    } else if ct.contains("css") {
+        "css"
+    } else if ct.contains("yaml") {
+        "yaml"
+    } else if ct.contains("graphql") {
+        "graphql"
+    } else {
+        "text"
+    }
+}
+
 impl ResponseView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
@@ -42,7 +66,11 @@ impl ResponseView {
 
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
         let text = response.as_ref().map(display_body).unwrap_or_default();
-        self.body.update(cx, |s, cx| s.set_value(text, window, cx));
+        let language = response.as_ref().map_or("text", |r| language_for(r, &text));
+        self.body.update(cx, |s, cx| {
+            s.set_highlighter(language, cx);
+            s.set_value(text, window, cx)
+        });
         self.response = response;
         self.sending = false;
         cx.notify();
@@ -126,5 +154,37 @@ impl Render for ResponseView {
             )
             .child(div().flex_1().min_h_0().child(content))
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::language_for;
+    use crate::net::Response;
+
+    fn response(content_type: Option<&str>) -> Response {
+        Response {
+            headers: content_type.map(|ct| ("Content-Type".to_string(), ct.to_string())).into_iter().collect(),
+            ..Response::default()
+        }
+    }
+
+    #[test]
+    fn picks_highlighting_from_the_content_type() {
+        let cases = [
+            (Some("application/json; charset=utf-8"), "", "json"),
+            (Some("application/problem+json"), "", "json"),
+            (Some("text/html"), "<!doctype html>", "html"),
+            (Some("application/xml"), "", "xml"),
+            (Some("application/atom+xml"), "", "xml"),
+            (Some("text/javascript"), "", "javascript"),
+            (Some("text/plain"), "hello", "text"),
+            (None, "  {\"a\": 1}", "json"),
+            (None, "<?xml version=\"1.0\"?><a/>", "xml"),
+            (None, "plain", "text"),
+        ];
+        for (ct, body, want) in cases {
+            assert_eq!(language_for(&response(ct), body), want, "{ct:?} {body:?}");
+        }
     }
 }

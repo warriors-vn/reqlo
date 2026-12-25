@@ -21,6 +21,7 @@ use reqlo_core::{Ancestors, inherit, resolve};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::code_view::CodeView;
 use crate::curl_import::CurlImport;
 use crate::history_view::{HistoryEvent, HistoryView, saved_response};
 use crate::kv_editor::{KvEditor, KvEvent};
@@ -367,6 +368,7 @@ impl Workbench {
             }
             RequestEvent::Send => self.send(window, cx),
             RequestEvent::PasteCurl(text) => self.apply_curl(text, window, cx),
+            RequestEvent::ShowCode => self.show_code(window, cx),
             RequestEvent::Cancel => {
                 if let Some((id, flight)) = self.in_flight.take() {
                     flight.cancel();
@@ -494,13 +496,20 @@ impl Workbench {
             updated_at: reqlo_core::now_ms(),
             ..before.clone()
         };
-        let files = after.body_drafts.form_data.iter().filter(|r| r.kind == FormDataKind::File).count();
+        let drafts = &after.body_drafts;
+        let files = drafts
+            .form_data
+            .iter()
+            .flat_map(|r| &r.files)
+            .chain(&drafts.binary.file)
+            .filter(|f| reqlo_core::file::problem(f).is_some())
+            .count();
         self.replace_request(after, window, cx);
 
         let mut message = "Request replaced from the pasted cURL command.".to_string();
         if files > 0 {
             let s = if files == 1 { "" } else { "s" };
-            message.push_str(&format!(" Its {files} file field{s} came over without the file{s}."));
+            message.push_str(&format!(" Choose its {files} file{s} in the Body tab; cURL only gave the name{s}."));
         }
         let this = cx.entity().downgrade();
         let note = Notification::info(message).action(move |_, _, cx| {
@@ -525,6 +534,15 @@ impl Workbench {
             self.open(Main::Request(id), window, cx);
         }
         cx.notify();
+    }
+
+    fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let request = self.editor.update(cx, |e, cx| e.collect(cx));
+        let ancestors = self.ancestors_of(&request);
+        let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        let parts = resolve::resolve_parts(&request, &ancestors, &vars, reqlo_core::now_ms());
+        let view = cx.new(|cx| CodeView::new(parts, window, cx));
+        window.open_dialog(cx, move |dialog, _, _| dialog.title("Code").w(px(760.)).child(view.clone()));
     }
 
     fn open_curl_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -727,14 +745,10 @@ impl Workbench {
     // ---- import / export ----
 
     fn import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = cx.prompt_for_paths(PathPromptOptions {
-            files: true,
-            directories: false,
-            multiple: false,
-            prompt: Some("Import".into()),
-        });
+        // Never the real dialog while driven: the portal would open on the desktop.
+        let paths = crate::files::pick(false, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = paths.await else { return };
+            let Some(paths) = paths.await else { return };
             let Some(path) = paths.into_iter().next() else { return };
             let _ = this.update_in(cx, |this, window, cx| this.import_file(&path, window, cx));
         })
@@ -1264,7 +1278,19 @@ fn history_entry(
 }
 
 impl Render for Workbench {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        // gpui ignores hover after keyboard input until the mouse moves, and
+        // files dragged in from another app bring no mouse move with them:
+        // type in a field, then drag a file in, and nothing would take the
+        // drop. Send the move the drag implies.
+        if cx.has_active_drag() && window.last_input_was_keyboard() {
+            window.defer(cx, |window, cx| {
+                let position = window.mouse_position();
+                let modifiers = window.modifiers();
+                let event = MouseMoveEvent { position, pressed_button: Some(MouseButton::Left), modifiers };
+                window.dispatch_event(PlatformInput::MouseMove(event), cx);
+            });
+        }
         let sidebar = self.render_sidebar(cx);
         let theme = cx.theme();
         let main: AnyElement = match &self.main {

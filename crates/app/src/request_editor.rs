@@ -1,20 +1,23 @@
 //! The open request: method, URL, and its Params / Headers / Body / Auth tabs.
 
 use gpui_kit::component::{
-    ActiveTheme as _, IndexPath, Sizable as _,
+    ActiveTheme as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
+    notification::Notification,
     select::{SearchableVec, Select, SelectEvent, SelectState},
     tab::{Tab, TabBar},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use reqlo_core::model::{ApiRequest, Auth, BodyType, FormDataKind, FormDataRow, HttpMethod, Kv};
+use reqlo_core::file;
+use reqlo_core::model::{ApiRequest, Auth, BodyType, HttpMethod, Kv};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::form_editor::{FormEditor, FormEvent};
 use crate::kv_editor::{KvEditor, KvEvent};
-use crate::theme::method_color;
+use crate::theme::{format_bytes, method_color};
 
 type Choice = SelectState<SearchableVec<SharedString>>;
 
@@ -40,7 +43,7 @@ pub struct RequestEditor {
     body_text: Entity<EditorState>,
     graphql_vars: Entity<EditorState>,
     url_encoded: Entity<KvEditor>,
-    form_data: Entity<KvEditor>,
+    form_data: Entity<FormEditor>,
     auth: Entity<AuthEditor>,
     /// Headers and params inherited from the collection and folders, shown
     /// read-only under the request's own.
@@ -59,6 +62,8 @@ pub enum RequestEvent {
     /// A cURL command was pasted into the URL field: replace the request
     /// with it.
     PasteCurl(String),
+    /// Show the request as code to copy.
+    ShowCode,
 }
 
 impl EventEmitter<RequestEvent> for RequestEditor {}
@@ -80,7 +85,7 @@ impl RequestEditor {
         let params = cx.new(|cx| KvEditor::new("params", &[], "Parameter", "Value", window, cx));
         let headers = cx.new(|cx| KvEditor::new("headers", &[], "Header", "Value", window, cx));
         let url_encoded = cx.new(|cx| KvEditor::new("urlencoded", &[], "Field", "Value", window, cx));
-        let form_data = cx.new(|cx| KvEditor::new("formdata", &[], "Field", "Value", window, cx));
+        let form_data = cx.new(|cx| FormEditor::new(window, cx));
         let body_text = code_editor(window, cx);
         let graphql_vars = code_editor(window, cx);
         let auth = cx.new(|cx| AuthEditor::new(true, window, cx));
@@ -115,7 +120,8 @@ impl RequestEditor {
                 _ => {}
             }));
         }
-        for kv in [&params, &headers, &url_encoded, &form_data] {
+        subs.push(cx.subscribe_in(&form_data, window, |this, _, _: &FormEvent, _, cx| this.changed(cx)));
+        for kv in [&params, &headers, &url_encoded] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
         for editor in [&body_text, &graphql_vars] {
@@ -168,20 +174,7 @@ impl RequestEditor {
         self.params.update(cx, |s, cx| s.set_items(&request.query_params, window, cx));
         self.headers.update(cx, |s, cx| s.set_items(&request.headers, window, cx));
         self.url_encoded.update(cx, |s, cx| s.set_items(&request.body_drafts.url_encoded, window, cx));
-        let text_rows: Vec<Kv> = request
-            .body_drafts
-            .form_data
-            .iter()
-            .filter(|r| r.kind == FormDataKind::Text)
-            .map(|r| Kv {
-                id: r.id.clone(),
-                key: r.key.clone(),
-                value: r.value.clone(),
-                enabled: r.enabled,
-                secret: None,
-            })
-            .collect();
-        self.form_data.update(cx, |s, cx| s.set_items(&text_rows, window, cx));
+        self.form_data.update(cx, |s, cx| s.set_items(&request.body_drafts.form_data, window, cx));
         let vars = request.body_drafts.graphql.variables.clone();
         self.graphql_vars.update(cx, |s, cx| s.set_value(vars, window, cx));
         self.load_body_text(window, cx);
@@ -204,9 +197,11 @@ impl RequestEditor {
             BodyType::Graphql => (d.graphql.query.clone(), "graphql"),
             _ => return,
         };
-        let _ = lang;
         let was_loading = std::mem::replace(&mut self.loading, true);
-        self.body_text.update(cx, |s, cx| s.set_value(text, window, cx));
+        self.body_text.update(cx, |s, cx| {
+            s.set_highlighter(lang, cx);
+            s.set_value(text, window, cx)
+        });
         self.loading = was_loading;
     }
 
@@ -234,24 +229,7 @@ impl RequestEditor {
         r.headers = self.headers.read(cx).items(cx);
         r.body_drafts.url_encoded = self.url_encoded.read(cx).items(cx);
         r.body_drafts.graphql.variables = self.graphql_vars.read(cx).value().to_string();
-        // File rows aren't editable here yet; keep them as they were.
-        let files: Vec<FormDataRow> =
-            r.body_drafts.form_data.iter().filter(|row| row.kind == FormDataKind::File).cloned().collect();
-        let mut rows: Vec<FormDataRow> = self
-            .form_data
-            .read(cx)
-            .items(cx)
-            .into_iter()
-            .map(|kv| FormDataRow {
-                id: kv.id,
-                key: kv.key,
-                value: kv.value,
-                enabled: kv.enabled,
-                ..FormDataRow::default()
-            })
-            .collect();
-        rows.extend(files);
-        r.body_drafts.form_data = rows;
+        r.body_drafts.form_data = self.form_data.read(cx).items(cx);
         let auth: Auth = self.auth.read(cx).auth();
         r.auth = Auth { oauth2: r.auth.oauth2.take().filter(|_| auth.kind == reqlo_core::AuthType::Oauth2), ..auth };
         r.updated_at = reqlo_core::now_ms();
@@ -265,6 +243,104 @@ impl RequestEditor {
         let request = self.collect(cx);
         cx.emit(RequestEvent::Changed(Box::new(request)));
         cx.notify();
+    }
+
+    fn choose_binary(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = crate::files::pick(false, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = picked.await.and_then(|p| p.into_iter().next()) else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.attach_binary(&path, window, cx));
+        })
+        .detach();
+    }
+
+    fn attach_binary(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        match file::from_path(path) {
+            Ok(f) => {
+                self.request.body_drafts.binary.file = Some(f);
+                self.changed(cx);
+            }
+            Err(e) => {
+                window.push_notification(Notification::error(format!("Couldn't attach {}: {e}", path.display())), cx)
+            }
+        }
+    }
+
+    fn render_binary(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, danger, border, drop_bg) = (theme.muted_foreground, theme.danger, theme.border, theme.accent);
+        let radius = theme.radius;
+        // The body takes one file; of several dropped, the first.
+        let drop_zone = |el: Stateful<Div>| {
+            el.drag_over::<ExternalPaths>(move |style, _, _, _| style.bg(drop_bg)).on_drop(cx.listener(
+                |this, paths: &ExternalPaths, window, cx| {
+                    if let Some(path) = paths.paths().first() {
+                        this.attach_binary(path, window, cx);
+                    }
+                },
+            ))
+        };
+        let choose = |label: &'static str| {
+            Button::new("choose-binary")
+                .small()
+                .icon(IconName::FolderOpen)
+                .label(label)
+                .on_click(cx.listener(|this, _, window, cx| this.choose_binary(window, cx)))
+        };
+        let Some(f) = &self.request.body_drafts.binary.file else {
+            return drop_zone(
+                v_flex()
+                    .id("binary-drop")
+                    .items_center()
+                    .gap_2()
+                    .p_6()
+                    .rounded(radius)
+                    .border_1()
+                    .border_dashed()
+                    .border_color(border),
+            )
+            .child(div().text_sm().text_color(muted).child("Drop a file here to send it as the whole body, or"))
+            .child(choose("Choose file"))
+            .into_any_element();
+        };
+        let problem = file::problem(f);
+        let detail = [
+            (f.size > 0).then(|| format_bytes(f.size as usize)),
+            (!f.mime_type.is_empty()).then(|| f.mime_type.clone()),
+            f.path.clone(),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · ");
+        drop_zone(h_flex().id("binary-file"))
+            .gap_3()
+            .p_3()
+            .rounded(radius)
+            .border_1()
+            .border_color(if problem.is_some() { danger } else { border })
+            .child(
+                Icon::new(if problem.is_some() { IconName::TriangleAlert } else { IconName::File })
+                    .text_color(if problem.is_some() { danger } else { muted }),
+            )
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(div().text_sm().font_weight(FontWeight::MEDIUM).truncate().child(f.name.clone()))
+                    .child(div().text_xs().text_color(muted).truncate().child(detail))
+                    .when_some(problem, |el, p| el.child(div().text_xs().text_color(danger).child(p))),
+            )
+            .child(choose(if problem.is_some() { "Choose file" } else { "Replace" }))
+            .child(
+                Button::new("remove-binary").ghost().small().icon(IconName::Close).tooltip("Remove the file").on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.request.body_drafts.binary.file = None;
+                        this.changed(cx);
+                    }),
+                ),
+            )
+            .into_any_element()
     }
 
     fn render_inherited(&self, rows: &[Kv], cx: &App) -> impl IntoElement {
@@ -291,7 +367,7 @@ impl RequestEditor {
         })
     }
 
-    fn render_body(&self, cx: &App) -> AnyElement {
+    fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let note = |text: &'static str| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
         let body = match self.request.body_type {
@@ -306,27 +382,8 @@ impl RequestEditor {
                 .child(div().h(px(120.)).child(Editor::new(&self.graphql_vars).h_full()))
                 .into_any_element(),
             BodyType::UrlEncoded => self.url_encoded.clone().into_any_element(),
-            BodyType::FormData => {
-                let files = self.request.body_drafts.form_data.iter().filter(|r| r.kind == FormDataKind::File).count();
-                v_flex()
-                    .child(self.form_data.clone())
-                    .when(files > 0, |el| {
-                        el.child(
-                            div()
-                                .pt_2()
-                                .text_xs()
-                                .text_color(muted)
-                                .child(format!("{files} file field(s) are kept and sent as they were imported.")),
-                        )
-                    })
-                    .into_any_element()
-            }
-            BodyType::Binary => match &self.request.body_drafts.binary.file {
-                Some(f) => {
-                    div().py_2().text_sm().child(format!("File: {} ({} bytes)", f.name, f.size)).into_any_element()
-                }
-                None => note("No file attached."),
-            },
+            BodyType::FormData => self.form_data.clone().into_any_element(),
+            BodyType::Binary => self.render_binary(cx),
         };
         let method_note = (!self.request.method.allows_body() && self.request.body_type != BodyType::None).then(|| {
             div()
@@ -350,7 +407,6 @@ impl RequestEditor {
 
 impl Render for RequestEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
         let selected = TABS.iter().position(|t| *t == self.tab).unwrap_or(0);
         let count = |n: usize| if n > 0 { format!(" {n}") } else { String::new() };
         let params_n = self.request.query_params.iter().filter(|k| k.enabled && !k.key.is_empty()).count();
@@ -367,6 +423,7 @@ impl Render for RequestEditor {
             TabKind::Body => self.render_body(cx),
             TabKind::Auth => self.auth.clone().into_any_element(),
         };
+        let theme = cx.theme();
 
         v_flex()
             .size_full()
@@ -394,6 +451,14 @@ impl Render for RequestEditor {
                             this.update(cx, |_, cx| cx.emit(RequestEvent::PasteCurl(text))).is_ok()
                         }
                     })))
+                    .child(
+                        Button::new("show-code")
+                            .small()
+                            .ghost()
+                            .label("Code")
+                            .tooltip("Copy this request as cURL, JavaScript or Python")
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::ShowCode))),
+                    )
                     .child(if self.sending {
                         Button::new("cancel")
                             .small()
