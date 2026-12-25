@@ -4,12 +4,15 @@
 use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
-use reqlo_core::Prepared;
+use reqlo_core::{Prepared, oauth2};
 use reqlo_http::ws::{WsCommand, WsEvent, WsTarget};
-use reqlo_http::{HttpClient, OutgoingRequest};
+use reqlo_http::{HttpClient, OutgoingRequest, loopback};
 
 /// The most body kept in memory for display; the rest is counted, not kept.
 pub const MAX_BODY: usize = 50 * 1024 * 1024;
+
+/// How long a browser sign-in may take.
+const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
 
 #[derive(Debug, Clone, Default)]
 pub struct Response {
@@ -110,6 +113,25 @@ impl Net {
             let _ = tx.send(response);
         });
         (InFlight { abort: task.abort_handle() }, rx)
+    }
+
+    /// Listens on the OAuth redirect address for the provider's answer to the
+    /// sign-in started with `state`. The port is taken before this returns,
+    /// so the browser opens only once something is listening.
+    pub fn listen_for_sign_in(
+        &self,
+        state: String,
+    ) -> Result<(InFlight, oneshot::Receiver<Result<String, String>>), String> {
+        let listener = self.runtime.block_on(loopback::bind(oauth2::REDIRECT_PORT))?;
+        let (tx, rx) = oneshot::channel();
+        let task = self.runtime.spawn(async move {
+            let answer = loopback::wait(listener, |target| oauth2::parse_callback(target, &state).transpose());
+            let outcome = tokio::time::timeout(SIGN_IN_TIMEOUT, answer).await.unwrap_or_else(|_| {
+                Err("Nobody finished signing in within 5 minutes, so Reqlo stopped waiting.".into())
+            });
+            let _ = tx.send(outcome);
+        });
+        Ok((InFlight { abort: task.abort_handle() }, rx))
     }
 
     /// Opens a WebSocket; its events arrive on the connection's receiver

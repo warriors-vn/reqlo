@@ -9,6 +9,7 @@ pub mod history;
 pub mod import;
 pub mod inherit;
 pub mod model;
+pub mod oauth2;
 pub mod openapi;
 pub mod openapi_export;
 pub mod postman;

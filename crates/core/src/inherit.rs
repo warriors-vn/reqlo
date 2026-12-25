@@ -101,6 +101,27 @@ pub fn resolve_auth(auth: &Auth, ancestors: &Ancestors) -> (Auth, Option<String>
     (Auth::of(AuthType::None), None)
 }
 
+/// Who holds the auth a request sends, so a token fetched for it is saved
+/// in the right place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AuthOwner {
+    Request,
+    Folder(String),
+    Collection(String),
+}
+
+/// The owner of the auth [`resolve_auth`] picks; `None` when nothing is sent.
+pub fn auth_owner(auth: &Auth, ancestors: &Ancestors) -> Option<AuthOwner> {
+    if auth.kind != AuthType::Inherit {
+        return Some(AuthOwner::Request);
+    }
+    let configures = |d: &RequestDefaults| !matches!(d.auth.kind, AuthType::None | AuthType::Inherit);
+    if let Some(f) = ancestors.folders.iter().rev().find(|f| configures(&f.defaults)) {
+        return Some(AuthOwner::Folder(f.id.clone()));
+    }
+    ancestors.collection.as_ref().filter(|c| configures(&c.defaults)).map(|c| AuthOwner::Collection(c.id.clone()))
+}
+
 /// The request as it goes out: inherited headers and params under its own,
 /// `Inherit` auth made concrete.
 pub fn apply_defaults(request: &ApiRequest, ancestors: &Ancestors) -> ApiRequest {

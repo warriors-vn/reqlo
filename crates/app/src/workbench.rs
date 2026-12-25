@@ -18,10 +18,11 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::export::Export;
 use reqlo_core::import::{self, Source};
 use reqlo_core::model::*;
+use reqlo_core::oauth2::{self, Pkce, Renewal};
 use reqlo_core::{Ancestors, check, inherit, redact, resolve, script};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
-use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::auth_editor::{AuthEditor, AuthEvent, TokenBusy};
 use crate::code_view::CodeView;
 use crate::curl_import::CurlImport;
 use crate::history_view::{HistoryEvent, HistoryView, saved_response};
@@ -59,6 +60,8 @@ pub struct Workbench {
     history: Entity<HistoryView>,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
+    /// A Get New Access Token in progress, and the auth form showing it.
+    token_job: Option<(Entity<AuthEditor>, InFlight)>,
     responses: HashMap<String, Response>,
     env_select: Entity<Choice>,
     collapsed: HashSet<String>,
@@ -129,7 +132,7 @@ impl Workbench {
             cx.subscribe_in(&default_headers, window, |this, _, _: &KvEvent, window, cx| {
                 this.save_settings(window, cx)
             }),
-            cx.subscribe_in(&default_auth, window, |this, _, _: &AuthEvent, window, cx| this.save_settings(window, cx)),
+            cx.subscribe_in(&default_auth, window, Self::on_auth_event),
         ];
 
         let mut this = Self {
@@ -143,6 +146,7 @@ impl Workbench {
             ws_console,
             history,
             in_flight: None,
+            token_job: None,
             responses: HashMap::new(),
             env_select,
             collapsed: HashSet::new(),
@@ -154,6 +158,8 @@ impl Workbench {
             loading_settings: false,
             _subscriptions: subs,
         };
+        let request_auth = this.editor.read(cx).auth_editor();
+        this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.refresh_env_select(window, cx);
         if let Some(id) = this.store.setting("openRequest").ok().flatten()
             && this.data.requests.iter().any(|r| r.id == id)
@@ -187,7 +193,16 @@ impl Workbench {
 
     // ---- environments ----
 
+    /// The auth forms compare a cached token's environment with this one.
+    fn sync_auth_environment(&self, cx: &mut Context<Self>) {
+        let env = self.active_env.clone();
+        for editor in [self.editor.read(cx).auth_editor(), self.default_auth.clone()] {
+            editor.update(cx, |a, cx| a.set_environment(env.clone(), cx));
+        }
+    }
+
     fn refresh_env_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.sync_auth_environment(cx);
         let mut names = vec![SharedString::from(NO_ENVIRONMENT)];
         names.extend(self.data.environments.iter().map(|e| SharedString::from(e.name.clone())));
         let selected = self
@@ -204,6 +219,7 @@ impl Workbench {
 
     fn set_active_env(&mut self, id: Option<String>, cx: &mut Context<Self>) {
         self.active_env = id;
+        self.sync_auth_environment(cx);
         let key = format!("activeEnvironment:{}", self.data.workspace.id);
         let _ = self.store.set_setting(&key, self.active_env.as_deref());
         cx.notify();
@@ -246,6 +262,9 @@ impl Workbench {
 
     fn open(&mut self, main: Main, window: &mut Window, cx: &mut Context<Self>) {
         self.confirm_delete = None;
+        if self.main != main {
+            self.cancel_token(cx);
+        }
         self.loading_settings = true;
         match &main {
             Main::Request(id) => {
@@ -412,6 +431,9 @@ impl Workbench {
         self.persist(&request, window, cx);
         let ancestors = self.ancestors_of(&request);
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        if self.renew_token_then(&request, &ancestors, &vars, Self::send, window, cx) {
+            return;
+        }
         let pre = &request.pre_request_script;
         if !pre.enabled || pre.source.trim().is_empty() {
             return self.dispatch(request, ancestors, vars, Vec::new(), window, cx);
@@ -461,6 +483,224 @@ impl Workbench {
         format!("{names} isn't defined in {where_}, so the URL has no host.")
     }
 
+    // ---- OAuth 2.0 ----
+
+    fn on_auth_event(
+        &mut self,
+        auth: &Entity<AuthEditor>,
+        event: &AuthEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match event {
+            // The request editor saves its own; this is the defaults form.
+            AuthEvent::Changed if *auth == self.default_auth => self.save_settings(window, cx),
+            AuthEvent::Changed => {}
+            AuthEvent::GetToken => self.get_token(auth.clone(), window, cx),
+            AuthEvent::CancelToken => self.cancel_token(cx),
+        }
+    }
+
+    fn cancel_token(&mut self, cx: &mut Context<Self>) {
+        if let Some((auth, flight)) = self.token_job.take() {
+            flight.cancel();
+            auth.update(cx, |a, cx| a.set_token_busy(None, cx));
+        }
+    }
+
+    /// The variables a form's `{{names}}` fill from: the open request's, or
+    /// those of the collection or folder whose settings are open.
+    fn token_vars(&self) -> reqlo_core::template::VarMap {
+        let ancestors = match &self.main {
+            Main::Request(id) => self.request(id).map(|r| self.ancestors_of(r)).unwrap_or_default(),
+            Main::Folder(id) => self
+                .data
+                .folders
+                .iter()
+                .find(|f| &f.id == id)
+                .map(|f| Ancestors::of(Some(&f.collection_id), Some(id), &self.data.collections, &self.data.folders))
+                .unwrap_or_default(),
+            Main::Collection(id) => Ancestors::of(Some(id), None, &self.data.collections, &self.data.folders),
+            _ => Ancestors::default(),
+        };
+        resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment())
+    }
+
+    /// Get New Access Token: a client-credentials POST, or a browser sign-in
+    /// followed by the code exchange.
+    fn get_token(&mut self, auth: Entity<AuthEditor>, window: &mut Window, cx: &mut Context<Self>) {
+        self.cancel_token(cx);
+        let config = auth.read(cx).oauth2();
+        let r = oauth2::resolve_config(&config, &self.token_vars());
+        let owner = self.main.clone();
+        if config.grant_type == OAuth2GrantType::ClientCredentials {
+            match oauth2::client_credentials_form(&r) {
+                Ok(form) => self.fetch_token(auth, owner, r.token_url, form, None, window, cx),
+                Err(e) => self.notify_error(e, window, cx),
+            }
+            return;
+        }
+        let pkce = Pkce::new();
+        let url = match oauth2::authorize_url(&r, &pkce) {
+            Ok(url) => url,
+            Err(e) => return self.notify_error(e, window, cx),
+        };
+        let (flight, answer) = match self.net.listen_for_sign_in(pkce.state.clone()) {
+            Ok(listening) => listening,
+            Err(e) => return self.notify_error(e, window, cx),
+        };
+        open_in_browser(&url, cx);
+        auth.update(cx, |a, cx| a.set_token_busy(Some(TokenBusy::SigningIn), cx));
+        self.token_job = Some((auth.clone(), flight));
+        cx.spawn_in(window, async move |this, cx| {
+            // Dropped when cancelled.
+            let Ok(answer) = answer.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| match answer {
+                Ok(code) => {
+                    let form = oauth2::code_form(&r, &code, &pkce.verifier);
+                    this.fetch_token(auth, owner, r.token_url.clone(), form, None, window, cx);
+                }
+                Err(e) => {
+                    this.cancel_token(cx);
+                    this.notify_error(e, window, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn fetch_token(
+        &mut self,
+        auth: Entity<AuthEditor>,
+        owner: Main,
+        token_url: String,
+        form: Vec<(String, String)>,
+        previous: Option<OAuth2CachedToken>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (flight, response) = self.net.send(oauth2::token_request(&token_url, &form));
+        auth.update(cx, |a, cx| a.set_token_busy(Some(TokenBusy::Fetching), cx));
+        self.token_job = Some((auth, flight));
+        let environment = self.active_env.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(response) = response.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.cancel_token(cx);
+                match read_token(&response, environment.as_deref(), previous.as_ref()) {
+                    // The form's status line says it arrived.
+                    Ok(token) => this.store_token(owner, token, window, cx),
+                    Err(e) => this.notify_error(e, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Saves a token in the auth it belongs to. A form showing that auth gets
+    /// it too, or its next save would put the old one back.
+    fn store_token(&mut self, owner: Main, token: OAuth2CachedToken, window: &mut Window, cx: &mut Context<Self>) {
+        if self.main == owner {
+            let form = match owner {
+                Main::Request(_) => self.editor.read(cx).auth_editor(),
+                _ => self.default_auth.clone(),
+            };
+            form.update(cx, |a, cx| a.set_token(Some(token), cx));
+            return;
+        }
+        let set = |auth: &mut Auth| auth.oauth2.get_or_insert_default().cached_token = Some(token.clone());
+        match &owner {
+            Main::Request(id) => {
+                if let Some(r) = self.data.requests.iter_mut().find(|r| &r.id == id) {
+                    set(&mut r.auth);
+                    let r = r.clone();
+                    self.persist(&r, window, cx);
+                }
+            }
+            Main::Folder(id) => {
+                if let Some(f) = self.data.folders.iter_mut().find(|f| &f.id == id) {
+                    set(&mut f.defaults.auth);
+                    let f = f.clone();
+                    self.persist(&f, window, cx);
+                }
+            }
+            Main::Collection(id) => {
+                if let Some(c) = self.data.collections.iter_mut().find(|c| &c.id == id) {
+                    set(&mut c.defaults.auth);
+                    let c = c.clone();
+                    self.persist(&c, window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Renews the request's expired OAuth token, then runs `then` again.
+    /// Returns whether it took over: a renewal is under way, or it failed.
+    fn renew_token_then(
+        &mut self,
+        request: &ApiRequest,
+        ancestors: &Ancestors,
+        vars: &reqlo_core::template::VarMap,
+        then: fn(&mut Self, &mut Window, &mut Context<Self>),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let (auth, _) = inherit::resolve_auth(&request.auth, ancestors);
+        let Some(config) = auth.oauth2.filter(|_| auth.kind == AuthType::Oauth2) else { return false };
+        let owner = match inherit::auth_owner(&request.auth, ancestors) {
+            Some(inherit::AuthOwner::Request) => Main::Request(request.id.clone()),
+            Some(inherit::AuthOwner::Folder(id)) => Main::Folder(id),
+            Some(inherit::AuthOwner::Collection(id)) => Main::Collection(id),
+            None => return false,
+        };
+        let (token_url, form) = match oauth2::renewal(&config, vars, reqlo_core::now_ms()) {
+            Ok(Renewal::None) => return false,
+            Ok(Renewal::Fetch { token_url, form }) => (token_url, form),
+            Ok(Renewal::SignInAgain) => {
+                self.notify_error(
+                    "The OAuth 2.0 token has expired and the provider gave no refresh token. Get a new access \
+                     token in the Auth tab.",
+                    window,
+                    cx,
+                );
+                return true;
+            }
+            Err(e) => {
+                self.notify_error(format!("Couldn't renew the expired OAuth 2.0 token: {e}"), window, cx);
+                return true;
+            }
+        };
+        let previous = config.cached_token.clone();
+        let (flight, response) = self.net.send(oauth2::token_request(&token_url, &form));
+        let id = request.id.clone();
+        self.in_flight = Some((id.clone(), Some(flight)));
+        self.editor.update(cx, |e, cx| e.set_sending(true, cx));
+        self.response.update(cx, |r, cx| r.set_sending(true, cx));
+        let environment = self.active_env.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(response) = response.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.in_flight.as_ref().is_none_or(|(rid, _)| rid != &id) {
+                    return;
+                }
+                this.in_flight = None;
+                this.editor.update(cx, |e, cx| e.set_sending(false, cx));
+                this.response.update(cx, |r, cx| r.set_sending(false, cx));
+                match read_token(&response, environment.as_deref(), previous.as_ref()) {
+                    Ok(token) => {
+                        this.store_token(owner, token, window, cx);
+                        then(this, window, cx);
+                    }
+                    Err(e) => this.notify_error(format!("Couldn't renew the expired OAuth 2.0 token: {e}"), window, cx),
+                }
+            });
+        })
+        .detach();
+        true
+    }
+
     // ---- WebSocket ----
 
     /// Points the console at a WebSocket request, and the editor's Connect
@@ -490,6 +730,9 @@ impl Workbench {
         self.persist(&request, window, cx);
         let ancestors = self.ancestors_of(&request);
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        if self.renew_token_then(&request, &ancestors, &vars, Self::toggle_ws, window, cx) {
+            return;
+        }
         let prepared = match reqlo_core::ws::prepare(&request, &ancestors, &vars, reqlo_core::now_ms()) {
             Ok(p) => p,
             Err(e) => return self.notify_error(e, window, cx),
@@ -1632,6 +1875,34 @@ fn target_key(target: &Main) -> String {
 }
 
 /// What didn't come across in an import or export, at most four lines.
+/// A token endpoint's answer as a token, keeping a refresh token the
+/// provider didn't repeat.
+fn read_token(
+    response: &Response,
+    environment: Option<&str>,
+    previous: Option<&OAuth2CachedToken>,
+) -> Result<OAuth2CachedToken, String> {
+    if let Some(error) = &response.error {
+        return Err(format!("Couldn't reach the token endpoint: {error}"));
+    }
+    let token = oauth2::parse_token(response.status, &response.body, reqlo_core::now_ms(), environment)?;
+    Ok(match previous {
+        Some(old) => oauth2::keep_refresh_token(token, old),
+        None => token,
+    })
+}
+
+/// Opens a page in the user's browser. `REQLO_OPEN_URL` names a program to
+/// hand it to instead, so headless runs never reach a real browser.
+fn open_in_browser(url: &str, cx: &mut App) {
+    match std::env::var("REQLO_OPEN_URL") {
+        Ok(program) if !program.is_empty() => {
+            let _ = std::process::Command::new(program).arg(url).spawn();
+        }
+        _ => cx.open_url(url),
+    }
+}
+
 fn notify_warnings(warnings: &[String], window: &mut Window, cx: &mut App) {
     let mut lines: Vec<String> = warnings.iter().take(4).cloned().collect();
     if warnings.len() > 4 {

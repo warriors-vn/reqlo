@@ -203,7 +203,11 @@ impl RequestEditor {
                     }
                 },
             ),
-            cx.subscribe_in(&auth, window, |this, _, _: &AuthEvent, _, cx| this.changed(cx)),
+            cx.subscribe_in(&auth, window, |this, _, event: &AuthEvent, _, cx| {
+                if let AuthEvent::Changed = event {
+                    this.changed(cx)
+                }
+            }),
         ];
         subs.push(cx.subscribe_in(&subprotocols, window, |this, _, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event {
@@ -340,6 +344,11 @@ impl RequestEditor {
         cx.notify();
     }
 
+    /// The auth form, whose token buttons the workbench answers.
+    pub fn auth_editor(&self) -> Entity<AuthEditor> {
+        self.auth.clone()
+    }
+
     pub fn set_ws_status(&mut self, status: WsStatus, cx: &mut Context<Self>) {
         self.ws_status = status;
         cx.notify();
@@ -456,7 +465,7 @@ impl RequestEditor {
         r.pre_request_script.source = self.pre_script.read(cx).value().to_string();
         r.post_response_script.source = self.post_script.read(cx).value().to_string();
         let auth: Auth = self.auth.read(cx).auth();
-        r.auth = Auth { oauth2: r.auth.oauth2.take().filter(|_| auth.kind == reqlo_core::AuthType::Oauth2), ..auth };
+        r.auth = Auth { oauth2: auth.oauth2.clone().filter(|_| auth.kind == reqlo_core::AuthType::Oauth2), ..auth };
         r.updated_at = reqlo_core::now_ms();
         r.clone()
     }
