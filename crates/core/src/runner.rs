@@ -65,6 +65,8 @@ pub struct Result {
     pub tests: Vec<TestResult>,
     /// The post-response script threw, so its tests are unanswered.
     pub script_error: Option<String>,
+    /// Worth knowing, but not a failure.
+    pub note: Option<String>,
 }
 
 impl Result {

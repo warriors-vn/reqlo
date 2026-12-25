@@ -117,6 +117,10 @@ impl RunnerView {
             RowState::Done { passed: false, .. } => (Icon::new(IconName::CircleX), theme.danger),
         };
         let name = if row.name.trim().is_empty() { "Untitled request".to_string() } else { row.name.clone() };
+        let note = match &row.state {
+            RowState::Done { result, .. } if result.problem().is_none() => result.note.clone(),
+            _ => None,
+        };
         let (detail, problem) = match &row.state {
             RowState::Done { result, .. } => {
                 let mut parts = Vec::new();
@@ -162,6 +166,9 @@ impl RunnerView {
             )
             .when_some(problem, |el, problem| {
                 el.child(div().pl(px(70.)).text_xs().text_color(theme.danger).truncate().child(problem))
+            })
+            .when_some(note, |el, note| {
+                el.child(div().pl(px(70.)).text_xs().text_color(theme.warning).truncate().child(note))
             })
     }
 }

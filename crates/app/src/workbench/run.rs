@@ -239,6 +239,8 @@ async fn run_one(
             };
             Ok((request, ancestors, vars, pre))
         })?;
+    // Values a script or extract set with no environment to keep them in.
+    let mut unkept: Vec<String> = Vec::new();
     let mut script_headers = Vec::new();
     if let Some((source, context)) = pre {
         let outcome = cx.background_spawn(async move { script::run_pre(&source, &context) }).await;
@@ -247,10 +249,12 @@ async fn run_one(
         }
         vars.extend(outcome.environment.iter().cloned());
         script_headers = outcome.headers;
-        step!(|this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
-            let _ = this.save_script_variables(&outcome.environment, window, cx);
-            Ok(())
+        let kept = step!(|this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
+            Ok(this.save_script_variables(&outcome.environment, window, cx).is_none())
         })?;
+        if !kept {
+            unkept.extend(outcome.environment.iter().map(|(k, _)| k.clone()));
+        }
     }
 
     // The request.
@@ -273,11 +277,18 @@ async fn run_one(
         if this.main == Main::History {
             this.refresh_history(window, cx);
         }
+        let extracts_unkept: Vec<String> = if this.active_env.is_none() {
+            check::active_extracts(&request.extracts).map(|r| r.variable_name.clone()).collect()
+        } else {
+            Vec::new()
+        };
         let _ = this.apply_extracts(&request, &response, window, cx);
         this.finish(request.id.clone(), response.clone(), window, cx);
         let script = &request.post_response_script;
-        Ok((script.enabled && !script.source.trim().is_empty()).then(|| script.source.clone()))
+        Ok(((script.enabled && !script.source.trim().is_empty()).then(|| script.source.clone()), extracts_unkept))
     })?;
+    let (post, extracts_unkept) = post;
+    unkept.extend(extracts_unkept);
 
     let received = Received::of(&response);
     let mut result = runner::Result {
@@ -295,11 +306,21 @@ async fn run_one(
         result.tests = outcome.tests;
         result.script_error = outcome.error.clone();
         if outcome.error.is_none() {
-            step!(|this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
-                let _ = this.save_script_variables(&outcome.environment, window, cx);
-                Ok(())
+            let kept = step!(|this: &mut Workbench, window: &mut Window, cx: &mut Context<Workbench>| {
+                Ok(this.save_script_variables(&outcome.environment, window, cx).is_none())
             })?;
+            if !kept {
+                unkept.extend(outcome.environment.iter().map(|(k, _)| k.clone()));
+            }
         }
+    }
+    unkept.dedup();
+    if !unkept.is_empty() {
+        result.note = Some(format!(
+            "{} {} kept: select an environment to keep what requests set.",
+            unkept.join(", "),
+            if unkept.len() == 1 { "wasn't" } else { "weren't" }
+        ));
     }
     Ok((result, request.assertions.clone()))
 }
