@@ -1,3 +1,5 @@
+import { Pill } from "@/components/ui/surface";
+import { Button } from "@/components/ui/button";
 import "@/lib/monaco-setup";
 import Editor from "@monaco-editor/react";
 import { Sparkles, WrapText } from "lucide-react";
@@ -70,14 +72,12 @@ export function TextCodeEditor({
   );
 
   return (
-    <div className="overflow-hidden rounded-xl border border-border/80 bg-background/80 backdrop-blur-sm">
-      <div className="flex items-center justify-between border-b border-border/70 bg-[color-mix(in_oklab,var(--surface)_88%,transparent)] px-3 py-2">
+    <div className="overflow-hidden rounded-xl border border-border/80 bg-background/60">
+      <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-muted/30 px-3 py-1.5">
         <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-          <span className="rounded-full bg-muted px-2 py-0.5 font-medium uppercase tracking-wider">
-            {language}
-          </span>
+          <Pill className="uppercase tracking-wider">{language}</Pill>
           {validation && (
-            <span className={cn("rounded-full px-2 py-0.5 font-medium", validationTone)}>
+            <span className={cn("rounded-full px-2 py-0.5 text-3xs font-medium", validationTone)}>
               {validation.label}
             </span>
           )}
@@ -87,24 +87,18 @@ export function TextCodeEditor({
         </div>
         <div className="flex items-center gap-1">
           {onFormat && (
-            <button
-              onClick={onFormat}
-              className="inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-2xs font-medium text-muted-foreground transition hover:bg-accent hover:text-foreground"
-            >
-              <Sparkles className="h-3.5 w-3.5" /> Format
-            </button>
+            <Button variant="ghost" size="xs" onClick={onFormat}>
+              <Sparkles /> Format
+            </Button>
           )}
-          <button
+          <Button
+            variant="toggle"
+            size="xs"
+            aria-pressed={wrapLines}
             onClick={() => setWrapLines(!wrapLines)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1 rounded-xl px-2.5 text-2xs font-medium transition",
-              wrapLines
-                ? "bg-accent text-foreground"
-                : "text-muted-foreground hover:bg-accent hover:text-foreground",
-            )}
           >
-            <WrapText className="h-3.5 w-3.5" /> Wrap
-          </button>
+            <WrapText /> Wrap
+          </Button>
         </div>
       </div>
       <div style={{ minHeight }}>

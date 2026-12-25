@@ -1,3 +1,6 @@
+import { IconButton } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { checkboxClass, inlineFieldClass } from "@/components/ui/field-variants";
 import { useRef } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 import { CopyPlus, FileUp, GripVertical, Plus, Rows3, TextCursorInput, Trash2 } from "lucide-react";
@@ -48,8 +51,8 @@ export function FormDataEditor({ rows, onChange }: Props) {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-xl border border-border/75 bg-[color-mix(in_oklab,var(--surface-elevated)_85%,transparent)] p-2 backdrop-blur-xl">
-        <div className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] gap-2 px-2 pb-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground/80">
+      <div className="rounded-xl border border-border/80 bg-background/60 p-1.5">
+        <div className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] gap-2 px-2 pb-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground0">
           <div />
           <div>Status</div>
           <div>Key</div>
@@ -57,7 +60,7 @@ export function FormDataEditor({ rows, onChange }: Props) {
           <div>Content-Type</div>
           <div className="text-right">Actions</div>
         </div>
-        <div className="space-y-2">
+        <div className="space-y-1">
           <AnimatePresence initial={false}>
             {rows.map((row) => (
               <FormDataEditorRow
@@ -79,13 +82,13 @@ export function FormDataEditor({ rows, onChange }: Props) {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => addRow("text")}
-          className="inline-flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-xs font-medium text-muted-foreground transition hover:border-foreground/15 hover:bg-accent/60 hover:text-foreground"
+          className={buttonVariants({ variant: "dashed", size: "sm" })}
         >
           <Plus className="h-3.5 w-3.5" /> Add text field
         </button>
         <button
           onClick={() => addRow("file")}
-          className="inline-flex items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-xs font-medium text-muted-foreground transition hover:border-foreground/15 hover:bg-accent/60 hover:text-foreground"
+          className={buttonVariants({ variant: "dashed", size: "sm" })}
         >
           <FileUp className="h-3.5 w-3.5" /> Add file field
         </button>
@@ -134,14 +137,14 @@ function FormDataEditorRow({
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0, y: -6 }}
       transition={{ duration: 0.16 }}
-      className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] items-center gap-2 rounded-xl border border-border/70 bg-background/80 p-2"
+      className="grid grid-cols-[36px_88px_minmax(120px,1fr)_minmax(180px,1.4fr)_minmax(120px,0.9fr)_100px] items-center gap-2 rounded-lg border border-border/70 bg-background/80 p-1"
     >
       {/* Decoration, not a control: it has no action of its own — dragging is
           handled by the row — so it must not be a focusable button that
           announces itself and then does nothing when activated. */}
       <span
         aria-hidden="true"
-        className="grid h-8 w-8 cursor-grab place-items-center rounded-xl text-muted-foreground transition hover:bg-accent/70"
+        className="grid h-8 w-8 cursor-grab place-items-center rounded-md text-muted-foreground/60 transition hover:bg-accent hover:text-foreground active:cursor-grabbing"
       >
         <GripVertical className="h-3.5 w-3.5" />
       </span>
@@ -151,7 +154,7 @@ function FormDataEditorRow({
           checked={row.enabled}
           onChange={(event) => onChange({ enabled: event.target.checked })}
           aria-label={`Include ${fieldLabel(row)}`}
-          className="h-4 w-4 rounded accent-[var(--primary)]"
+          className={checkboxClass}
         />
         <button
           title={`Sending ${fieldLabel(row)} as ${row.kind} — click to switch`}
@@ -163,10 +166,9 @@ function FormDataEditorRow({
             })
           }
           className={cn(
-            "inline-flex h-8 items-center gap-1 rounded-xl px-2 text-2xs font-medium transition",
-            row.kind === "file"
-              ? "bg-accent text-foreground"
-              : "text-muted-foreground hover:bg-accent/70 hover:text-foreground",
+            buttonVariants({ variant: "ghost", size: "xs" }),
+            "px-2",
+            row.kind === "file" && "bg-accent text-foreground",
           )}
         >
           {row.kind === "file" ? (
@@ -182,10 +184,7 @@ function FormDataEditorRow({
         onChange={(key) => onChange({ key })}
         placeholder="field"
         aria-label="Field name"
-        className={cn(
-          "h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
-          !row.enabled && "opacity-55",
-        )}
+        className={cn(inlineFieldClass, "bg-muted/40", !row.enabled && "opacity-55")}
       />
       <div>
         {row.kind === "text" ? (
@@ -194,10 +193,7 @@ function FormDataEditorRow({
             onChange={(value) => onChange({ value })}
             placeholder="value"
             aria-label={`Value for ${fieldLabel(row)}`}
-            className={cn(
-              "h-9 w-full rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background",
-              !row.enabled && "opacity-55",
-            )}
+            className={cn(inlineFieldClass, "bg-muted/40", !row.enabled && "opacity-55")}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();
@@ -206,7 +202,7 @@ function FormDataEditorRow({
             }}
           />
         ) : (
-          <div className="space-y-2 rounded-xl border border-dashed border-border/80 bg-muted/35 px-3 py-2">
+          <div className="space-y-2 rounded-lg border border-dashed border-border bg-muted/30 px-2.5 py-2">
             <input
               ref={fileInputRef}
               type="file"
@@ -219,7 +215,7 @@ function FormDataEditorRow({
             />
             <button
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-xl bg-accent px-2.5 py-1.5 text-2xs font-medium text-foreground transition hover:opacity-90"
+              className={buttonVariants({ variant: "outline", size: "xs" })}
             >
               <FileUp className="h-3.5 w-3.5" /> Choose files
             </button>
@@ -230,7 +226,7 @@ function FormDataEditorRow({
               {row.files.map((file) => (
                 <span
                   key={file.id}
-                  className="inline-flex items-center gap-1 rounded-full bg-background px-2.5 py-1 text-3xs text-foreground shadow-sm"
+                  className="inline-flex items-center gap-1 rounded-full border border-border/80 bg-background px-2 py-0.5 text-3xs text-foreground"
                 >
                   <span className="truncate max-w-[140px]">{file.name}</span>
                   <span className="text-muted-foreground">{readableFileSize(file.size)}</span>
@@ -245,23 +241,16 @@ function FormDataEditorRow({
         onChange={(event) => onChange({ contentType: event.target.value || undefined })}
         placeholder={row.kind === "file" ? "override type" : "optional"}
         aria-label={`Content type for ${fieldLabel(row)}`}
-        className="h-9 rounded-lg border border-transparent bg-muted/40 px-3 font-mono text-xs outline-none transition focus:border-border focus:bg-background"
+        className={cn(inlineFieldClass, "bg-muted/40")}
       />
-      <div className="flex items-center justify-end gap-1">
-        <button
-          onClick={onDuplicate}
-          className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground"
-          title="Duplicate row"
-        >
-          <CopyPlus className="h-3.5 w-3.5" />
-        </button>
-        <button
+      <div className="flex items-center justify-end gap-0.5">
+        <IconButton onClick={onDuplicate} aria-label="Duplicate row" icon={<CopyPlus />} />
+        <IconButton
+          variant="ghost-destructive"
           onClick={onDelete}
-          className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
-          title="Delete row"
-        >
-          <Trash2 className="h-3.5 w-3.5" />
-        </button>
+          aria-label="Delete row"
+          icon={<Trash2 />}
+        />
       </div>
     </motion.div>
   );

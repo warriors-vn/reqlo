@@ -1,3 +1,4 @@
+import { Callout, EmptyState } from "@/components/ui/surface";
 import { AnimatePresence, motion } from "framer-motion";
 import { Info, Sparkles } from "lucide-react";
 import { useStore } from "@/stores/useStore";
@@ -63,16 +64,16 @@ export function AdvancedBodyEditor({ request }: Props) {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <BodyTypeTabs value={request.bodyType} onChange={setBodyType} />
         <div className="flex items-center gap-2 text-2xs text-muted-foreground">
           {autoContentType ? (
-            <div className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-background/80 px-3 py-1.5">
+            <div className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-background/60 px-2.5">
               <Sparkles className="h-3.5 w-3.5 text-primary" />
               Auto header <span className="font-mono text-foreground">{autoContentType}</span>
             </div>
           ) : request.bodyType === "form-data" ? (
-            <div className="inline-flex items-center gap-2 rounded-full border border-border/80 bg-background/80 px-3 py-1.5">
+            <div className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-border/80 bg-background/60 px-2.5">
               <Info className="h-3.5 w-3.5" />
               Boundary is handled automatically for multipart payloads
             </div>
@@ -89,10 +90,10 @@ export function AdvancedBodyEditor({ request }: Props) {
           transition={{ duration: 0.18, ease: [0.32, 0.72, 0, 1] }}
         >
           {request.bodyType === "none" && (
-            <div className="rounded-xl border border-dashed border-border bg-muted/25 px-4 py-10 text-center text-sm text-muted-foreground">
+            <EmptyState title="No body">
               No body will be sent for this request. Switch to any body mode and your draft will
               remain preserved.
-            </div>
+            </EmptyState>
           )}
 
           {request.bodyType === "json" && (
@@ -181,21 +182,12 @@ export function AdvancedBodyEditor({ request }: Props) {
         </motion.div>
       </AnimatePresence>
 
-      <div
-        className={cn(
-          "rounded-xl border px-3 py-2 text-2xs",
-          validation?.tone === "error"
-            ? "border-destructive/25 bg-destructive/5 text-destructive"
-            : "border-border/80 bg-background/60 text-muted-foreground",
-        )}
-      >
+      <Callout tone={validation?.tone === "error" ? "destructive" : "muted"}>
         {validation
           ? validation.label
           : "Drafts for every body mode are preserved independently and synced locally."}
-        {validation?.detail ? (
-          <span className="ml-2 text-muted-foreground/80">{validation.detail}</span>
-        ) : null}
-      </div>
+        {validation?.detail ? <span className="ml-2 opacity-80">{validation.detail}</span> : null}
+      </Callout>
     </div>
   );
 }

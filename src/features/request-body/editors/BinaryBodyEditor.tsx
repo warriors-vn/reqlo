@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import { useRef } from "react";
 import { FileArchive, FileUp, Trash2 } from "lucide-react";
 import type { BinaryBodyDraft } from "@/features/request-body/types";
@@ -13,7 +14,7 @@ export function BinaryBodyEditor({ value, onChange }: Props) {
   const file = value.file;
 
   return (
-    <div className="rounded-xl border border-border/75 bg-background/80 p-4 backdrop-blur-sm">
+    <div className="rounded-xl border border-border/80 bg-background/60 p-4">
       <input
         ref={inputRef}
         type="file"
@@ -29,27 +30,27 @@ export function BinaryBodyEditor({ value, onChange }: Props) {
       <div className="flex flex-wrap items-center gap-2">
         <button
           onClick={() => inputRef.current?.click()}
-          className="inline-flex items-center gap-2 rounded-xl bg-accent px-3 py-2 text-xs font-medium text-foreground transition hover:opacity-90"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
         >
           <FileUp className="h-3.5 w-3.5" /> Choose binary file
         </button>
         {file && (
           <button
             onClick={() => onChange({ file: null })}
-            className="inline-flex items-center gap-2 rounded-xl border border-border px-3 py-2 text-xs font-medium text-muted-foreground transition hover:bg-destructive/10 hover:text-destructive"
+            className={buttonVariants({ variant: "destructive-soft", size: "sm" })}
           >
             <Trash2 className="h-3.5 w-3.5" /> Clear
           </button>
         )}
       </div>
-      <div className="mt-4 rounded-xl border border-border/70 bg-muted/30 p-4">
+      <div className="mt-3 rounded-lg border border-border/60 bg-muted/30 p-3">
         {file ? (
           <div className="flex items-start gap-3">
-            <div className="grid h-9 w-9 place-items-center rounded-xl bg-accent text-foreground">
+            <div className="grid h-9 w-9 place-items-center rounded-lg bg-primary/10 text-primary">
               <FileArchive className="h-4 w-4" />
             </div>
             <div className="min-w-0 space-y-1">
-              <div className="truncate text-sm font-medium">{file.name}</div>
+              <div className="truncate text-xs font-medium">{file.name}</div>
               <div className="flex flex-wrap gap-3 text-2xs text-muted-foreground">
                 <span>{file.type || "application/octet-stream"}</span>
                 <span>{readableFileSize(file.size)}</span>
@@ -58,7 +59,7 @@ export function BinaryBodyEditor({ value, onChange }: Props) {
             </div>
           </div>
         ) : (
-          <div className="text-sm text-muted-foreground">
+          <div className="text-2xs leading-5 text-muted-foreground">
             Attach a binary file. Reqlo keeps the file draft locally so you can retry without
             rebuilding the payload.
           </div>

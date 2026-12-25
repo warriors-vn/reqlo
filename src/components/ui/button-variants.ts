@@ -26,12 +26,17 @@ export const buttonVariants = cva(
         ghost: "text-muted-foreground hover:bg-accent hover:text-foreground",
         /** Quiet until hovered, then destructive — remove-row and delete icons. */
         "ghost-destructive": "text-muted-foreground hover:bg-destructive/10 hover:text-destructive",
+        /** Ghost that stays highlighted while aria-pressed (Wrap, Raw, Secret). */
+        toggle:
+          "text-muted-foreground hover:bg-accent hover:text-foreground aria-pressed:bg-accent aria-pressed:text-foreground",
         /** Dashed outline — "+ Add row" style affordances under a list. */
         dashed:
           "border border-dashed border-border text-muted-foreground hover:border-foreground/20 hover:bg-accent/60 hover:text-foreground",
         link: "text-primary underline-offset-4 hover:underline",
       },
       size: {
+        /** Toolbar actions inside a panel header (Format, Wrap, Fetch schema). */
+        xs: "h-7 px-2.5 text-2xs",
         sm: "h-8 px-3",
         default: "h-9 px-3.5",
         icon: "h-8 w-8",

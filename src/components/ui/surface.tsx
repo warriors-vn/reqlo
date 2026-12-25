@@ -72,15 +72,22 @@ export function Callout({
   children,
   className,
   icon = true,
+  tone = "muted",
 }: {
   children: React.ReactNode;
   className?: string;
   icon?: boolean;
+  /** "destructive" for inline errors (schema fetch failed, invalid JSON). */
+  tone?: "muted" | "destructive";
 }) {
   return (
     <p
+      role={tone === "destructive" ? "alert" : undefined}
       className={cn(
-        "flex gap-2 rounded-lg border border-border/60 bg-muted/30 px-3 py-2 text-2xs leading-5 text-muted-foreground",
+        "flex gap-2 rounded-lg border px-3 py-2 text-2xs leading-5",
+        tone === "destructive"
+          ? "border-destructive/25 bg-destructive/5 text-destructive"
+          : "border-border/60 bg-muted/30 text-muted-foreground",
         className,
       )}
     >
