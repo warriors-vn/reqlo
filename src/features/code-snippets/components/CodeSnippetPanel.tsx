@@ -28,6 +28,9 @@ import { copyTextToClipboard } from "@/features/code-snippets/utils/clipboard";
 import type { SnippetLanguage } from "@/features/code-snippets/types";
 import type { ApiRequest, Environment } from "@/services/db";
 import { toast } from "sonner";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Pill } from "@/components/ui/surface";
+import { cn } from "@/lib/utils";
 
 const COLLAPSED_WIDTH = 68;
 const MIN_WIDTH = 320;
@@ -125,7 +128,7 @@ export function CodeSnippetPanel({ request, environment }: Props) {
         initial={false}
         animate={{ width: panelWidthPx, opacity: 1 }}
         transition={{ type: "spring", stiffness: 260, damping: 30, mass: 0.9 }}
-        className="relative flex h-full shrink-0 border-l border-[var(--border)]/40 bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-elevated)_40%,transparent),color-mix(in_oklab,var(--surface-elevated)_18%,transparent))] backdrop-blur-2xl"
+        className="relative flex h-full shrink-0 border-l border-border bg-surface"
       >
         {!collapsed && (
           <button
@@ -134,7 +137,7 @@ export function CodeSnippetPanel({ request, environment }: Props) {
             className="absolute inset-y-0 left-0 z-30 flex w-3 -translate-x-1/2 items-center justify-center text-muted-foreground/60 transition hover:text-foreground"
             aria-label="Resize code snippet panel"
           >
-            <span className="flex h-16 w-2 items-center justify-center rounded-full bg-[var(--surface-elevated)]/70 backdrop-blur-xl">
+            <span className="flex h-16 w-2 items-center justify-center rounded-full border border-border bg-surface-elevated">
               <GripVertical className="h-3.5 w-3.5" />
             </span>
           </button>
@@ -239,10 +242,10 @@ function PanelSurface({
 }) {
   return (
     <div className="relative flex h-full min-h-0 w-full flex-col overflow-hidden">
-      <div className="flex items-center justify-between gap-3 border-b border-[var(--border)]/45 bg-[var(--surface-elevated)]/40 px-4 py-3 backdrop-blur-xl">
+      <div className="flex items-center justify-between gap-3 border-b border-border px-4 py-3">
         <div className="min-w-0">
           <div className="flex items-center gap-2">
-            <div className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-foreground">
+            <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
               <Code2 className="h-4 w-4" />
             </div>
             <div className="min-w-0">
@@ -250,66 +253,53 @@ function PanelSurface({
               <div className="truncate text-2xs text-muted-foreground">{requestSummary}</div>
             </div>
           </div>
-          <div className="mt-2 flex flex-wrap items-center gap-2 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
-            <span className="rounded-full border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-2 py-1 text-foreground/80">
-              {activeMeta.family}
-            </span>
-            {environment && (
-              <span className="rounded-full border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-2 py-1 text-foreground/80">
-                {environment.name}
-              </span>
-            )}
+          <div className="mt-2 flex flex-wrap items-center gap-1.5 text-3xs font-medium uppercase tracking-wider text-muted-foreground">
+            <Pill className="text-foreground/80">{activeMeta.family}</Pill>
+            {environment && <Pill className="text-foreground/80">{environment.name}</Pill>}
             <span>{activeMeta.description}</span>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 self-start">
           <button
             type="button"
             onClick={onToggleFullscreen}
-            className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+            className={buttonVariants({ variant: "ghost", size: "icon" })}
             title={fullscreen ? "Exit fullscreen" : "Open fullscreen"}
           >
-            {fullscreen ? <Shrink className="h-4 w-4" /> : <Expand className="h-4 w-4" />}
+            {fullscreen ? <Shrink /> : <Expand />}
           </button>
           {!fullscreen && (
             <button
               type="button"
               onClick={onToggleCollapse}
-              className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
               title="Collapse snippets"
             >
-              <ChevronRight className="h-4 w-4" />
+              <ChevronRight />
             </button>
           )}
           {fullscreen && (
             <button
               type="button"
               onClick={onToggleFullscreen}
-              className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
               title="Close fullscreen"
             >
-              <ChevronRight className="h-4 w-4 rotate-180" />
+              <ChevronRight className="rotate-180" />
             </button>
           )}
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)]/45 bg-[var(--surface-elevated)]/30 px-4 py-3 backdrop-blur-xl">
+      <div className="flex flex-wrap items-center gap-2 border-b border-border px-4 py-2.5">
         <Select value={selectedLanguage} onValueChange={onSelectLanguage}>
-          <SelectTrigger
-            aria-label="Snippet language"
-            className="h-9 min-w-[220px] rounded-xl border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 text-xs shadow-sm"
-          >
-            <SelectValue placeholder="Choose language" />
+          <SelectTrigger aria-label="Snippet language" className="h-8 min-w-[220px] text-xs">
+            <SelectValue placeholder="Choose language">{activeMeta.label}</SelectValue>
           </SelectTrigger>
-          <SelectContent className="rounded-xl border-[var(--border)]/60 bg-[var(--surface-elevated)]/92 backdrop-blur-2xl">
+          <SelectContent>
             {snippetGenerators.map((generator) => (
-              <SelectItem
-                key={generator.meta.id}
-                value={generator.meta.id}
-                className="rounded-xl py-2"
-              >
+              <SelectItem key={generator.meta.id} value={generator.meta.id} className="py-2">
                 <div className="flex flex-col">
                   <span className="text-sm font-medium text-foreground">
                     {generator.meta.label}
@@ -326,20 +316,23 @@ function PanelSurface({
         <button
           type="button"
           onClick={onCopy}
-          className="inline-flex h-9 items-center gap-2 rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 px-3.5 text-xs font-semibold text-foreground shadow-sm transition hover:bg-[var(--surface-elevated)]"
+          className={buttonVariants({ variant: "outline", size: "sm" })}
         >
-          {copied ? (
-            <Check className="h-4 w-4 text-[var(--status-success)]" />
-          ) : (
-            <Copy className="h-4 w-4" />
-          )}
+          {copied ? <Check className="text-status-success" /> : <Copy />}
           {copied ? "Copied" : "Copy snippet"}
-          <kbd className="rounded-lg border border-[var(--border)]/70 bg-[var(--surface-elevated)]/70 px-1.5 py-0.5 font-mono text-3xs text-muted-foreground">
+          <kbd className="rounded border border-border bg-muted/50 px-1 font-mono text-3xs text-muted-foreground">
             ⌘⇧Y
           </kbd>
         </button>
 
-        <div className="ml-auto rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-3 py-2 text-2xs text-muted-foreground shadow-sm">
+        <div className="ml-auto flex items-center gap-1.5 text-2xs text-muted-foreground">
+          <span
+            aria-hidden
+            className={cn(
+              "h-1.5 w-1.5 rounded-full",
+              hasRequest ? "bg-status-success" : "bg-muted-foreground/50",
+            )}
+          />
           {hasRequest ? "Live updates enabled" : "Waiting for an active request"}
         </div>
       </div>
@@ -374,18 +367,18 @@ function CollapsedRail({
         <button
           type="button"
           onClick={onExpand}
-          className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 text-foreground transition hover:bg-[var(--surface-elevated)]"
+          className={buttonVariants({ variant: "soft", size: "icon" })}
           title="Expand code snippet panel (⌘⇧C)"
         >
-          <Code2 className="h-4 w-4" />
+          <Code2 />
         </button>
         <button
           type="button"
           onClick={onExpand}
           aria-label="Expand code snippet panel"
-          className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+          className={buttonVariants({ variant: "ghost", size: "icon" })}
         >
-          <ChevronLeft className="h-4 w-4" />
+          <ChevronLeft />
         </button>
       </div>
 
@@ -396,14 +389,10 @@ function CollapsedRail({
         <button
           type="button"
           onClick={onCopy}
-          className="grid h-9 w-9 place-items-center rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground shadow-sm transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+          className={buttonVariants({ variant: "ghost", size: "icon" })}
           title="Copy current snippet"
         >
-          {copied ? (
-            <Check className="h-4 w-4 text-[var(--status-success)]" />
-          ) : (
-            <Copy className="h-4 w-4" />
-          )}
+          {copied ? <Check className="text-status-success" /> : <Copy />}
         </button>
       </div>
     </div>

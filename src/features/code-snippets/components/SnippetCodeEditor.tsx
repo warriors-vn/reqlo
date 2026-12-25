@@ -4,7 +4,8 @@ import type { editor as MonacoEditor, IDisposable } from "monaco-editor";
 import { ChevronDown, ChevronUp, Search, WrapText, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMonacoSnippetTheme } from "@/features/code-snippets/hooks/useMonacoSnippetTheme";
-import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Pill } from "@/components/ui/surface";
 
 interface Props {
   language: string;
@@ -132,18 +133,16 @@ export function SnippetCodeEditor({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-[var(--border)]/50 bg-[linear-gradient(180deg,color-mix(in_oklab,var(--surface-elevated)_76%,transparent),color-mix(in_oklab,var(--surface-elevated)_48%,transparent))] backdrop-blur-2xl">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)]/50 bg-[var(--surface-elevated)]/50 px-3 py-2.5 backdrop-blur-xl">
+    <div className="flex h-full min-h-0 flex-col overflow-hidden rounded-xl border border-border/80 bg-background/60">
+      <div className="flex min-h-10 flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-muted/30 px-3 py-1.5">
         <div className="flex items-center gap-2 text-2xs text-muted-foreground">
-          <span className="rounded-full border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-2.5 py-1 font-semibold uppercase tracking-wider text-foreground/75">
-            {language}
-          </span>
+          <Pill className="uppercase tracking-wider">{language}</Pill>
           <span>{code.split("\n").length} lines</span>
         </div>
 
         <div className="flex items-center gap-1.5">
           {searchOpen && (
-            <div className="flex items-center gap-1 rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/75 px-2 py-1 shadow-sm">
+            <div className="flex h-7 items-center gap-1 rounded-lg border border-border bg-background pl-2 pr-0.5 focus-within:border-ring/60 focus-within:ring-2 focus-within:ring-ring/20">
               <Search className="h-3.5 w-3.5 text-muted-foreground" />
               <input
                 ref={queryInputRef}
@@ -160,6 +159,7 @@ export function SnippetCodeEditor({
                   }
                 }}
                 placeholder="Search snippet"
+                aria-label="Search snippet"
                 className="w-32 bg-transparent text-2xs outline-none placeholder:text-muted-foreground/70"
               />
               <span className="min-w-[42px] text-right font-mono text-3xs text-muted-foreground">
@@ -168,16 +168,18 @@ export function SnippetCodeEditor({
               <button
                 type="button"
                 onClick={() => moveMatch("prev")}
-                className="grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                aria-label="Previous match"
+                className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
               >
-                <ChevronUp className="h-3.5 w-3.5" />
+                <ChevronUp />
               </button>
               <button
                 type="button"
                 onClick={() => moveMatch("next")}
-                className="grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                aria-label="Next match"
+                className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
               >
-                <ChevronDown className="h-3.5 w-3.5" />
+                <ChevronDown />
               </button>
               <button
                 type="button"
@@ -185,9 +187,10 @@ export function SnippetCodeEditor({
                   setSearchOpen(false);
                   setSearchQuery("");
                 }}
-                className="grid h-6 w-6 place-items-center rounded-lg text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                aria-label="Close search"
+                className={buttonVariants({ variant: "ghost", size: "icon-xs" })}
               >
-                <X className="h-3.5 w-3.5" />
+                <X />
               </button>
             </div>
           )}
@@ -196,23 +199,19 @@ export function SnippetCodeEditor({
             <button
               type="button"
               onClick={() => setSearchOpen(true)}
-              className="inline-flex h-8 items-center gap-1 rounded-xl border border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 px-3 text-2xs font-medium text-muted-foreground transition hover:bg-[var(--surface-elevated)] hover:text-foreground"
+              className={buttonVariants({ variant: "ghost", size: "xs" })}
             >
-              <Search className="h-3.5 w-3.5" /> Search
+              <Search /> Search
             </button>
           )}
 
           <button
             type="button"
             onClick={() => onWrapLinesChange(!wrapLines)}
-            className={cn(
-              "inline-flex h-8 items-center gap-1 rounded-xl border px-3 text-2xs font-medium transition",
-              wrapLines
-                ? "border-primary/20 bg-primary/10 text-primary"
-                : "border-[var(--border)]/60 bg-[var(--surface-elevated)]/70 text-muted-foreground hover:bg-[var(--surface-elevated)] hover:text-foreground",
-            )}
+            aria-pressed={wrapLines}
+            className={buttonVariants({ variant: "toggle", size: "xs" })}
           >
-            <WrapText className="h-3.5 w-3.5" /> Wrap
+            <WrapText /> Wrap
           </button>
         </div>
       </div>
