@@ -1,3 +1,5 @@
+import { Button, IconButton } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button-variants";
 import { useState } from "react";
 import { useStore } from "@/stores/useStore";
 import { useShallow } from "zustand/react/shallow";
@@ -66,36 +68,28 @@ export function TabBar() {
   const selectedLanguage = useCodeSnippetPanelStore((state) => state.selectedLanguage);
 
   return (
-    <div className="flex h-10 items-center gap-0.5 border-b border-border bg-[var(--surface)] px-2">
+    <div className="flex h-10 items-center gap-0.5 border-b border-border bg-surface px-2">
       <div className="mr-1 flex items-center gap-1">
         {sidebarCollapsed && (
-          <button
-            type="button"
+          <IconButton
             onClick={toggleSidebar}
-            className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+            aria-label="Show sidebar"
             title="Show sidebar (⌘B)"
-          >
-            <PanelLeftOpen className="h-3.5 w-3.5" />
-          </button>
+            icon={<PanelLeftOpen />}
+          />
         )}
         {tabs.length > 1 && (
           <>
-            <button
-              type="button"
+            <IconButton
               onClick={() => activateAdjacentTab("prev")}
-              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
-              title="Previous tab"
-            >
-              <ChevronLeft className="h-3.5 w-3.5" />
-            </button>
-            <button
-              type="button"
+              aria-label="Previous tab"
+              icon={<ChevronLeft />}
+            />
+            <IconButton
               onClick={() => activateAdjacentTab("next")}
-              className="grid h-8 w-8 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
-              title="Next tab"
-            >
-              <ChevronRight className="h-3.5 w-3.5" />
-            </button>
+              aria-label="Next tab"
+              icon={<ChevronRight />}
+            />
           </>
         )}
       </div>
@@ -135,7 +129,7 @@ export function TabBar() {
                     className={cn(
                       "group flex h-8 shrink-0 cursor-grab items-center gap-2 rounded-md border px-2.5 text-xs transition active:cursor-grabbing",
                       active
-                        ? "border-border bg-[var(--surface-elevated)] text-foreground shadow-sm"
+                        ? "border-border bg-surface-elevated text-foreground shadow-sm"
                         : "border-transparent text-muted-foreground hover:bg-accent/60",
                       draggedTabId === tab.id && "opacity-50",
                       dragOverTabId === tab.id && "ring-1 ring-primary/40",
@@ -153,9 +147,13 @@ export function TabBar() {
                         closeTab(tab.id);
                       }}
                       aria-label={`Close ${req.name || "Untitled"}`}
-                      className="grid h-4 w-4 place-items-center rounded text-muted-foreground opacity-0 hover:bg-foreground/10 hover:text-foreground group-hover:opacity-100"
+                      className={cn(
+                        buttonVariants({ variant: "ghost", size: "icon-xs" }),
+                        "-mr-1 h-5 w-5 opacity-0 focus-visible:opacity-100 group-hover:opacity-100",
+                        active && "opacity-60",
+                      )}
                     >
-                      <X className="h-3 w-3" />
+                      <X />
                     </button>
                   </div>
                 </ContextMenuTrigger>
@@ -180,33 +178,28 @@ export function TabBar() {
               </ContextMenu>
             );
           })}
-          <button
+          <IconButton
             onClick={() => createRequest(activeCollectionId, activeFolderId)}
-            className="grid h-8 w-8 shrink-0 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+            aria-label="New tab"
             title="New tab (⌘T)"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
+            icon={<Plus />}
+          />
         </div>
         {tabs.length > 1 && (
-          <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-[var(--surface)] to-transparent" />
+          <div className="pointer-events-none absolute inset-y-0 right-0 w-6 bg-gradient-to-l from-surface to-transparent" />
         )}
       </div>
       <div className="ml-2 flex items-center gap-1.5">
-        <button
-          type="button"
+        <Button
+          variant={collapsed ? "ghost" : "outline"}
+          size="sm"
           onClick={toggleCollapsed}
-          className={cn(
-            "inline-flex h-8 items-center gap-2 rounded-xl border px-2.5 text-2xs font-medium shadow-sm transition",
-            collapsed
-              ? "border-transparent text-muted-foreground hover:bg-accent hover:text-foreground"
-              : "border-border bg-[var(--surface-elevated)] text-foreground",
-          )}
+          aria-pressed={!collapsed}
           title="Toggle code snippets (⌘⇧C)"
         >
-          <Code2 className="h-3.5 w-3.5" />
+          <Code2 />
           <span className="hidden sm:inline">{collapsed ? "Show snippets" : selectedLanguage}</span>
-        </button>
+        </Button>
       </div>
     </div>
   );
