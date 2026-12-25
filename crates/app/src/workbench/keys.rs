@@ -25,6 +25,7 @@ actions!(
         OpenPalette,
         NewCollection,
         OpenGlobals,
+        OpenSettings,
     ]
 );
 
@@ -45,7 +46,12 @@ const GROUPS: &[(&str, &[Entry])] = &[
     ),
     (
         "Navigation",
-        &[(&OpenPalette, "Command palette"), (&OpenHistory, "History"), (&NewEnvironment, "New environment")],
+        &[
+            (&OpenPalette, "Command palette"),
+            (&OpenHistory, "History"),
+            (&NewEnvironment, "New environment"),
+            (&OpenSettings, "Settings"),
+        ],
     ),
     (
         "Import and export",
@@ -94,6 +100,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-alt-e", ExportWorkspace),
         bind!("secondary-/", ShowShortcuts),
         bind!("secondary-k", OpenPalette),
+        bind!("secondary-,", OpenSettings),
         bind!("secondary-p", OpenPalette),
     ];
     cx.bind_keys(bindings);
@@ -124,6 +131,7 @@ impl Workbench {
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| show_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.show_palette(window, cx)))
             .on_action(cx.listener(|this, _: &NewCollection, window, cx| this.new_collection(window, cx)))
+            .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.show_settings(window, cx)))
             .on_action(cx.listener(|this, _: &OpenGlobals, window, cx| this.open(Main::Globals, window, cx)))
     }
 

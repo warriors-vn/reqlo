@@ -4,6 +4,7 @@
 pub mod keys;
 mod palette;
 mod run;
+mod settings;
 mod tabs;
 
 use std::collections::{HashMap, HashSet};
@@ -78,6 +79,7 @@ pub struct Workbench {
     /// Holds focus when no field does, so shortcuts still reach the
     /// workbench.
     focus: FocusHandle,
+    appearance: settings::Appearance,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
     /// A Get New Access Token in progress, and the auth form showing it.
@@ -175,6 +177,7 @@ impl Workbench {
             last_run_target: None,
             tabs: Vec::new(),
             focus: cx.focus_handle(),
+            appearance: settings::Appearance::System,
             in_flight: None,
             token_job: None,
             responses: HashMap::new(),
@@ -190,6 +193,9 @@ impl Workbench {
         };
         let request_auth = this.editor.read(cx).auth_editor();
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
+        this.appearance = settings::Appearance::load(&this.store);
+        this.appearance.apply(window, cx);
+        this._subscriptions.push(cx.observe_window_appearance(window, Self::on_system_appearance));
         this.refresh_env_select(window, cx);
         this.restore_runner_options(window, cx);
         this.restore_tabs();
@@ -1891,6 +1897,14 @@ impl Workbench {
                             .on_click(cx.listener(|this, _, window, cx| this.add_environment(window, cx))),
                     )
                     .child(div().flex_1())
+                    .child(
+                        Button::new("open-settings")
+                            .ghost()
+                            .xsmall()
+                            .icon(IconName::Settings)
+                            .tooltip("Settings")
+                            .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
+                    )
                     .child(
                         Button::new("show-shortcuts")
                             .ghost()
