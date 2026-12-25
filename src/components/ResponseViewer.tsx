@@ -3,6 +3,8 @@ import { toast } from "sonner";
 import { copyTextToClipboard } from "@/features/code-snippets/utils/clipboard";
 import { Check, Copy, Download, ExternalLink, Save, Search } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { buttonVariants } from "@/components/ui/button-variants";
+import { Callout } from "@/components/ui/surface";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useStore } from "@/stores/useStore";
@@ -100,7 +102,7 @@ export function ResponseViewer({
           <div
             role="status"
             aria-live="polite"
-            className="flex items-center gap-2 border-b border-border bg-[var(--surface)] px-4 py-2 text-2xs text-muted-foreground"
+            className="flex items-center gap-2 border-b border-border bg-surface px-4 py-2 text-2xs text-muted-foreground"
           >
             <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
             Streaming… {live.totalLength.toLocaleString()} characters so far
@@ -145,7 +147,7 @@ export function ResponseViewer({
         <div className="text-xs font-medium text-foreground/70">No response yet</div>
         <div className="text-2xs text-muted-foreground">
           Press{" "}
-          <kbd className="rounded border border-border bg-[var(--surface)] px-1 font-mono">⌘ ↵</kbd>{" "}
+          <kbd className="rounded border border-border bg-surface px-1 font-mono text-3xs">⌘ ↵</kbd>{" "}
           to send
         </div>
       </div>
@@ -155,10 +157,10 @@ export function ResponseViewer({
   const statusColor = result.error
     ? "text-destructive"
     : result.status && result.status >= 200 && result.status < 300
-      ? "text-[var(--status-success)]"
+      ? "text-status-success"
       : result.status && result.status >= 400
         ? "text-destructive"
-        : "text-[var(--status-warn)]";
+        : "text-status-warn";
   const headerCount = Object.keys(result.headers).length;
   const copyValue =
     tab === "headers"
@@ -225,7 +227,7 @@ export function ResponseViewer({
         <div
           role="status"
           aria-live="polite"
-          className="flex items-center gap-2 border-b border-border bg-[var(--surface)] px-4 py-1.5 text-2xs text-muted-foreground"
+          className="flex items-center gap-2 border-b border-border bg-surface px-4 py-1.5 text-2xs text-muted-foreground"
         >
           <div className="h-1.5 w-1.5 animate-pulse rounded-full bg-primary" />
           Sending…
@@ -236,7 +238,7 @@ export function ResponseViewer({
         onValueChange={(value) => setTab(value as PrimaryTab)}
         className="flex h-full min-h-0 flex-1 flex-col"
       >
-        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-[var(--surface)] px-4 py-3 text-2xs">
+        <div className="flex flex-wrap items-center gap-3 border-b border-border bg-surface px-4 py-3 text-2xs">
           <div className="flex flex-wrap items-center gap-2">
             <MetaPill
               label="Status"
@@ -250,7 +252,7 @@ export function ResponseViewer({
               value={result.contentType || formatResponseKindLabel(result.responseKind)}
             />
             {result.mocked && (
-              <span className="inline-flex items-center rounded-full border border-[var(--status-warn)]/40 bg-[var(--status-warn)]/10 px-2.5 py-1 font-semibold uppercase tracking-wide text-[var(--status-warn)]">
+              <span className="inline-flex h-7 items-center rounded-full border border-status-warn/40 bg-status-warn/10 px-2.5 font-semibold uppercase tracking-wide text-status-warn">
                 Mocked
               </span>
             )}
@@ -258,7 +260,7 @@ export function ResponseViewer({
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
             {result.fileName && (
-              <span className="rounded-full border border-border/80 bg-background/60 px-2.5 py-1 font-mono text-3xs text-muted-foreground">
+              <span className="inline-flex h-7 items-center rounded-full border border-border/70 bg-background/60 px-2.5 font-mono text-3xs text-muted-foreground">
                 {result.fileName}
               </span>
             )}
@@ -275,13 +277,11 @@ export function ResponseViewer({
               type="button"
               disabled={!canSearch}
               onClick={() => search.setOpen((o) => !o)}
-              className={cn(
-                "grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40",
-                search.open && "bg-accent text-foreground",
-              )}
+              aria-pressed={search.open}
+              className={buttonVariants({ variant: "toggle", size: "icon" })}
               title={canSearch ? "Find in response (⌘F)" : "Nothing to search in this view"}
             >
-              <Search className="h-3.5 w-3.5" />
+              <Search />
             </button>
             <button
               type="button"
@@ -292,56 +292,52 @@ export function ResponseViewer({
                 setCopied(true);
                 setTimeout(() => setCopied(false), 1200);
               }}
-              className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
               title={copyValue ? "Copy current view" : "Nothing to copy in this view"}
             >
-              {copied ? (
-                <Check className="h-3.5 w-3.5 text-[var(--status-success)]" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" />
-              )}
+              {copied ? <Check className="text-status-success" /> : <Copy />}
             </button>
             <button
               type="button"
               onClick={() => downloadResponse(result)}
-              className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
               title="Download response"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download />
             </button>
             <button
               type="button"
               disabled={!mockEligibility.ok}
               onClick={saveAsMock}
-              className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+              className={buttonVariants({ variant: "ghost", size: "icon" })}
               title={
                 mockEligibility.ok
                   ? "Save this response as the request's mock"
                   : mockEligibility.reason
               }
             >
-              <Save className="h-3.5 w-3.5" />
+              <Save />
             </button>
             {(result.responseKind === "image" || result.responseKind === "pdf") && previewUrl && (
               <button
                 type="button"
                 onClick={() => window.open(previewUrl, "_blank", "noopener,noreferrer")}
-                className="grid h-8 w-8 place-items-center rounded-xl text-muted-foreground transition hover:bg-accent hover:text-foreground"
+                className={buttonVariants({ variant: "ghost", size: "icon" })}
                 title="Open preview in a new tab"
               >
-                <ExternalLink className="h-3.5 w-3.5" />
+                <ExternalLink />
               </button>
             )}
           </div>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col bg-[var(--surface-elevated)]">
+        <div className="flex min-h-0 flex-1 flex-col bg-surface-elevated">
           <TabsContent value="body" className="mt-0 flex min-h-0 flex-1 flex-col">
             {result.error ? (
               <div className="p-4">
-                <div className="rounded-xl border border-destructive/30 bg-destructive/5 p-4 text-sm text-destructive">
+                <Callout tone="destructive" className="text-xs">
                   {result.error}
-                </div>
+                </Callout>
               </div>
             ) : (
               <>
@@ -363,7 +359,7 @@ export function ResponseViewer({
                   ) : (
                     <ScrollArea className="h-full">
                       {renderableBody.truncated && (
-                        <div className="border-b border-border/70 bg-[var(--status-warn)]/10 px-4 py-2 text-2xs text-muted-foreground">
+                        <div className="border-b border-border/70 bg-status-warn/10 px-4 py-2 text-2xs text-muted-foreground">
                           Showing the first {MAX_RESPONSE_RENDER_LENGTH.toLocaleString()} of{" "}
                           {renderableBody.totalLength.toLocaleString()} characters — download the
                           response to see the rest.

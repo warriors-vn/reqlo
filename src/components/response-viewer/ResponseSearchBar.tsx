@@ -1,3 +1,4 @@
+import { buttonVariants } from "@/components/ui/button-variants";
 import { useEffect, useRef } from "react";
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 
@@ -25,7 +26,7 @@ export function ResponseSearchBar({
   }, []);
 
   return (
-    <div className="flex items-center gap-1.5 border-b border-border bg-[var(--surface)] px-3 py-1.5">
+    <div className="flex items-center gap-1.5 border-b border-border bg-surface px-3 py-1.5">
       <Search className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
       <input
         ref={inputRef}
@@ -44,7 +45,7 @@ export function ResponseSearchBar({
         }}
         placeholder="Find in response"
         aria-label="Find in response"
-        className="min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/70"
+        className="h-7 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground/70"
       />
       <span className="min-w-[42px] shrink-0 text-right font-mono text-3xs text-muted-foreground">
         {matchCount ? `${activeIndex + 1}/${matchCount}` : "0/0"}
@@ -53,27 +54,27 @@ export function ResponseSearchBar({
         type="button"
         onClick={onPrev}
         disabled={!matchCount}
-        className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
         title="Previous match (Shift+Enter)"
       >
-        <ChevronUp className="h-3.5 w-3.5" />
+        <ChevronUp />
       </button>
       <button
         type="button"
         onClick={onNext}
         disabled={!matchCount}
-        className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground disabled:cursor-not-allowed disabled:opacity-40"
+        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
         title="Next match (Enter)"
       >
-        <ChevronDown className="h-3.5 w-3.5" />
+        <ChevronDown />
       </button>
       <button
         type="button"
         onClick={onClose}
-        className="grid h-6 w-6 shrink-0 place-items-center rounded-md text-muted-foreground transition hover:bg-accent hover:text-foreground"
+        className={buttonVariants({ variant: "ghost", size: "icon-sm" })}
         title="Close (Esc)"
       >
-        <X className="h-3.5 w-3.5" />
+        <X />
       </button>
     </div>
   );

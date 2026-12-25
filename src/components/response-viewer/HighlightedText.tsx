@@ -39,9 +39,7 @@ export function HighlightedText({
         ref={isActive ? activeRef : undefined}
         className={cn(
           "rounded-sm",
-          isActive
-            ? "bg-primary/60 text-primary-foreground"
-            : "bg-[var(--status-warn)]/40 text-foreground",
+          isActive ? "bg-primary/60 text-primary-foreground" : "bg-status-warn/40 text-foreground",
         )}
       >
         {text.slice(idx, idx + q.length)}

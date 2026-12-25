@@ -1,3 +1,4 @@
+import { EmptyState } from "@/components/ui/surface";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatBytes, formatResponseKindLabel, type ExecutionResult } from "@/services/execution";
 import { MAX_RESPONSE_RENDER_LENGTH } from "@/lib/response-body-view";
@@ -39,7 +40,7 @@ export function ResponsePreview({
           <img
             src={previewUrl}
             alt="Response preview"
-            className="max-h-[70vh] max-w-full rounded-xl border border-border/70 bg-background shadow-sm"
+            className="max-h-[70vh] max-w-full rounded-lg border border-border/70 bg-background shadow-sm"
           />
         </div>
       </ScrollArea>
@@ -68,13 +69,12 @@ function PreviewUnavailable({
 }) {
   return (
     <div className="grid h-full min-h-[260px] place-items-center p-6">
-      <div className="max-w-md rounded-xl border border-dashed border-border bg-background/70 px-5 py-6 text-center">
-        <div className="text-sm font-semibold tracking-tight">Preview unavailable</div>
-        <p className="mt-2 text-sm leading-6 text-muted-foreground">{message}</p>
-        <div className="mt-3 text-2xs font-mono text-muted-foreground">
+      <EmptyState title="Preview unavailable" className="max-w-md px-5 py-6">
+        <p>{message}</p>
+        <div className="font-mono text-3xs">
           {formatResponseKindLabel(result.responseKind)} · {formatBytes(result.sizeBytes)}
         </div>
-      </div>
+      </EmptyState>
     </div>
   );
 }
