@@ -31,6 +31,7 @@ fn main() {
 
     gpui_kit::application().with_assets(gpui_kit::assets::Assets).run(move |cx| {
         gpui_kit::init(cx);
+        workbench::keys::init(cx);
         #[cfg(feature = "driver")]
         files::drop_keys::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);

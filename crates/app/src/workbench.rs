@@ -1,6 +1,7 @@
 //! The main window: the collection tree on the left, the open request and its
 //! response on the right.
 
+pub mod keys;
 mod run;
 mod tabs;
 
@@ -73,6 +74,9 @@ pub struct Workbench {
     last_run_target: Option<Main>,
     /// The requests open as tabs, in order.
     tabs: Vec<String>,
+    /// Holds focus when no field does, so shortcuts still reach the
+    /// workbench.
+    focus: FocusHandle,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
     /// A Get New Access Token in progress, and the auth form showing it.
@@ -169,6 +173,7 @@ impl Workbench {
             run_flight: None,
             last_run_target: None,
             tabs: Vec::new(),
+            focus: cx.focus_handle(),
             in_flight: None,
             token_job: None,
             responses: HashMap::new(),
@@ -188,6 +193,7 @@ impl Workbench {
         this.restore_runner_options(window, cx);
         this.restore_tabs();
         this.prune_tabs();
+        this.focus.focus(window, cx);
         if let Some(id) = this.store.setting("openRequest").ok().flatten()
             && this.data.requests.iter().any(|r| r.id == id)
         {
@@ -1882,6 +1888,15 @@ impl Workbench {
                             .xsmall()
                             .label("+ Environment")
                             .on_click(cx.listener(|this, _, window, cx| this.add_environment(window, cx))),
+                    )
+                    .child(div().flex_1())
+                    .child(
+                        Button::new("show-shortcuts")
+                            .ghost()
+                            .xsmall()
+                            .label("?")
+                            .tooltip("Keyboard shortcuts")
+                            .on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ShowShortcuts), cx)),
                     ),
             )
             .into_any_element()
@@ -2195,8 +2210,9 @@ impl Render for Workbench {
         };
         let tabs = self.render_tabs(cx);
         let main = v_flex().size_full().children(tabs).child(div().flex_1().min_h_0().child(main));
+        let root = self.on_actions(div().track_focus(&self.focus), cx);
         let theme = cx.theme();
-        div().size_full().bg(theme.background).text_color(theme.foreground).child(
+        root.size_full().bg(theme.background).text_color(theme.foreground).child(
             h_resizable("workbench")
                 .child(resizable_panel().size(px(280.)).size_range(px(200.)..px(480.)).child(sidebar))
                 .child(resizable_panel().child(main)),

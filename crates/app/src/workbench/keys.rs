@@ -1,0 +1,147 @@
+//! Keyboard shortcuts: the workbench's actions, their bindings, and the
+//! dialog that lists them. `secondary` is Cmd on macOS and Ctrl elsewhere.
+
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, kbd::Kbd, v_flex};
+use gpui_kit::{prelude::*, *};
+
+use super::{Main, Workbench};
+
+pub const CONTEXT: &str = "Workbench";
+
+actions!(
+    reqlo,
+    [
+        NewRequest,
+        SendRequest,
+        CloseTab,
+        NextTab,
+        PreviousTab,
+        OpenHistory,
+        NewEnvironment,
+        ImportCurl,
+        ImportFile,
+        ExportWorkspace,
+        ShowShortcuts,
+    ]
+);
+
+/// An action and what the shortcuts dialog calls it.
+type Entry = (&'static dyn Action, &'static str);
+
+/// What the shortcuts dialog lists, in groups.
+const GROUPS: &[(&str, &[Entry])] = &[
+    (
+        "Requests",
+        &[
+            (&NewRequest, "New request"),
+            (&SendRequest, "Send the open request"),
+            (&CloseTab, "Close the tab"),
+            (&NextTab, "Next tab"),
+            (&PreviousTab, "Previous tab"),
+        ],
+    ),
+    ("Navigation", &[(&OpenHistory, "History"), (&NewEnvironment, "New environment")]),
+    (
+        "Import and export",
+        &[
+            (&ImportCurl, "Import a cURL command"),
+            (&ImportFile, "Import a file"),
+            (&ExportWorkspace, "Export the workspace"),
+        ],
+    ),
+    ("Help", &[(&ShowShortcuts, "Keyboard shortcuts")]),
+];
+
+pub fn init(cx: &mut App) {
+    let context = KeyBindingContextPredicate::parse(CONTEXT).ok().map(std::rc::Rc::new);
+    macro_rules! bind {
+        ($keys:expr, $action:expr) => {
+            KeyBinding::load($keys, Box::new($action), context.clone(), false, None, cx).expect("a valid key binding")
+        };
+    }
+    let bindings = [
+        bind!("secondary-t", NewRequest),
+        bind!("secondary-enter", SendRequest),
+        bind!("secondary-w", CloseTab),
+        bind!("secondary-alt-right", NextTab),
+        bind!("ctrl-tab", NextTab),
+        bind!("secondary-alt-left", PreviousTab),
+        bind!("ctrl-shift-tab", PreviousTab),
+        bind!("secondary-shift-h", OpenHistory),
+        bind!("secondary-shift-n", NewEnvironment),
+        bind!("secondary-shift-i", ImportCurl),
+        bind!("secondary-shift-o", ImportFile),
+        bind!("secondary-alt-e", ExportWorkspace),
+        bind!("secondary-/", ShowShortcuts),
+    ];
+    cx.bind_keys(bindings);
+}
+
+impl Workbench {
+    /// Hooks the actions up to the workbench's root element.
+    pub(super) fn on_actions(&self, el: Div, cx: &mut Context<Self>) -> Div {
+        el.key_context(CONTEXT)
+            .on_action(cx.listener(|this, _: &NewRequest, window, cx| this.new_request(None, None, window, cx)))
+            .on_action(cx.listener(|this, _: &SendRequest, window, cx| {
+                if matches!(this.main, Main::Request(_)) {
+                    this.send(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
+                if let Main::Request(id) = this.main.clone() {
+                    this.close_tab(&id, window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
+            .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenHistory, window, cx| this.open(Main::History, window, cx)))
+            .on_action(cx.listener(|this, _: &NewEnvironment, window, cx| this.add_environment(window, cx)))
+            .on_action(cx.listener(|this, _: &ImportCurl, window, cx| this.open_curl_import(window, cx)))
+            .on_action(cx.listener(|this, _: &ImportFile, window, cx| this.import(window, cx)))
+            .on_action(cx.listener(|this, _: &ExportWorkspace, window, cx| this.export(window, cx)))
+            .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| show_shortcuts(window, cx)))
+    }
+
+    /// Moves to the tab `by` places along, wrapping around; from anything
+    /// that isn't a tab, to the first or last.
+    fn step_tab(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        let n = self.tabs.len() as isize;
+        if n == 0 {
+            return;
+        }
+        let current = match &self.main {
+            Main::Request(id) => self.tabs.iter().position(|t| t == id).map(|i| i as isize),
+            _ => None,
+        };
+        let next = match current {
+            Some(i) => (i + by).rem_euclid(n),
+            None if by > 0 => 0,
+            None => n - 1,
+        };
+        let id = self.tabs[next as usize].clone();
+        self.open(Main::Request(id), window, cx);
+    }
+}
+
+fn show_shortcuts(window: &mut Window, cx: &mut App) {
+    window.open_dialog(cx, |dialog, window, cx| {
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        dialog.title("Keyboard shortcuts").w(px(480.)).child(v_flex().gap_4().children(GROUPS.iter().map(
+            |(group, items)| {
+                v_flex().gap_1().child(div().text_xs().text_color(muted).child(*group)).children(items.iter().map(
+                    |(action, title)| {
+                        h_flex()
+                            .justify_between()
+                            .py_1()
+                            .border_b_1()
+                            .border_color(border)
+                            .text_sm()
+                            .child(*title)
+                            .children(Kbd::binding_for_action(*action, Some(CONTEXT), window))
+                    },
+                ))
+            },
+        )))
+    });
+}
