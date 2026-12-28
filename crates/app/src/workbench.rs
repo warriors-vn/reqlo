@@ -243,6 +243,10 @@ impl Workbench {
         this.restore_tabs();
         this.prune_tabs();
         this.focus.focus(window, cx);
+        // When the focused control goes away (a file picker's button replaced by
+        // the file it chose, a closed menu), focus comes back here so the
+        // shortcuts keep working.
+        this._subscriptions.push(cx.on_focus_lost(window, |this, window, cx| this.focus.focus(window, cx)));
         if let Some(id) = this.store.setting("openRequest").ok().flatten()
             && this.data.requests.iter().any(|r| r.id == id)
         {

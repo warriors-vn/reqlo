@@ -147,6 +147,11 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-e", SwitchEnvironment),
     ];
     cx.bind_keys(bindings);
+    // A focused dropdown (the method, the body type) binds the same keys to
+    // its own confirm, and the deeper binding wins: send from there too.
+    let in_select = KeyBindingContextPredicate::parse(&format!("{CONTEXT} > Select")).ok().map(std::rc::Rc::new);
+    cx.bind_keys([KeyBinding::load("secondary-enter", Box::new(SendRequest), in_select, false, None, cx)
+        .expect("a valid key binding")]);
 }
 
 impl Workbench {

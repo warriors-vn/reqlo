@@ -311,6 +311,7 @@ impl Render for KvEditor {
                                     .xsmall()
                                     .icon(IconName::Close)
                                     .tooltip("Remove")
+                                    .tab_stop(false)
                                     .on_click(cx.listener(move |this, _, window, cx| this.remove(ix, window, cx))),
                             )
                         }))

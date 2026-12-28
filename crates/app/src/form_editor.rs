@@ -288,6 +288,8 @@ impl Render for FormEditor {
                             Button::new(("form-kind", ix))
                                 .ghost()
                                 .xsmall()
+                                // Tab goes from the key straight to the value, as in the other tables.
+                                .tab_stop(false)
                                 .label(match row.kind {
                                     FormDataKind::Text => "Text",
                                     FormDataKind::File => "File",
@@ -309,6 +311,7 @@ impl Render for FormEditor {
                                 .xsmall()
                                 .icon(IconName::Close)
                                 .tooltip("Remove")
+                                .tab_stop(false)
                                 .on_click(cx.listener(move |this, _, window, cx| this.remove(&id, window, cx))),
                         )
                     }))
