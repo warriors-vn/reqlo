@@ -13,7 +13,49 @@ use gpui_kit::{prelude::*, *};
 use super::{Main, Workbench};
 use crate::theme::request_badge;
 
+/// A tab on the move; also draws itself under the pointer.
+#[derive(Clone)]
+pub(super) struct TabDrag {
+    id: String,
+    /// Where the tab was when the drag began: a drop on a tab to its right
+    /// lands after that tab, one to its left before it.
+    from: usize,
+    name: SharedString,
+    grab: Point<Pixels>,
+}
+
+impl Render for TabDrag {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let theme = cx.theme();
+        let label = h_flex()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .text_color(theme.popover_foreground)
+            .text_sm()
+            .shadow_md()
+            .opacity(0.9)
+            .child(self.name.clone());
+        div().pl(self.grab.x + px(12.)).pt(self.grab.y + px(8.)).child(label)
+    }
+}
+
 impl Workbench {
+    /// Moves the tab to `to`, the place it takes among the tabs.
+    fn move_tab(&mut self, id: &str, to: usize, cx: &mut Context<Self>) {
+        let Some(from) = self.tabs.iter().position(|t| t == id) else { return };
+        let to = to.min(self.tabs.len() - 1);
+        if from != to {
+            let tab = self.tabs.remove(from);
+            self.tabs.insert(to, tab);
+            self.save_tabs();
+            cx.notify();
+        }
+    }
+
     fn tabs_setting(&self) -> String {
         format!("openTabs:{}", self.data.workspace.id)
     }
@@ -86,6 +128,7 @@ impl Workbench {
         let (border, primary) = (theme.border, theme.primary);
         let (bar, tab_bg, active_bg) = (theme.tab_bar, theme.tab, theme.tab_active);
         let (fg, active_fg) = (theme.tab_foreground, theme.tab_active_foreground);
+        let drop_bg = theme.drop_target;
         let tabs = self.tabs.iter().enumerate().filter_map(|(ix, id)| {
             let request = self.request(id)?;
             let active = self.main == Main::Request(id.clone());
@@ -94,6 +137,7 @@ impl Workbench {
             let sending = self.in_flight.as_ref().is_some_and(|(rid, _)| rid == id);
             let (open_id, close_id, middle_id) = (id.clone(), id.clone(), id.clone());
             let (this, menu_id, last) = (cx.entity().downgrade(), id.clone(), ix + 1 == self.tabs.len());
+            let drag = TabDrag { id: id.clone(), from: ix, name: name.clone().into(), grab: Point::default() };
             Some(
                 h_flex()
                     .id(("tab", ix))
@@ -132,6 +176,9 @@ impl Workbench {
                     // The active tab's underline.
                     .child(div().absolute().left_0().right_0().bottom_0().h(px(2.)).when(active, |d| d.bg(primary)))
                     .relative()
+                    .on_drag(drag, |d, grab, _, cx| cx.new(|_| TabDrag { grab, ..d.clone() }))
+                    .drag_over::<TabDrag>(move |style, d, _, _| if d.from == ix { style } else { style.bg(drop_bg) })
+                    .on_drop(cx.listener(move |this, d: &TabDrag, _, cx| this.move_tab(&d.id, ix, cx)))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if this.main != Main::Request(open_id.clone()) {
                             this.open(Main::Request(open_id.clone()), window, cx);
@@ -174,6 +221,16 @@ impl Workbench {
                 .border_b_1()
                 .border_color(border)
                 .children(tabs)
+                // The bar past the last tab: a drop there moves a tab to the end.
+                .child(
+                    div()
+                        .id("tabs-end")
+                        .flex_1()
+                        .min_w(px(24.))
+                        .h_full()
+                        .drag_over::<TabDrag>(move |style, _, _, _| style.bg(drop_bg))
+                        .on_drop(cx.listener(|this, d: &TabDrag, _, cx| this.move_tab(&d.id, usize::MAX, cx))),
+                )
                 .into_any_element(),
         )
     }
