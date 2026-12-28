@@ -108,7 +108,8 @@ jobs:
       matrix:
         include:
           - { arch: arm64, target: aarch64-apple-darwin, runner: macos-latest }
-          - { arch: x64, target: x86_64-apple-darwin, runner: macos-13 }
+          # Intel runners are retired: the x64 build cross-compiles on Apple silicon.
+          - { arch: x64, target: x86_64-apple-darwin, runner: macos-latest }
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v7
@@ -180,7 +181,22 @@ jobs:
         with:
           subject-path: dist/*
 
-      - name: Release notes
+      # The version's CHANGELOG.md section when it has one, else notes
+      # generated from the commits.
+      - name: Release notes from the changelog
+        id: changelog
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '
+            $0 ~ "^## \\[" v "\\]" { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > RELEASE_NOTES.md
+          if [[ -s RELEASE_NOTES.md ]]; then echo "found=true" >> "$GITHUB_OUTPUT"; fi
+          cat RELEASE_NOTES.md
+
+      - name: Release notes from the commits
+        if: steps.changelog.outputs.found != 'true'
         uses: orhun/git-cliff-action@v4
         with:
           config: cliff.toml
