@@ -73,7 +73,7 @@ impl Render for CodeView {
                         TabBar::new("code-langs")
                             .small()
                             .selected_index(selected)
-                            .children(Lang::ALL.map(|l| Tab::new().label(l.label())))
+                            .children(Lang::ALL.map(|l| Tab::new().label(l.short_label())))
                             .on_click(cx.listener(|this, ix: &usize, window, cx| {
                                 this.show(Lang::ALL[*ix], window, cx);
                             })),

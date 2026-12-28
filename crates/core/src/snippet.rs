@@ -1,6 +1,5 @@
-//! Code that sends a request the way Reqlo would: a cURL command, a
-//! JavaScript `fetch` call or a Python `requests` call, with variables
-//! filled in and auth applied.
+//! Code that sends a request the way Reqlo would, in the languages and
+//! clients people reach for most, with variables filled in and auth applied.
 
 use crate::model::{BodyType, FormDataKind, HttpMethod, StoredFile};
 use crate::resolve::{Parts, graphql_payload};
@@ -10,17 +9,45 @@ pub enum Lang {
     #[default]
     Curl,
     Fetch,
+    Axios,
     Python,
+    Go,
+    Rust,
+    Java,
+    CSharp,
+    Php,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 3] = [Self::Curl, Self::Fetch, Self::Python];
+    pub const ALL: [Lang; 9] =
+        [Self::Curl, Self::Fetch, Self::Axios, Self::Python, Self::Go, Self::Rust, Self::Java, Self::CSharp, Self::Php];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Curl => "cURL",
             Self::Fetch => "JavaScript (fetch)",
+            Self::Axios => "JavaScript (Axios)",
             Self::Python => "Python (requests)",
+            Self::Go => "Go (net/http)",
+            Self::Rust => "Rust (reqwest)",
+            Self::Java => "Java (OkHttp)",
+            Self::CSharp => "C# (HttpClient)",
+            Self::Php => "PHP (cURL)",
+        }
+    }
+
+    /// A name short enough for a tab.
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Curl => "cURL",
+            Self::Fetch => "fetch",
+            Self::Axios => "Axios",
+            Self::Python => "Python",
+            Self::Go => "Go",
+            Self::Rust => "Rust",
+            Self::Java => "Java",
+            Self::CSharp => "C#",
+            Self::Php => "PHP",
         }
     }
 
@@ -28,8 +55,13 @@ impl Lang {
     pub fn highlight(self) -> &'static str {
         match self {
             Self::Curl => "bash",
-            Self::Fetch => "javascript",
+            Self::Fetch | Self::Axios => "javascript",
             Self::Python => "python",
+            Self::Go => "go",
+            Self::Rust => "rust",
+            Self::Java => "java",
+            Self::CSharp => "csharp",
+            Self::Php => "php",
         }
     }
 }
@@ -153,7 +185,13 @@ pub fn generate(lang: Lang, parts: &Parts) -> String {
     match lang {
         Lang::Curl => curl(&request),
         Lang::Fetch => fetch(&request),
+        Lang::Axios => axios(&request),
         Lang::Python => python(&request),
+        Lang::Go => go(&request),
+        Lang::Rust => rust(&request),
+        Lang::Java => java(&request),
+        Lang::CSharp => csharp(&request),
+        Lang::Php => php(&request),
     }
 }
 
@@ -335,6 +373,440 @@ fn python(r: &Request) -> String {
     out
 }
 
+/// The request's Content-Type, if it sets one.
+fn content_type(r: &Request) -> Option<&str> {
+    r.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")).map(|(_, v)| v.as_str())
+}
+
+fn axios(r: &Request) -> String {
+    let mut imports = Vec::new();
+    let mut pre = Vec::new();
+    let mut config =
+        vec![format!("method: {}", lit(&r.method.as_str().to_lowercase())), format!("url: {}", lit(&r.url))];
+    if !r.headers.is_empty() {
+        let lines: Vec<_> = r.headers.iter().map(|(k, v)| format!("    {}: {},", lit(k), lit(v))).collect();
+        config.push(format!("headers: {{\n{}\n  }}", lines.join("\n")));
+    }
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => config.push(match as_json(r, text) {
+            Some(json) => format!("data: {}", indent(&json, "  ")),
+            None => format!("data: {}", lit(text)),
+        }),
+        Body::File(source) => {
+            imports.push("import { readFile } from \"node:fs/promises\";");
+            config.push(format!("data: await readFile({})", lit(&source.path)));
+        }
+        Body::Multipart(fields) => {
+            pre.push("const form = new FormData();".to_owned());
+            for (name, part) in fields {
+                pre.push(match part {
+                    Part::Text(value) => format!("form.append({}, {});", lit(name), lit(value)),
+                    Part::File { source, content_type } => {
+                        if !imports.contains(&"import { openAsBlob } from \"node:fs\";") {
+                            imports.push("import { openAsBlob } from \"node:fs\";");
+                        }
+                        let blob = match content_type {
+                            Some(t) => format!("await openAsBlob({}, {{ type: {} }})", lit(&source.path), lit(t)),
+                            None => format!("await openAsBlob({})", lit(&source.path)),
+                        };
+                        format!("form.append({}, {blob}, {});", lit(name), lit(&source.name))
+                    }
+                });
+            }
+            pre.push(String::new());
+            config.push("data: form".into());
+        }
+    }
+    if !r.follow_redirects {
+        config.push("maxRedirects: 0".into());
+    }
+    if r.timeout_ms > 0 {
+        config.push(format!("timeout: {}", r.timeout_ms));
+    }
+    // Like Reqlo: a 4xx or 5xx is a response, not an error.
+    config.push("validateStatus: () => true".into());
+
+    let mut out = String::from("import axios from \"axios\";\n");
+    for line in imports {
+        out.push_str(line);
+        out.push('\n');
+    }
+    out.push('\n');
+    for line in pre {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push_str("const response = await axios({\n");
+    for option in config {
+        out.push_str(&format!("  {option},\n"));
+    }
+    out.push_str("});\n\nconsole.log(response.status, response.data);\n");
+    out
+}
+
+/// Go's check after a call that can fail.
+const GO_CHECK: &str = "\tif err != nil {\n\t\tpanic(err)\n\t}\n";
+
+fn go(r: &Request) -> String {
+    let mut imports = vec!["fmt", "io", "net/http"];
+    let mut setup = String::new();
+    let mut body = "nil".to_owned();
+    let mut after = String::new();
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => {
+            imports.push("strings");
+            body = format!("strings.NewReader({})", lit(text));
+        }
+        Body::File(source) => {
+            imports.push("os");
+            setup.push_str(&format!(
+                "\tfile, err := os.Open({})\n{GO_CHECK}\tdefer file.Close()\n\n",
+                lit(&source.path)
+            ));
+            body = "file".into();
+        }
+        Body::Multipart(fields) => {
+            imports.extend(["bytes", "mime/multipart"]);
+            setup.push_str("\tvar form bytes.Buffer\n\twriter := multipart.NewWriter(&form)\n");
+            for (name, part) in fields {
+                match part {
+                    Part::Text(value) => setup.push_str(&format!(
+                        "\tif err := writer.WriteField({}, {}); err != nil {{\n\t\tpanic(err)\n\t}}\n",
+                        lit(name),
+                        lit(value)
+                    )),
+                    Part::File { source, .. } => {
+                        if !imports.contains(&"os") {
+                            imports.push("os");
+                        }
+                        setup.push_str(&format!(
+                            "\tif part, err := writer.CreateFormFile({}, {}); err != nil {{\n\t\tpanic(err)\n\t}} else if data, err := os.ReadFile({}); err != nil {{\n\t\tpanic(err)\n\t}} else {{\n\t\tpart.Write(data)\n\t}}\n",
+                            lit(name),
+                            lit(&source.name),
+                            lit(&source.path)
+                        ));
+                    }
+                }
+            }
+            setup.push_str("\twriter.Close()\n\n");
+            body = "&form".into();
+            after = "\treq.Header.Set(\"Content-Type\", writer.FormDataContentType())\n".into();
+        }
+    }
+    let mut client = Vec::new();
+    if r.timeout_ms > 0 {
+        imports.push("time");
+        client.push(("Timeout:", format!("{} * time.Millisecond", r.timeout_ms)));
+    }
+    if !r.follow_redirects {
+        client.push((
+            "CheckRedirect:",
+            "func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }".into(),
+        ));
+    }
+    imports.sort();
+
+    let mut out = String::from("package main\n\nimport (\n");
+    for i in imports {
+        out.push_str(&format!("\t{}\n", lit(i)));
+    }
+    out.push_str(")\n\nfunc main() {\n");
+    out.push_str(&setup);
+    out.push_str(&format!(
+        "\treq, err := http.NewRequest({}, {}, {body})\n{GO_CHECK}",
+        lit(r.method.as_str()),
+        lit(&r.url)
+    ));
+    for (k, v) in &r.headers {
+        out.push_str(&format!("\treq.Header.Add({}, {})\n", lit(k), lit(v)));
+    }
+    out.push_str(&after);
+    if client.is_empty() {
+        out.push_str("\n\tclient := &http.Client{}\n");
+    } else {
+        // Aligned as gofmt would.
+        let width = client.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+        out.push_str("\n\tclient := &http.Client{\n");
+        for (k, v) in client {
+            out.push_str(&format!("\t\t{k:width$} {v},\n"));
+        }
+        out.push_str("\t}\n");
+    }
+    out.push_str(&format!("\tresp, err := client.Do(req)\n{GO_CHECK}\tdefer resp.Body.Close()\n\n"));
+    out.push_str(&format!("\tbody, err := io.ReadAll(resp.Body)\n{GO_CHECK}"));
+    out.push_str("\tfmt.Println(resp.Status)\n\tfmt.Println(string(body))\n}\n");
+    out
+}
+
+/// A Rust string literal.
+fn rust_lit(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c if c.is_control() => out.push_str(&format!("\\u{{{:x}}}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+fn rust(r: &Request) -> String {
+    let mut setup = String::new();
+    let mut tail = None;
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => tail = Some(format!(".body({})", rust_lit(text))),
+        Body::File(source) => tail = Some(format!(".body(tokio::fs::read({}).await?)", rust_lit(&source.path))),
+        Body::Multipart(fields) => {
+            setup.push_str("    let form = reqwest::multipart::Form::new()");
+            for (name, part) in fields {
+                match part {
+                    Part::Text(value) => {
+                        setup.push_str(&format!("\n        .text({}, {})", rust_lit(name), rust_lit(value)))
+                    }
+                    Part::File { source, content_type } => {
+                        setup.push_str(&format!(
+                            "\n        .part(\n            {},\n            reqwest::multipart::Part::bytes(tokio::fs::read({}).await?)\n                .file_name({}){},\n        )",
+                            rust_lit(name),
+                            rust_lit(&source.path),
+                            rust_lit(&source.name),
+                            content_type.as_deref().map(|t| format!("\n                .mime_str({})?", rust_lit(t))).unwrap_or_default()
+                        ));
+                    }
+                }
+            }
+            setup.push_str(";\n\n");
+            tail = Some(".multipart(form)".into());
+        }
+    }
+    let mut out = String::new();
+    if r.timeout_ms > 0 {
+        out.push_str("use std::time::Duration;\n\n");
+    }
+    out.push_str("#[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {\n");
+    if r.follow_redirects && r.timeout_ms == 0 {
+        out.push_str("    let client = reqwest::Client::new();\n\n");
+    } else {
+        out.push_str("    let client = reqwest::Client::builder()\n");
+        if !r.follow_redirects {
+            out.push_str("        .redirect(reqwest::redirect::Policy::none())\n");
+        }
+        if r.timeout_ms > 0 {
+            out.push_str(&format!("        .timeout(Duration::from_millis({}))\n", r.timeout_ms));
+        }
+        out.push_str("        .build()?;\n\n");
+    }
+    out.push_str(&setup);
+    out.push_str(&format!(
+        "    let response = client\n        .request(reqwest::Method::{}, {})\n",
+        r.method.as_str(),
+        rust_lit(&r.url)
+    ));
+    for (k, v) in &r.headers {
+        out.push_str(&format!("        .header({}, {})\n", rust_lit(k), rust_lit(v)));
+    }
+    if let Some(tail) = tail {
+        out.push_str(&format!("        {tail}\n"));
+    }
+    out.push_str("        .send()\n        .await?;\n\n");
+    out.push_str(
+        "    println!(\"{}\", response.status());\n    println!(\"{}\", response.text().await?);\n    Ok(())\n}\n",
+    );
+    out
+}
+
+fn java(r: &Request) -> String {
+    let media = |t: Option<&str>| t.map(|t| format!("MediaType.parse({})", lit(t))).unwrap_or_else(|| "null".into());
+    let body = match &r.body {
+        Body::None if matches!(r.method, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch) => {
+            // OkHttp won't send these methods without a body.
+            "RequestBody.create(new byte[0], null)".to_owned()
+        }
+        Body::None => "null".to_owned(),
+        Body::Text(text) => format!("RequestBody.create({}, {})", lit(text), media(content_type(r))),
+        Body::File(source) => {
+            format!("RequestBody.create(new File({}), {})", lit(&source.path), media(content_type(r)))
+        }
+        Body::Multipart(fields) => {
+            let mut b = String::from("new MultipartBody.Builder()\n            .setType(MultipartBody.FORM)");
+            for (name, part) in fields {
+                b.push_str(&match part {
+                    Part::Text(value) => format!("\n            .addFormDataPart({}, {})", lit(name), lit(value)),
+                    Part::File { source, content_type } => format!(
+                        "\n            .addFormDataPart({}, {}, RequestBody.create(new File({}), {}))",
+                        lit(name),
+                        lit(&source.name),
+                        lit(&source.path),
+                        media(content_type.as_deref())
+                    ),
+                });
+            }
+            b.push_str("\n            .build()");
+            b
+        }
+    };
+    let mut out = String::from("import java.io.File;\n");
+    if r.timeout_ms > 0 {
+        out.push_str("import java.util.concurrent.TimeUnit;\n");
+    }
+    out.push_str(
+        "import okhttp3.*;\n\npublic class Main {\n    public static void main(String[] args) throws Exception {\n",
+    );
+    out.push_str("        OkHttpClient client = new OkHttpClient.Builder()\n");
+    if !r.follow_redirects {
+        out.push_str("            .followRedirects(false)\n");
+    }
+    if r.timeout_ms > 0 {
+        out.push_str(&format!("            .callTimeout({}, TimeUnit.MILLISECONDS)\n", r.timeout_ms));
+    }
+    out.push_str("            .build();\n\n");
+    out.push_str(&format!("        RequestBody body = {body};\n"));
+    out.push_str(&format!(
+        "        Request request = new Request.Builder()\n            .url({})\n            .method({}, body)\n",
+        lit(&r.url),
+        lit(r.method.as_str())
+    ));
+    for (k, v) in &r.headers {
+        out.push_str(&format!("            .addHeader({}, {})\n", lit(k), lit(v)));
+    }
+    out.push_str("            .build();\n\n");
+    out.push_str("        try (Response response = client.newCall(request).execute()) {\n");
+    out.push_str("            System.out.println(response.code());\n            System.out.println(response.body().string());\n        }\n    }\n}\n");
+    out
+}
+
+fn csharp(r: &Request) -> String {
+    let mut out = String::new();
+    if r.follow_redirects {
+        out.push_str("var client = new HttpClient();\n");
+    } else {
+        out.push_str("var client = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false });\n");
+    }
+    if r.timeout_ms > 0 {
+        out.push_str(&format!("client.Timeout = TimeSpan.FromMilliseconds({});\n", r.timeout_ms));
+    }
+    out.push_str(&format!(
+        "\nvar request = new HttpRequestMessage(new HttpMethod({}), {});\n",
+        lit(r.method.as_str()),
+        lit(&r.url)
+    ));
+    // Content-Type belongs to the body in .NET, not the request.
+    for (k, v) in r.headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("content-type")) {
+        out.push_str(&format!("request.Headers.TryAddWithoutValidation({}, {});\n", lit(k), lit(v)));
+    }
+    let content = match &r.body {
+        Body::None => None,
+        Body::Text(text) => Some(format!("new StringContent({})", lit(text))),
+        Body::File(source) => {
+            Some(format!("new ByteArrayContent(await File.ReadAllBytesAsync({}))", lit(&source.path)))
+        }
+        Body::Multipart(fields) => {
+            out.push_str("\nvar form = new MultipartFormDataContent();\n");
+            let mut files = 0;
+            for (name, part) in fields {
+                match part {
+                    Part::Text(value) => {
+                        out.push_str(&format!("form.Add(new StringContent({}), {});\n", lit(value), lit(name)))
+                    }
+                    Part::File { source, content_type } => {
+                        files += 1;
+                        let var = format!("file{files}");
+                        out.push_str(&format!(
+                            "var {var} = new ByteArrayContent(await File.ReadAllBytesAsync({}));\n",
+                            lit(&source.path)
+                        ));
+                        if let Some(t) = content_type {
+                            out.push_str(&format!(
+                                "{var}.Headers.TryAddWithoutValidation(\"Content-Type\", {});\n",
+                                lit(t)
+                            ));
+                        }
+                        out.push_str(&format!("form.Add({var}, {}, {});\n", lit(name), lit(&source.name)));
+                    }
+                }
+            }
+            Some("form".into())
+        }
+    };
+    if let Some(content) = content {
+        out.push_str(&format!("request.Content = {content};\n"));
+        if let (Some(t), false) = (content_type(r), matches!(r.body, Body::Multipart(_))) {
+            out.push_str("request.Content.Headers.Remove(\"Content-Type\");\n");
+            out.push_str(&format!("request.Content.Headers.TryAddWithoutValidation(\"Content-Type\", {});\n", lit(t)));
+        }
+    }
+    out.push_str("\nvar response = await client.SendAsync(request);\n");
+    out.push_str("Console.WriteLine((int)response.StatusCode);\nConsole.WriteLine(await response.Content.ReadAsStringAsync());\n");
+    out
+}
+
+/// A single-quoted PHP string.
+fn php_lit(text: &str) -> String {
+    format!("'{}'", text.replace('\\', "\\\\").replace('\'', "\\'"))
+}
+
+fn php(r: &Request) -> String {
+    let mut options = vec![format!("CURLOPT_URL => {}", php_lit(&r.url)), "CURLOPT_RETURNTRANSFER => true".into()];
+    match r.method {
+        HttpMethod::Get => {}
+        HttpMethod::Head => options.push("CURLOPT_NOBODY => true".into()),
+        m => options.push(format!("CURLOPT_CUSTOMREQUEST => {}", php_lit(m.as_str()))),
+    }
+    if r.follow_redirects {
+        options.push("CURLOPT_FOLLOWLOCATION => true".into());
+    }
+    if r.timeout_ms > 0 {
+        options.push(format!("CURLOPT_TIMEOUT_MS => {}", r.timeout_ms));
+    }
+    if !r.headers.is_empty() {
+        let lines: Vec<_> =
+            r.headers.iter().map(|(k, v)| format!("        {},", php_lit(&format!("{k}: {v}")))).collect();
+        options.push(format!("CURLOPT_HTTPHEADER => [\n{}\n    ]", lines.join("\n")));
+    }
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => options.push(format!("CURLOPT_POSTFIELDS => {}", php_lit(text))),
+        Body::File(source) => {
+            options.push(format!("CURLOPT_POSTFIELDS => file_get_contents({})", php_lit(&source.path)))
+        }
+        Body::Multipart(fields) => {
+            // An array is sent as multipart/form-data. A name used twice
+            // keeps only its last value, as PHP arrays do.
+            let lines: Vec<_> = fields
+                .iter()
+                .map(|(name, part)| match part {
+                    Part::Text(value) => format!("        {} => {},", php_lit(name), php_lit(value)),
+                    Part::File { source, content_type } => format!(
+                        "        {} => new CURLFile({}, {}, {}),",
+                        php_lit(name),
+                        php_lit(&source.path),
+                        php_lit(content_type.as_deref().unwrap_or("application/octet-stream")),
+                        php_lit(&source.name)
+                    ),
+                })
+                .collect();
+            options.push(format!("CURLOPT_POSTFIELDS => [\n{}\n    ]", lines.join("\n")));
+        }
+    }
+    let mut out = String::from("<?php\n\n$curl = curl_init();\ncurl_setopt_array($curl, [\n");
+    for option in options {
+        out.push_str(&format!("    {option},\n"));
+    }
+    out.push_str("]);\n\n$response = curl_exec($curl);\nif ($response === false) {\n    throw new RuntimeException(curl_error($curl));\n}\n\n");
+    out.push_str(
+        "echo curl_getinfo($curl, CURLINFO_HTTP_CODE), PHP_EOL;\necho $response, PHP_EOL;\ncurl_close($curl);\n",
+    );
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -411,6 +883,49 @@ response = requests.post(
 print(response.status_code, response.text)
 "#
         );
+    }
+
+    #[test]
+    fn every_language_sends_method_url_headers_and_body() {
+        let p = parts(&json_post());
+        for lang in Lang::ALL {
+            let code = generate(lang, &p);
+            assert!(code.contains("https://api.example.com/users"), "{lang:?}");
+            assert!(code.contains("Bearer t0k"), "{lang:?}");
+            assert!(code.contains("it") && code.contains("X-Note"), "{lang:?}");
+            assert!(code.contains("Ann"), "{lang:?}");
+            assert!(code.to_uppercase().contains("POST"), "{lang:?}");
+        }
+        assert!(generate(Lang::Go, &p).contains("\treq.Header.Add(\"X-Note\", \"it's\")\n"));
+        assert!(generate(Lang::Rust, &p).contains(".body(\"{\\\"name\\\": \\\"Ann\\\"}\")"));
+        assert!(generate(Lang::Php, &p).contains("'X-Note: it\\'s',"));
+        assert!(generate(Lang::Axios, &p).contains("  data: {\n    \"name\": \"Ann\"\n  },\n"));
+        let java = generate(Lang::Java, &p);
+        assert!(
+            java.contains("RequestBody.create(\"{\\\"name\\\": \\\"Ann\\\"}\", MediaType.parse(\"application/json\"))")
+        );
+        // .NET keeps Content-Type on the body.
+        let cs = generate(Lang::CSharp, &p);
+        assert!(!cs.contains("request.Headers.TryAddWithoutValidation(\"Content-Type\""));
+        assert!(
+            cs.contains("request.Content.Headers.TryAddWithoutValidation(\"Content-Type\", \"application/json\");")
+        );
+    }
+
+    #[test]
+    fn redirects_and_timeouts_carry_over() {
+        let mut request = json_post();
+        request.follow_redirects = Some(false);
+        request.timeout_ms = 2500;
+        let p = parts(&request);
+        assert!(generate(Lang::Go, &p).contains("Timeout: 2500 * time.Millisecond"));
+        assert!(generate(Lang::Go, &p).contains("http.ErrUseLastResponse"));
+        assert!(generate(Lang::Rust, &p).contains("Policy::none()"));
+        assert!(generate(Lang::Java, &p).contains(".followRedirects(false)"));
+        assert!(generate(Lang::CSharp, &p).contains("AllowAutoRedirect = false"));
+        assert!(generate(Lang::Axios, &p).contains("maxRedirects: 0"));
+        let php = generate(Lang::Php, &p);
+        assert!(php.contains("CURLOPT_TIMEOUT_MS => 2500") && !php.contains("FOLLOWLOCATION"));
     }
 
     #[test]
