@@ -1247,6 +1247,7 @@ impl Workbench {
         let id = request.id.clone();
         self.data.requests.push(request);
         self.open(Main::Request(id), window, cx);
+        self.editor.update(cx, |e, cx| e.focus_url(window, cx));
         self.check_onboarding(window, cx);
     }
 

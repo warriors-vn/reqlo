@@ -29,6 +29,7 @@ use reqlo_core::model::{
     ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv, Protocol, ScriptConfig, WsContentType, WsMessageDraft,
 };
 use reqlo_core::script::{LogLevel, Outcome as ScriptOutcome};
+use reqlo_core::url_query;
 
 use crate::assertion_editor::{AssertionEditor, AssertionEvent, Received};
 
@@ -123,6 +124,8 @@ pub struct RequestEditor {
     inherited_headers: Vec<Kv>,
     inherited_params: Vec<Kv>,
     sending: bool,
+    /// Set while the URL bar and Params table update each other.
+    syncing_query: bool,
     /// Fetched GraphQL schemas by request id.
     schemas: HashMap<String, SchemaState>,
     /// The open request's schema, which the query editor completes from.
@@ -344,6 +347,12 @@ impl RequestEditor {
                 }
             }));
         }
+        // The URL bar and the Params table show one query: each follows the other.
+        subs.push(cx.subscribe_in(&url, window, |this, _, event: &InputEvent, window, cx| {
+            if let InputEvent::Change = event {
+                this.params_from_url(window, cx);
+            }
+        }));
         for input in [&name, &url] {
             subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
@@ -356,6 +365,9 @@ impl RequestEditor {
         }
         subs.push(cx.subscribe_in(&form_data, window, |this, _, _: &FormEvent, _, cx| this.changed(cx)));
         subs.push(cx.subscribe_in(&assertions, window, |this, _, _: &AssertionEvent, _, cx| this.changed(cx)));
+        subs.push(
+            cx.subscribe_in(&params, window, |this, _, _: &KvEvent, window, cx| this.url_from_params(window, cx)),
+        );
         for kv in [&params, &headers, &url_encoded, &extracts, &ws_drafts] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
@@ -402,6 +414,7 @@ impl RequestEditor {
             inherited_headers: Vec::new(),
             inherited_params: Vec::new(),
             sending: false,
+            syncing_query: false,
             schemas: HashMap::new(),
             gql_schema,
             loading: false,
@@ -438,6 +451,11 @@ impl RequestEditor {
         button.on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::FetchSchema))).into_any_element()
     }
 
+    /// Puts the cursor in the URL field, for a request just made.
+    pub fn focus_url(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.url.update(cx, |s, cx| s.focus(window, cx));
+    }
+
     pub fn load(
         &mut self,
         request: &ApiRequest,
@@ -451,7 +469,17 @@ impl RequestEditor {
         self.request = request.clone();
         (self.inherited_headers, self.inherited_params) = inherited;
         self.name.update(cx, |s, cx| s.set_value(request.name.clone(), window, cx));
-        self.url.update(cx, |s, cx| s.set_value(request.url.clone(), window, cx));
+        // A query typed into the stored URL before the two were kept apart
+        // joins the rows, so the URL keeps only the base.
+        let (shown, params) = match request.protocol {
+            Protocol::Http => {
+                let shown = url_query::compose(&request.url, &request.query_params);
+                let (_, rows) = url_query::split(&shown, &request.query_params);
+                (shown, rows)
+            }
+            Protocol::Websocket => (request.url.clone(), request.query_params.clone()),
+        };
+        self.url.update(cx, |s, cx| s.set_value(shown, window, cx));
         let m = match request.protocol {
             Protocol::Websocket => Some(HttpMethod::ALL.len()),
             Protocol::Http => HttpMethod::ALL.iter().position(|m| *m == request.method),
@@ -459,7 +487,7 @@ impl RequestEditor {
         self.method.update(cx, |s, cx| s.set_selected_index(m.map(IndexPath::new), window, cx));
         let b = BodyType::ALL.iter().position(|b| *b == request.body_type);
         self.body_type.update(cx, |s, cx| s.set_selected_index(b.map(IndexPath::new), window, cx));
-        self.params.update(cx, |s, cx| s.set_items(&request.query_params, window, cx));
+        self.params.update(cx, |s, cx| s.set_items(&params, window, cx));
         self.headers.update(cx, |s, cx| s.set_items(&request.headers, window, cx));
         self.url_encoded.update(cx, |s, cx| s.set_items(&request.body_drafts.url_encoded, window, cx));
         self.form_data.update(cx, |s, cx| s.set_items(&request.body_drafts.form_data, window, cx));
@@ -655,6 +683,9 @@ impl RequestEditor {
         let r = &mut self.request;
         r.name = self.name.read(cx).value().to_string();
         r.url = self.url.read(cx).value().to_string();
+        if r.protocol == Protocol::Http {
+            r.url = url_query::split(&r.url, &[]).0;
+        }
         r.query_params = self.params.read(cx).items(cx);
         r.headers = self.headers.read(cx).items(cx);
         r.body_drafts.url_encoded = self.url_encoded.read(cx).items(cx);
@@ -765,6 +796,34 @@ impl RequestEditor {
                 this.changed(cx);
             }))
             .into_any_element()
+    }
+
+    fn params_from_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading || self.syncing_query || self.request.protocol != Protocol::Http {
+            return;
+        }
+        let text = self.url.read(cx).value().to_string();
+        let current = self.params.read(cx).items(cx);
+        let (_, rows) = url_query::split(&text, &current);
+        if rows != current {
+            self.syncing_query = true;
+            self.params.update(cx, |p, cx| p.set_items(&rows, window, cx));
+            self.syncing_query = false;
+        }
+    }
+
+    fn url_from_params(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.loading || self.syncing_query || self.request.protocol != Protocol::Http {
+            return;
+        }
+        let text = self.url.read(cx).value().to_string();
+        let base = url_query::split(&text, &[]).0;
+        let shown = url_query::compose(&base, &self.params.read(cx).items(cx));
+        if shown != text {
+            self.syncing_query = true;
+            self.url.update(cx, |u, cx| u.set_value(shown, window, cx));
+            self.syncing_query = false;
+        }
     }
 
     fn changed(&mut self, cx: &mut Context<Self>) {
