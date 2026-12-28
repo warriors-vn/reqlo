@@ -38,6 +38,8 @@ pub struct RunnerView {
     kind: &'static str,
     label: String,
     rows: Vec<Row>,
+    /// Lays out only the rows on screen: a run can hold thousands.
+    list: ListState,
     skipped: usize,
     running: bool,
     /// Why the run ended before its last request.
@@ -54,6 +56,7 @@ impl RunnerView {
             kind: "Collection",
             label: String::new(),
             rows: Vec::new(),
+            list: ListState::new(0, ListAlignment::Top, px(400.)),
             skipped: 0,
             running: false,
             stopped: None,
@@ -83,6 +86,7 @@ impl RunnerView {
         self.kind = kind;
         self.label = label;
         self.rows = rows;
+        self.list.reset(self.rows.len());
         self.skipped = skipped;
         self.running = true;
         self.stopped = None;
@@ -92,6 +96,8 @@ impl RunnerView {
     pub fn set_row(&mut self, ix: usize, state: RowState, cx: &mut Context<Self>) {
         if let Some(row) = self.rows.get_mut(ix) {
             row.state = state;
+            // A finished row may grow a line for its problem or note.
+            self.list.splice(ix..ix + 1, 1);
             cx.notify();
         }
     }
@@ -104,6 +110,7 @@ impl RunnerView {
                 row.state = RowState::Pending;
             }
         }
+        self.list.remeasure();
         cx.notify();
     }
 
@@ -140,6 +147,7 @@ impl RunnerView {
         let id = row.id.clone();
         v_flex()
             .id(("run-row", ix))
+            .w_full()
             .px_3()
             .py_2()
             .gap_0p5()
@@ -209,8 +217,14 @@ impl Render for RunnerView {
         } else {
             "Finished.".to_string()
         };
-        let rows: Vec<AnyElement> =
-            self.rows.iter().enumerate().map(|(ix, row)| self.render_row(ix, row, cx).into_any_element()).collect();
+        let rows = list(
+            self.list.clone(),
+            cx.processor(|this, ix: usize, _, cx| match this.rows.get(ix) {
+                Some(row) => this.render_row(ix, row, cx).into_any_element(),
+                None => div().into_any_element(),
+            }),
+        )
+        .flex_1();
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -280,7 +294,7 @@ impl Render for RunnerView {
                             .child(div().text_color(muted).child(status)),
                     ),
             )
-            .child(v_flex().id("run-rows").flex_1().overflow_y_scroll().children(rows).when(total == 0, |el| {
+            .child(v_flex().flex_1().min_h_0().child(rows).when(total == 0, |el| {
                 el.child(
                     div()
                         .p_4()
