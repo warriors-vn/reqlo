@@ -353,13 +353,15 @@ impl RequestEditor {
                 this.params_from_url(window, cx);
             }
         }));
-        for input in [&name, &url] {
-            subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| match event {
+        for (input, sends) in [(&name, false), (&url, true)] {
+            subs.push(cx.subscribe_in(input, window, move |this, _, event: &InputEvent, window, cx| match event {
                 InputEvent::Change => {
                     this.switch_to_ws_if_asked(window, cx);
                     this.changed(cx)
                 }
-                InputEvent::PressEnter { .. } => cx.emit(RequestEvent::Send),
+                // Enter in the URL sends; in the name it ends the rename, as on the web.
+                InputEvent::PressEnter { .. } if sends => cx.emit(RequestEvent::Send),
+                InputEvent::PressEnter { .. } => this.focus_url(window, cx),
                 _ => {}
             }));
         }
