@@ -139,6 +139,8 @@ pub enum Ph {
     Download,
     Circle,
     Pencil,
+    Star,
+    StarFill,
 }
 
 impl IconNamed for Ph {
@@ -149,6 +151,8 @@ impl IconNamed for Ph {
             Ph::Download => "icons/download.svg",
             Ph::Circle => "icons/circle.svg",
             Ph::Pencil => "icons/pencil.svg",
+            Ph::Star => "icons/star.svg",
+            Ph::StarFill => "icons/star-fill.svg",
         }
         .into()
     }

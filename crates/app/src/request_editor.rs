@@ -484,6 +484,11 @@ impl RequestEditor {
         self.request.position = position;
     }
 
+    /// Keeps a star given from the sidebar when the editor next saves.
+    pub fn set_favorite(&mut self, favorite: Option<bool>) {
+        self.request.favorite = favorite;
+    }
+
     /// The request's name field.
     pub fn name_input(&self) -> Entity<InputState> {
         self.name.clone()

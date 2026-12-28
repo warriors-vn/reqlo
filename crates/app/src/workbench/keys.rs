@@ -33,6 +33,7 @@ actions!(
         DeleteItem,
         ShowCode,
         ToggleTheme,
+        ToggleFavorite,
     ]
 );
 
@@ -50,6 +51,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&ShowCode, "Show the request as code"),
             (&DuplicateItem, "Duplicate the open item"),
             (&RenameItem, "Rename the open item"),
+            (&ToggleFavorite, "Star or unstar the open request"),
             (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
@@ -121,6 +123,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-backspace", DeleteItem),
         bind!("secondary-shift-c", ShowCode),
         bind!("secondary-alt-t", ToggleTheme),
+        bind!("secondary-shift-s", ToggleFavorite),
     ];
     cx.bind_keys(bindings);
 }
@@ -175,6 +178,11 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ShowCode, window, cx| {
                 if matches!(this.main, Main::Request(_)) {
                     this.show_code(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleFavorite, window, cx| {
+                if let Main::Request(id) = this.main.clone() {
+                    this.toggle_favorite(&id, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {

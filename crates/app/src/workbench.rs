@@ -14,7 +14,7 @@ mod tree;
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::{
-    ActiveTheme as _, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
@@ -33,6 +33,7 @@ use reqlo_core::oauth2::{self, Pkce, Renewal};
 use reqlo_core::{Ancestors, check, inherit, redact, resolve, script};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
 
+use crate::assets::Ph;
 use crate::auth_editor::{AuthEditor, AuthEvent, TokenBusy};
 use crate::code_view::CodeView;
 use crate::curl_import::CurlImport;
@@ -231,6 +232,18 @@ impl Workbench {
 
     fn notify_error(&self, message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         window.push_notification(Notification::error(message), cx);
+    }
+
+    /// Stars or unstars a request; starred ones are listed under Favorites.
+    pub(super) fn toggle_favorite(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = self.data.requests.iter_mut().find(|r| r.id == id) else { return };
+        r.favorite = if r.favorite == Some(true) { None } else { Some(true) };
+        let (r, favorite) = (r.clone(), r.favorite);
+        self.persist(&r, window, cx);
+        if self.main == Main::Request(id.to_owned()) {
+            self.editor.update(cx, |e, _| e.set_favorite(favorite));
+        }
+        cx.notify();
     }
 
     fn persist<T: reqlo_store::Doc>(&self, doc: &T, window: &mut Window, cx: &mut App) {
@@ -1612,6 +1625,7 @@ impl Workbench {
 
     fn row_actions(
         &self,
+        section: &str,
         target: Main,
         add: Option<(Option<String>, Option<String>)>,
         folder_in: Option<(String, Option<String>)>,
@@ -1619,9 +1633,29 @@ impl Workbench {
     ) -> impl IntoElement {
         let key = target_key(&target);
         let confirming = self.confirm_delete.as_deref() == Some(key.as_str());
-        let group: SharedString = format!("row-{key}").into();
+        let group: SharedString = format!("{section}row-{key}").into();
+        let favorite = match &target {
+            Main::Request(id) => self.request(id).map(|r| r.favorite == Some(true)),
+            _ => None,
+        };
         h_flex()
             .gap_0p5()
+            .when_some(favorite.filter(|_| !confirming), |el, on| {
+                let target = target.clone();
+                el.child(
+                    Button::new(SharedString::from(format!("fav-{key}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(Icon::new(if on { Ph::StarFill } else { Ph::Star }))
+                        .tooltip(if on { "Remove from favorites" } else { "Add to favorites" })
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            if let Main::Request(id) = &target {
+                                this.toggle_favorite(id, window, cx)
+                            }
+                        })),
+                )
+            })
             .when(!confirming, |el| el.invisible().group_hover(group.clone(), |s| s.visible()))
             .when_some(add, |el, (collection, folder)| {
                 el.child(
@@ -1716,8 +1750,10 @@ impl Workbench {
             })
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn tree_row(
         &self,
+        section: &str,
         depth: usize,
         target: Main,
         label: AnyElement,
@@ -1727,15 +1763,17 @@ impl Workbench {
     ) -> impl IntoElement {
         let key = target_key(&target);
         let selected = self.main == target;
-        let drag = self.tree_drag(&target);
-        let drop_on = tree::drop_on(&target);
+        // Rows outside the tree (favorites) neither move nor take drops.
+        let in_tree = section.is_empty();
+        let drag = self.tree_drag(&target).filter(|_| in_tree);
+        let drop_on = tree::drop_on(&target).filter(|_| in_tree);
         let theme = cx.theme();
         let (drop_bg, drop_edge) = (theme.drop_target, theme.primary);
         let before = matches!(drop_on, Some(DropOn::Request(_)));
         let this = cx.entity().downgrade();
         h_flex()
-            .id(SharedString::from(format!("tree-{key}")))
-            .group(SharedString::from(format!("row-{key}")))
+            .id(SharedString::from(format!("{section}tree-{key}")))
+            .group(SharedString::from(format!("{section}row-{key}")))
             .h(px(28.))
             .pl(px(8. + depth as f32 * 14.))
             .pr_1()
@@ -1795,19 +1833,32 @@ impl Workbench {
             .cloned()
             .collect();
         for r in requests {
-            let method = div()
-                .w(px(44.))
-                .flex_none()
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(request_badge(&r, cx).1)
-                .child(request_badge(&r, cx).0)
-                .into_any_element();
-            let label = if r.name.trim().is_empty() { "Untitled request".to_string() } else { r.name.clone() };
-            let target = Main::Request(r.id.clone());
-            let actions = self.row_actions(target.clone(), None, None, cx).into_any_element();
-            out.push(self.tree_row(depth, target, label.into_any_element(), method, actions, cx).into_any_element());
+            self.request_row("", depth, &r, out, cx);
         }
+    }
+
+    fn request_row(
+        &self,
+        section: &str,
+        depth: usize,
+        r: &ApiRequest,
+        out: &mut Vec<AnyElement>,
+        cx: &mut Context<Self>,
+    ) {
+        let method = div()
+            .w(px(44.))
+            .flex_none()
+            .text_xs()
+            .font_weight(FontWeight::SEMIBOLD)
+            .text_color(request_badge(r, cx).1)
+            .child(request_badge(r, cx).0)
+            .into_any_element();
+        let label = if r.name.trim().is_empty() { "Untitled request".to_string() } else { r.name.clone() };
+        let target = Main::Request(r.id.clone());
+        let actions = self.row_actions(section, target.clone(), None, None, cx).into_any_element();
+        out.push(
+            self.tree_row(section, depth, target, label.into_any_element(), method, actions, cx).into_any_element(),
+        );
     }
 
     fn folder_rows(
@@ -1831,6 +1882,7 @@ impl Workbench {
             let target = Main::Folder(f.id.clone());
             let actions = self
                 .row_actions(
+                    "",
                     target.clone(),
                     Some((Some(collection.to_owned()), Some(f.id.clone()))),
                     Some((collection.to_owned(), Some(f.id.clone()))),
@@ -1839,7 +1891,7 @@ impl Workbench {
                 .into_any_element();
             let leading = div().text_color(cx.theme().muted_foreground).child(icon).into_any_element();
             out.push(
-                self.tree_row(depth, target, f.name.clone().into_any_element(), leading, actions, cx)
+                self.tree_row("", depth, target, f.name.clone().into_any_element(), leading, actions, cx)
                     .into_any_element(),
             );
             if open {
@@ -1851,16 +1903,33 @@ impl Workbench {
 
     fn render_tree(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        let favorites: Vec<ApiRequest> =
+            self.data.requests.iter().filter(|r| r.favorite == Some(true)).cloned().collect();
+        if !favorites.is_empty() {
+            out.push(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .text_xs()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(format!("Favorites {}", favorites.len()))
+                    .into_any_element(),
+            );
+            for r in &favorites {
+                self.request_row("fav-", 0, r, &mut out, cx);
+            }
+            out.push(div().h_2().into_any_element());
+        }
         for c in self.data.collections.clone() {
             let open = !self.collapsed.contains(&c.id);
             let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
             let target = Main::Collection(c.id.clone());
             let actions = self
-                .row_actions(target.clone(), Some((Some(c.id.clone()), None)), Some((c.id.clone(), None)), cx)
+                .row_actions("", target.clone(), Some((Some(c.id.clone()), None)), Some((c.id.clone(), None)), cx)
                 .into_any_element();
             let leading = div().text_color(cx.theme().muted_foreground).child(chevron).into_any_element();
             let label = div().font_weight(FontWeight::MEDIUM).child(c.name.clone()).into_any_element();
-            out.push(self.tree_row(0, target, label, leading, actions, cx).into_any_element());
+            out.push(self.tree_row("", 0, target, label, leading, actions, cx).into_any_element());
             if open {
                 self.folder_rows(1, &c.id, None, &mut out, cx);
                 self.request_rows(1, Some(&c.id), None, &mut out, cx);

@@ -56,6 +56,19 @@ impl Workbench {
                     let _ = this.update(cx, |wb, cx| wb.new_folder(collection.clone(), folder.clone(), window, cx));
                 }));
         }
+        if let Main::Request(id) = target {
+            let on = wb.data.requests.iter().any(|r| &r.id == id && r.favorite == Some(true));
+            let label = if on { "Remove from favorites" } else { "Add to favorites" };
+            menu = menu.item(item(
+                label,
+                Icon::new(if on { Ph::StarFill } else { Ph::Star }),
+                |wb, target, window, cx| {
+                    if let Main::Request(id) = target {
+                        wb.toggle_favorite(&id, window, cx)
+                    }
+                },
+            ));
+        }
         if matches!(target, Main::Request(_) | Main::Collection(_)) {
             menu = menu.item(item("Duplicate", IconName::Copy.into(), Workbench::duplicate));
         }
