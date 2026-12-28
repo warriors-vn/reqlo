@@ -6,12 +6,14 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use reqlo_core::kv_text::{self, TextRow};
 use reqlo_core::model::{Kv, new_id};
 
+use crate::assets::Ph;
 use crate::var_suggest::VarSuggest;
 
 struct Row {
@@ -31,6 +33,11 @@ pub struct KvEditor {
     columns: (SharedString, SharedString),
     /// Whether rows have an on/off checkbox.
     toggles: bool,
+    /// Whether the rows can be edited as `Key: Value` text.
+    bulk: bool,
+    /// The text, while the rows are edited as text.
+    text: Option<Entity<EditorState>>,
+    _text_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -56,6 +63,9 @@ impl KvEditor {
             value_placeholder: SharedString::from(value_placeholder.to_owned()),
             columns: ("Key".into(), "Value".into()),
             toggles: true,
+            bulk: false,
+            text: None,
+            _text_subscription: None,
             _subscriptions: Vec::new(),
         };
         this.set_items(items, window, cx);
@@ -74,8 +84,22 @@ impl KvEditor {
         self
     }
 
+    /// Offers editing the rows as `Key: Value` lines too.
+    pub fn bulk_editable(mut self) -> Self {
+        self.bulk = true;
+        self
+    }
+
     /// Replaces every row, e.g. when another request is opened.
     pub fn set_items(&mut self, items: &[Kv], window: &mut Window, cx: &mut Context<Self>) {
+        self.set_rows(items, window, cx);
+        if let Some(text) = &self.text {
+            let value = serialize(items);
+            text.update(cx, |t, cx| t.set_value(value, window, cx));
+        }
+    }
+
+    fn set_rows(&mut self, items: &[Kv], window: &mut Window, cx: &mut Context<Self>) {
         self.rows.clear();
         self._subscriptions.clear();
         for kv in items {
@@ -87,6 +111,9 @@ impl KvEditor {
 
     /// The rows as data, without the trailing blank one.
     pub fn items(&self, cx: &App) -> Vec<Kv> {
+        if let Some(text) = &self.text {
+            return self.rows_in(&text.read(cx).value(), cx);
+        }
         self.rows
             .iter()
             .map(|row| Kv {
@@ -98,6 +125,57 @@ impl KvEditor {
             })
             .filter(|kv| !kv.key.is_empty() || !kv.value.is_empty())
             .collect()
+    }
+
+    /// The rows `text` describes, keeping each line's id and secret flag
+    /// from the row it was.
+    fn rows_in(&self, text: &str, cx: &App) -> Vec<Kv> {
+        let old: Vec<&Row> = self
+            .rows
+            .iter()
+            .filter(|r| !r.key.read(cx).value().is_empty() || !r.value.read(cx).value().is_empty())
+            .collect();
+        kv_text::parse(text)
+            .into_iter()
+            .enumerate()
+            .map(|(ix, row)| Kv {
+                id: old.get(ix).map(|r| r.id.clone()).unwrap_or_else(new_id),
+                key: row.key,
+                value: row.value,
+                enabled: row.enabled,
+                secret: old.get(ix).and_then(|r| r.secret),
+            })
+            .filter(|kv| !kv.key.is_empty() || !kv.value.is_empty())
+            .collect()
+    }
+
+    /// Switches between rows and `Key: Value` text.
+    fn toggle_text(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.text.is_some() {
+            let items = self.items(cx);
+            self.text = None;
+            self._text_subscription = None;
+            self.set_rows(&items, window, cx);
+            return;
+        }
+        let value = serialize(&self.items(cx));
+        let placeholder =
+            format!("{}: {}\n# {}: disabled", self.key_placeholder, self.value_placeholder, self.key_placeholder);
+        let text = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .line_number(false)
+                .soft_wrap(true)
+                .placeholder(placeholder)
+                .default_value(value)
+        });
+        self._text_subscription = Some(cx.subscribe(&text, |_, _, event: &InputEvent, cx| {
+            if let InputEvent::Change = event {
+                cx.emit(KvEvent::Changed);
+            }
+        }));
+        text.update(cx, |t, cx| t.focus(window, cx));
+        self.text = Some(text);
+        cx.notify();
     }
 
     fn push_row(&mut self, kv: Kv, window: &mut Window, cx: &mut Context<Self>) {
@@ -146,6 +224,11 @@ impl KvEditor {
     }
 }
 
+fn serialize(items: &[Kv]) -> String {
+    let rows: Vec<TextRow> = items.iter().map(|kv| TextRow::new(&kv.key, &kv.value, kv.enabled)).collect();
+    kv_text::serialize(&rows)
+}
+
 impl Render for KvEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
@@ -161,49 +244,77 @@ impl Render for KvEditor {
                     .pb_1()
                     .text_xs()
                     .text_color(muted)
-                    .when(self.toggles, |el| el.child(div().w(px(22.))))
-                    .child(div().flex_1().child(self.columns.0.clone()))
-                    .child(div().flex_1().child(self.columns.1.clone()))
-                    .child(div().w(px(28.))),
-            )
-            .children(self.rows.iter().enumerate().map(|(ix, row)| {
-                let is_blank = ix == last;
-                h_flex()
-                    .gap_2()
-                    .px_1()
-                    .py_0p5()
-                    .border_t_1()
-                    .border_color(border)
-                    .when(self.toggles, |el| {
-                        el.child(div().w(px(22.)).child(
-                            Checkbox::new((self.id.clone(), ix)).checked(row.enabled).disabled(is_blank).on_click(
-                                cx.listener(move |this, checked: &bool, _, cx| {
-                                    if let Some(row) = this.rows.get_mut(ix) {
-                                        row.enabled = *checked;
-                                        cx.emit(KvEvent::Changed);
-                                        cx.notify();
-                                    }
-                                }),
-                            ),
-                        ))
+                    .when(self.text.is_some(), |el| {
+                        el.child(div().flex_1().child(format!(
+                            "One per line as {}: {}. A leading # turns a line off.",
+                            self.columns.0, self.columns.1
+                        )))
                     })
-                    .child(
-                        VarSuggest::wrap(&row.suggest[0], Input::new(&row.key).small().appearance(false), cx).flex_1(),
-                    )
-                    .child(
-                        VarSuggest::wrap(&row.suggest[1], Input::new(&row.value).small().appearance(false), cx)
-                            .flex_1(),
-                    )
-                    .child(div().w(px(28.)).when(!is_blank, |el| {
+                    .when(self.text.is_none(), |el| {
+                        el.when(self.toggles, |el| el.child(div().w(px(22.))))
+                            .child(div().flex_1().child(self.columns.0.clone()))
+                            .child(div().flex_1().child(self.columns.1.clone()))
+                    })
+                    .child(div().w(px(28.)).when(self.bulk, |el| {
+                        let as_text = self.text.is_none();
                         el.child(
-                            Button::new((SharedString::from(format!("{}-del", self.id)), ix))
+                            Button::new((SharedString::from(format!("{}-bulk", self.id)), 0usize))
                                 .ghost()
                                 .xsmall()
-                                .icon(IconName::Close)
-                                .tooltip("Remove")
-                                .on_click(cx.listener(move |this, _, window, cx| this.remove(ix, window, cx))),
+                                .icon(if as_text { Ph::TextAlignLeft } else { Ph::Rows })
+                                .tooltip(if as_text { "Edit as text" } else { "Edit as rows" })
+                                .on_click(cx.listener(|this, _, window, cx| this.toggle_text(window, cx))),
                         )
-                    }))
-            }))
+                    })),
+            )
+            .when_some(self.text.clone(), |el, text| {
+                el.child(
+                    div()
+                        .h(px(160.))
+                        .child(Editor::new(&text).small().font_family(cx.theme().mono_font_family.clone()).h_full()),
+                )
+            })
+            .when(self.text.is_none(), |el| {
+                el.children(self.rows.iter().enumerate().map(|(ix, row)| {
+                    let is_blank = ix == last;
+                    h_flex()
+                        .gap_2()
+                        .px_1()
+                        .py_0p5()
+                        .border_t_1()
+                        .border_color(border)
+                        .when(self.toggles, |el| {
+                            el.child(div().w(px(22.)).child(
+                                Checkbox::new((self.id.clone(), ix)).checked(row.enabled).disabled(is_blank).on_click(
+                                    cx.listener(move |this, checked: &bool, _, cx| {
+                                        if let Some(row) = this.rows.get_mut(ix) {
+                                            row.enabled = *checked;
+                                            cx.emit(KvEvent::Changed);
+                                            cx.notify();
+                                        }
+                                    }),
+                                ),
+                            ))
+                        })
+                        .child(
+                            VarSuggest::wrap(&row.suggest[0], Input::new(&row.key).small().appearance(false), cx)
+                                .flex_1(),
+                        )
+                        .child(
+                            VarSuggest::wrap(&row.suggest[1], Input::new(&row.value).small().appearance(false), cx)
+                                .flex_1(),
+                        )
+                        .child(div().w(px(28.)).when(!is_blank, |el| {
+                            el.child(
+                                Button::new((SharedString::from(format!("{}-del", self.id)), ix))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Close)
+                                    .tooltip("Remove")
+                                    .on_click(cx.listener(move |this, _, window, cx| this.remove(ix, window, cx))),
+                            )
+                        }))
+                }))
+            })
     }
 }

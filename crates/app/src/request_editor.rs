@@ -169,8 +169,8 @@ impl RequestEditor {
                 .columns("Name", "Message")
                 .without_toggles()
         });
-        let params = cx.new(|cx| KvEditor::new("params", &[], "Parameter", "Value", window, cx));
-        let headers = cx.new(|cx| KvEditor::new("headers", &[], "Header", "Value", window, cx));
+        let params = cx.new(|cx| KvEditor::new("params", &[], "Parameter", "Value", window, cx).bulk_editable());
+        let headers = cx.new(|cx| KvEditor::new("headers", &[], "Header", "Value", window, cx).bulk_editable());
         let url_encoded = cx.new(|cx| KvEditor::new("urlencoded", &[], "Field", "Value", window, cx));
         let form_data = cx.new(|cx| FormEditor::new(window, cx));
         let body_text = code_editor(window, cx);

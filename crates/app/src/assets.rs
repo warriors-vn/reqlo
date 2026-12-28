@@ -107,6 +107,7 @@ icons! {
     "resize-corner",
     "rotate-cw",
     "route",
+    "rows",
     "search",
     "settings-2",
     "settings",
@@ -118,6 +119,7 @@ icons! {
     "star-off",
     "star",
     "sun",
+    "text-align-left",
     "thumbs-down",
     "thumbs-up",
     "timer",
@@ -143,6 +145,8 @@ pub enum Ph {
     Star,
     StarFill,
     Braces,
+    Rows,
+    TextAlignLeft,
 }
 
 impl IconNamed for Ph {
@@ -156,6 +160,8 @@ impl IconNamed for Ph {
             Ph::Star => "icons/star.svg",
             Ph::StarFill => "icons/star-fill.svg",
             Ph::Braces => "icons/braces.svg",
+            Ph::Rows => "icons/rows.svg",
+            Ph::TextAlignLeft => "icons/text-align-left.svg",
         }
         .into()
     }
