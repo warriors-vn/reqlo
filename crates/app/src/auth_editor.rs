@@ -33,6 +33,11 @@ pub struct AuthEditor {
     client_id: Entity<InputState>,
     client_secret: Entity<InputState>,
     scope: Entity<InputState>,
+    aws_access: Entity<InputState>,
+    aws_secret: Entity<InputState>,
+    aws_region: Entity<InputState>,
+    aws_service: Entity<InputState>,
+    aws_session: Entity<InputState>,
     /// The selected environment, which a cached token should match.
     environment_id: Option<String>,
     token_busy: Option<TokenBusy>,
@@ -99,6 +104,11 @@ impl AuthEditor {
         let client_id = input("{{clientId}}", false, window, cx);
         let client_secret = input("{{clientSecret}}", true, window, cx);
         let scope = input("read write", false, window, cx);
+        let aws_access = input("{{awsAccessKey}}", false, window, cx);
+        let aws_secret = input("{{awsSecretKey}}", true, window, cx);
+        let aws_region = input("us-east-1", false, window, cx);
+        let aws_service = input("s3, execute-api, dynamodb…", false, window, cx);
+        let aws_session = input("Only for temporary credentials", true, window, cx);
 
         let mut subs = vec![
             cx.subscribe_in(&kind, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
@@ -124,9 +134,24 @@ impl AuthEditor {
                 }
             }),
         ];
-        for field in
-            [&username, &password, &token, &key, &value, &auth_url, &token_url, &client_id, &client_secret, &scope]
-        {
+        let fields = [
+            &username,
+            &password,
+            &token,
+            &key,
+            &value,
+            &auth_url,
+            &token_url,
+            &client_id,
+            &client_secret,
+            &scope,
+            &aws_access,
+            &aws_secret,
+            &aws_region,
+            &aws_service,
+            &aws_session,
+        ];
+        for field in fields {
             subs.push(cx.subscribe_in(field, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.read_fields(cx);
@@ -134,11 +159,7 @@ impl AuthEditor {
                 }
             }));
         }
-        let suggest =
-            [&username, &password, &token, &key, &value, &auth_url, &token_url, &client_id, &client_secret, &scope]
-                .into_iter()
-                .map(|input| VarSuggest::attach(input, cx))
-                .collect();
+        let suggest = fields.into_iter().map(|input| VarSuggest::attach(input, cx)).collect();
         Self {
             allow_inherit,
             auth: Auth::of(if allow_inherit { AuthType::Inherit } else { AuthType::None }),
@@ -155,6 +176,11 @@ impl AuthEditor {
             client_id,
             client_secret,
             scope,
+            aws_access,
+            aws_secret,
+            aws_region,
+            aws_service,
+            aws_session,
             environment_id: None,
             token_busy: None,
             inherited_from: None,
@@ -198,6 +224,16 @@ impl AuthEditor {
         ] {
             input.update(cx, |s, cx| s.set_value(text, window, cx));
         }
+        let a = auth.aws.clone().unwrap_or_default();
+        for (input, text) in [
+            (&self.aws_access, a.access_key),
+            (&self.aws_secret, a.secret_key),
+            (&self.aws_region, a.region),
+            (&self.aws_service, a.service),
+            (&self.aws_session, a.session_token.unwrap_or_default()),
+        ] {
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
         cx.notify();
     }
 
@@ -238,6 +274,15 @@ impl AuthEditor {
         o.client_id = self.client_id.read(cx).value().to_string();
         o.client_secret = get(&self.client_secret);
         o.scope = get(&self.scope);
+        let text = |input: &Entity<InputState>| input.read(cx).value().to_string();
+        self.auth.aws = Some(reqlo_core::model::AwsSigV4 {
+            access_key: text(&self.aws_access),
+            secret_key: text(&self.aws_secret),
+            region: text(&self.aws_region),
+            service: text(&self.aws_service),
+            session_token: get(&self.aws_session),
+        })
+        .filter(|a| *a != reqlo_core::model::AwsSigV4::default());
     }
 
     pub fn auth(&self) -> Auth {
@@ -287,6 +332,18 @@ impl Render for AuthEditor {
                     .child(self.field("Password", &self.password, true, cx))
                     .into_any_element(),
                 AuthType::Bearer => self.field("Token", &self.token, true, cx).into_any_element(),
+                AuthType::AwsSigV4 => v_flex()
+                    .gap_2()
+                    .child(self.field("Access key", &self.aws_access, false, cx))
+                    .child(self.field("Secret key", &self.aws_secret, true, cx))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().flex_1().child(self.field("Region", &self.aws_region, false, cx)))
+                            .child(div().flex_1().child(self.field("Service", &self.aws_service, false, cx))),
+                    )
+                    .child(self.field("Session token", &self.aws_session, true, cx))
+                    .into_any_element(),
                 AuthType::ApiKey => v_flex()
                     .gap_2()
                     .child(self.field("Key", &self.key, false, cx))

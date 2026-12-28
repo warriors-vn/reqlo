@@ -9,8 +9,8 @@ use serde_json::Value;
 use crate::export::Export;
 use crate::import::{array, collection, kv, looks_like_json, str_at, text};
 use crate::model::{
-    ApiKeyLocation, ApiRequest, Auth, AuthType, BodyDrafts, BodyType, Collection, Folder, FormDataKind, FormDataRow,
-    GraphqlBody, HttpMethod, Kv, RequestDefaults, ScriptConfig, new_id,
+    ApiKeyLocation, ApiRequest, Auth, AuthType, AwsSigV4, BodyDrafts, BodyType, Collection, Folder, FormDataKind,
+    FormDataRow, GraphqlBody, HttpMethod, Kv, RequestDefaults, ScriptConfig, new_id,
 };
 
 pub fn looks_like(v: &Value) -> bool {
@@ -347,6 +347,16 @@ fn convert_auth(auth: Option<&Value>, warnings: &mut Vec<String>, label: &str) -
             Auth { username: Some(field("username")), password: Some(field("password")), ..Auth::of(AuthType::Digest) }
         }
         "bearer" => Auth { token: Some(field("token")), ..Auth::of(AuthType::Bearer) },
+        "awsv4" => Auth {
+            aws: Some(AwsSigV4 {
+                access_key: field("accessKey"),
+                secret_key: field("secretKey"),
+                region: field("region"),
+                service: field("service"),
+                session_token: Some(field("sessionToken")).filter(|t| !t.is_empty()),
+            }),
+            ..Auth::of(AuthType::AwsSigV4)
+        },
         "apikey" => Auth {
             key: Some(field("key")),
             value: Some(field("value")),

@@ -9,8 +9,8 @@ use serde_json::Value;
 use crate::export::Export;
 use crate::import::{array, collection, kv, looks_like_json, str_at, text};
 use crate::model::{
-    ApiKeyLocation, ApiRequest, Auth, AuthType, BodyDrafts, BodyType, Collection, Folder, FormDataKind, FormDataRow,
-    GraphqlBody, HttpMethod, Kv, RequestDefaults, new_id,
+    ApiKeyLocation, ApiRequest, Auth, AuthType, AwsSigV4, BodyDrafts, BodyType, Collection, Folder, FormDataKind,
+    FormDataRow, GraphqlBody, HttpMethod, Kv, RequestDefaults, new_id,
 };
 
 pub fn looks_like(v: &Value) -> bool {
@@ -315,6 +315,19 @@ fn convert_auth(auth: Option<&Value>, warnings: &mut Vec<String>, label: &str) -
         "basic" => Auth { username: field("username"), password: field("password"), ..Auth::of(AuthType::Basic) },
         "digest" => Auth { username: field("username"), password: field("password"), ..Auth::of(AuthType::Digest) },
         "bearer" => Auth { token: field("token"), ..Auth::of(AuthType::Bearer) },
+        "iam" => {
+            let text = |key: &str| field(key).unwrap_or_default();
+            Auth {
+                aws: Some(AwsSigV4 {
+                    access_key: text("accessKeyId"),
+                    secret_key: text("secretAccessKey"),
+                    region: text("region"),
+                    service: text("service"),
+                    session_token: field("sessionToken").filter(|t| !t.is_empty()),
+                }),
+                ..Auth::of(AuthType::AwsSigV4)
+            }
+        }
         "apikey" => Auth {
             key: field("key"),
             value: field("value"),

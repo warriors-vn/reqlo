@@ -6,8 +6,8 @@
 //! `$'…'`, backslash line continuations).
 
 use crate::model::{
-    ApiRequest, Auth, AuthType, BinaryBody, BodyDrafts, BodyType, FormDataKind, FormDataRow, GraphqlBody, HttpMethod,
-    Kv, StoredFile,
+    ApiRequest, Auth, AuthType, AwsSigV4, BinaryBody, BodyDrafts, BodyType, FormDataKind, FormDataRow, GraphqlBody,
+    HttpMethod, Kv, StoredFile,
 };
 
 /// Whether the text is meant as a cURL command, as opposed to a URL.
@@ -71,6 +71,7 @@ pub fn parse(input: &str) -> ApiRequest {
     let mut get = false;
     let mut insecure = false;
     let mut digest = false;
+    let mut aws: Option<AwsSigV4> = None;
 
     let mut it = tokens.into_iter().peekable();
     if it.peek().is_some_and(|t| t.eq_ignore_ascii_case("curl")) {
@@ -160,6 +161,16 @@ pub fn parse(input: &str) -> ApiRequest {
             "-e" | "--referer" => push_header(&mut headers, "Referer", &value()),
             "-G" | "--get" => get = true,
             "--digest" => digest = true,
+            // "aws:amz:REGION:SERVICE", the keys in --user.
+            "--aws-sigv4" => {
+                let spec = value();
+                let mut parts = spec.split(':').skip(2);
+                aws = Some(AwsSigV4 {
+                    region: parts.next().unwrap_or_default().to_owned(),
+                    service: parts.next().unwrap_or_default().to_owned(),
+                    ..AwsSigV4::default()
+                });
+            }
             "--basic" => digest = false,
             "--url" => url = value(),
             flag if flag.starts_with('-') && flag.len() > 1 => {
@@ -257,6 +268,14 @@ pub fn parse(input: &str) -> ApiRequest {
 
     if digest && auth.kind == AuthType::Basic {
         auth.kind = AuthType::Digest;
+    }
+    if let Some(mut aws) = aws {
+        aws.access_key = auth.username.take().unwrap_or_default();
+        aws.secret_key = auth.password.take().unwrap_or_default();
+        if let Some(i) = headers.iter().position(|h| h.key.eq_ignore_ascii_case("x-amz-security-token")) {
+            aws.session_token = Some(headers.remove(i).value);
+        }
+        auth = Auth { aws: Some(aws), ..Auth::of(AuthType::AwsSigV4) };
     }
     ApiRequest {
         name: if url.is_empty() { "Imported cURL".into() } else { path_of(&url) },
@@ -441,6 +460,22 @@ mod tests {
 
     fn headers(r: &ApiRequest) -> Vec<(&str, &str)> {
         r.headers.iter().map(|h| (h.key.as_str(), h.value.as_str())).collect()
+    }
+
+    #[test]
+    fn aws_sigv4_takes_the_keys_from_the_user_option() {
+        let r = parse(
+            "curl --aws-sigv4 'aws:amz:eu-west-1:s3' --user 'AK:SK' -H 'x-amz-security-token: tok' https://b.s3.amazonaws.com/k",
+        );
+        assert_eq!(r.auth.kind, AuthType::AwsSigV4);
+        let aws = r.auth.aws.unwrap();
+        assert_eq!(
+            (aws.access_key.as_str(), aws.secret_key.as_str(), aws.region.as_str(), aws.service.as_str()),
+            ("AK", "SK", "eu-west-1", "s3")
+        );
+        assert_eq!(aws.session_token.as_deref(), Some("tok"));
+        assert!(r.headers.is_empty() && r.auth.username.is_none());
+        assert_eq!(r.url, "https://b.s3.amazonaws.com/k");
     }
 
     #[test]

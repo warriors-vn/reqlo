@@ -231,11 +231,22 @@ pub enum AuthType {
     Oauth2,
     /// HTTP Digest: the username and password answer the server's challenge.
     Digest,
+    /// AWS Signature Version 4.
+    #[serde(rename = "aws-sigv4")]
+    AwsSigV4,
 }
 
 impl AuthType {
-    pub const ALL: [AuthType; 7] =
-        [Self::Inherit, Self::None, Self::Basic, Self::Digest, Self::Bearer, Self::ApiKey, Self::Oauth2];
+    pub const ALL: [AuthType; 8] = [
+        Self::Inherit,
+        Self::None,
+        Self::Basic,
+        Self::Digest,
+        Self::Bearer,
+        Self::ApiKey,
+        Self::Oauth2,
+        Self::AwsSigV4,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -243,6 +254,7 @@ impl AuthType {
             Self::None => "No auth",
             Self::Basic => "Basic",
             Self::Digest => "Digest",
+            Self::AwsSigV4 => "AWS Signature",
             Self::Bearer => "Bearer token",
             Self::ApiKey => "API key",
             Self::Oauth2 => "OAuth 2.0",
@@ -313,6 +325,23 @@ pub struct Auth {
     pub add_to: Option<ApiKeyLocation>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub oauth2: Option<OAuth2Config>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aws: Option<AwsSigV4>,
+}
+
+/// The keys and scope an AWS Signature Version 4 is made with.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct AwsSigV4 {
+    pub access_key: String,
+    pub secret_key: String,
+    /// `us-east-1` when left empty.
+    pub region: String,
+    /// e.g. `s3`, `execute-api`, `dynamodb`.
+    pub service: String,
+    /// For temporary credentials.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_token: Option<String>,
 }
 
 impl Auth {

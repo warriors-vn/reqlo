@@ -1,6 +1,7 @@
 //! Everything about a Reqlo request that isn't UI or I/O: the data model,
 //! variables, inheritance and turning a saved request into wire bytes.
 
+pub mod aws_sigv4;
 pub mod check;
 pub mod compare;
 pub mod cookies;

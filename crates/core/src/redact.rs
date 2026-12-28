@@ -38,6 +38,10 @@ impl Redactor {
         self.blank_opt(&mut auth.password);
         self.blank_opt(&mut auth.token);
         self.blank_opt(&mut auth.value);
+        if let Some(aws) = &mut auth.aws {
+            self.blank(&mut aws.secret_key);
+            self.blank_opt(&mut aws.session_token);
+        }
         if let Some(o) = &mut auth.oauth2 {
             self.blank_opt(&mut o.client_secret);
             if o.cached_token.take().is_some() {

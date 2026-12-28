@@ -226,6 +226,16 @@ fn auth(a: &Auth) -> Option<Value> {
             { "key": "username", "value": s(&a.username) },
             { "key": "password", "value": s(&a.password) },
         ]}),
+        AuthType::AwsSigV4 => {
+            let aws = a.aws.clone().unwrap_or_default();
+            json!({ "type": "awsv4", "awsv4": [
+                { "key": "accessKey", "value": aws.access_key },
+                { "key": "secretKey", "value": aws.secret_key },
+                { "key": "region", "value": aws.region },
+                { "key": "service", "value": aws.service },
+                { "key": "sessionToken", "value": aws.session_token.unwrap_or_default() },
+            ]})
+        }
         AuthType::Bearer => json!({ "type": "bearer", "bearer": [{ "key": "token", "value": s(&a.token) }] }),
         AuthType::ApiKey => json!({ "type": "apikey", "apikey": [
             { "key": "key", "value": s(&a.key) },

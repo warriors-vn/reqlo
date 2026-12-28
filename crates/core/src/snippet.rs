@@ -1,7 +1,7 @@
 //! Code that sends a request the way Reqlo would, in the languages and
 //! clients people reach for most, with variables filled in and auth applied.
 
-use crate::model::{BodyType, FormDataKind, HttpMethod, StoredFile};
+use crate::model::{AwsSigV4, BodyType, FormDataKind, HttpMethod, StoredFile};
 use crate::resolve::{Parts, graphql_payload};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -104,6 +104,7 @@ struct Request {
     verify_tls: bool,
     timeout_ms: u64,
     digest: Option<(String, String)>,
+    aws: Option<AwsSigV4>,
 }
 
 fn request(parts: &Parts) -> Request {
@@ -181,6 +182,7 @@ fn request(parts: &Parts) -> Request {
         verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
         digest: parts.digest.clone(),
+        aws: parts.aws.clone(),
     }
 }
 
@@ -198,7 +200,13 @@ pub fn generate(lang: Lang, parts: &Parts) -> String {
         Lang::Php => php(&request),
     };
     match lang {
-        Lang::Curl | Lang::Python | Lang::Php => code,
+        Lang::Curl => code,
+        // Signed when sent, so a signature written here would expire.
+        _ if request.aws.is_some() => format!(
+            "// This request is signed with AWS Signature V4, which this snippet leaves out: sign it\n\
+             // with the AWS SDK for this language, or copy it as cURL, which signs it itself.\n{code}"
+        ),
+        Lang::Python | Lang::Php => code,
         // No built-in Digest support to write out.
         _ if request.digest.is_some() => format!(
             "// This request uses Digest auth, which this snippet leaves out: answer the server's\n\
@@ -234,6 +242,14 @@ fn curl(r: &Request) -> String {
     }
     if let Some((user, password)) = &r.digest {
         args.push(format!("--digest -u {}", sh(&format!("{user}:{password}"))));
+    }
+    if let Some(aws) = &r.aws {
+        let region = if aws.region.trim().is_empty() { "us-east-1" } else { aws.region.trim() };
+        args.push(format!("--aws-sigv4 {}", sh(&format!("aws:amz:{region}:{}", aws.service.trim()))));
+        args.push(format!("-u {}", sh(&format!("{}:{}", aws.access_key.trim(), aws.secret_key))));
+        if let Some(token) = aws.session_token.as_deref().filter(|t| !t.trim().is_empty()) {
+            args.push(format!("-H {}", sh(&format!("X-Amz-Security-Token: {}", token.trim()))));
+        }
     }
     for (k, v) in &r.headers {
         args.push(format!("-H {}", sh(&format!("{k}: {v}"))));
@@ -865,6 +881,29 @@ mod tests {
         };
         request.body_drafts.json = r#"{"name": "Ann"}"#.into();
         request
+    }
+
+    #[test]
+    fn an_aws_signature_is_left_to_curl() {
+        let request = ApiRequest {
+            url: "https://{{host}}/bucket/key".into(),
+            auth: Auth {
+                aws: Some(AwsSigV4 {
+                    access_key: "AK".into(),
+                    secret_key: "SK".into(),
+                    service: "s3".into(),
+                    session_token: Some("tok".into()),
+                    ..AwsSigV4::default()
+                }),
+                ..Auth::of(AuthType::AwsSigV4)
+            },
+            ..ApiRequest::default()
+        };
+        let p = parts(&request);
+        let curl = generate(Lang::Curl, &p);
+        assert!(curl.contains("--aws-sigv4 'aws:amz:us-east-1:s3'") && curl.contains("-u 'AK:SK'"), "{curl}");
+        assert!(curl.contains("X-Amz-Security-Token: tok"), "{curl}");
+        assert!(generate(Lang::Python, &p).starts_with("// This request is signed with AWS Signature V4"));
     }
 
     #[test]

@@ -6,10 +6,11 @@ use std::collections::BTreeSet;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 
+use crate::aws_sigv4;
 use crate::inherit::{Ancestors, apply_defaults};
 use crate::model::{
-    ApiKeyLocation, ApiRequest, AuthType, BodyDrafts, BodyType, Environment, FormDataKind, HttpMethod, Kv, StoredFile,
-    Workspace, now_ms,
+    ApiKeyLocation, ApiRequest, AuthType, AwsSigV4, BodyDrafts, BodyType, Environment, FormDataKind, HttpMethod, Kv,
+    StoredFile, Workspace, now_ms,
 };
 use crate::template::{VarMap, missing_host_variables, normalize_url, resolve, var_map};
 
@@ -37,12 +38,15 @@ pub struct Prepared {
 pub enum PrepareError {
     /// A file attached to the body couldn't be read.
     File { name: String, reason: String },
+    /// The auth couldn't be applied, e.g. a signature without its keys.
+    Auth(String),
 }
 
 impl std::fmt::Display for PrepareError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::File { name, reason } => write!(f, "Couldn't read the attached file \"{name}\": {reason}"),
+            Self::Auth(why) => f.write_str(why),
         }
     }
 }
@@ -101,11 +105,17 @@ pub fn prepare_with(
             headers.push(("Content-Type".into(), body.content_type.clone()));
         }
     }
+    let body = body.map(|b| b.bytes);
+    if let Some(aws) = &parts.aws {
+        let bytes = body.as_deref().unwrap_or_default();
+        aws_sigv4::sign(aws, parts.method.as_str(), &parts.url, &mut headers, bytes, now)
+            .map_err(PrepareError::Auth)?;
+    }
     Ok(Prepared {
         method: parts.method,
         url: parts.url,
         headers,
-        body: body.map(|b| b.bytes),
+        body,
         follow_redirects: parts.follow_redirects,
         verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
@@ -131,6 +141,8 @@ pub struct Parts {
     pub verify_tls: bool,
     pub timeout_ms: u64,
     pub digest: Option<(String, String)>,
+    /// Signed by [`prepare_with`] once the body is serialized.
+    pub aws: Option<AwsSigV4>,
     pub unresolved: Vec<String>,
     pub missing_host: Vec<String>,
 }
@@ -146,6 +158,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
 
     let auth = &request.auth;
     let mut digest = None;
+    let mut aws = None;
     let field = |v: &Option<String>, misses: &mut BTreeSet<String>| resolve(v.as_deref().unwrap_or(""), vars, misses);
     match auth.kind {
         AuthType::Basic => {
@@ -161,6 +174,17 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
             if !user.is_empty() || !pass.is_empty() {
                 digest = Some((user, pass));
             }
+        }
+        AuthType::AwsSigV4 => {
+            let a = auth.aws.clone().unwrap_or_default();
+            let mut get = |v: &str| resolve(v, vars, &mut misses);
+            aws = Some(AwsSigV4 {
+                access_key: get(&a.access_key),
+                secret_key: get(&a.secret_key),
+                region: get(&a.region),
+                service: get(&a.service),
+                session_token: a.session_token.as_deref().map(&mut get),
+            });
         }
         AuthType::Bearer => {
             let token = field(&auth.token, &mut misses);
@@ -215,6 +239,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
         verify_tls: request.verifies_tls(),
         timeout_ms: request.timeout_ms,
         digest,
+        aws,
         unresolved: misses.into_iter().collect(),
         missing_host,
     }
