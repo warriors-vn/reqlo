@@ -12,6 +12,7 @@ mod tabs;
 mod tree;
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
@@ -140,6 +141,15 @@ impl Workbench {
             .filter(|id| data.environments.iter().any(|e| &e.id == id));
 
         let editor = cx.new(|cx| RequestEditor::new(window, cx));
+        let this = cx.weak_entity();
+        editor.update(cx, |e, cx| {
+            e.set_var_names(
+                Rc::new(move |cx: &App| {
+                    this.upgrade().map(|w| w.read(cx).token_vars().into_keys().collect()).unwrap_or_default()
+                }),
+                cx,
+            )
+        });
         let response = cx.new(|cx| ResponseView::new(window, cx).mockable());
         let ws_console = cx.new(|cx| WsConsole::new(window, cx));
         let history = cx.new(|cx| HistoryView::new(window, cx));

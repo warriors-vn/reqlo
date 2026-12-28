@@ -44,6 +44,19 @@ fn placeholders(input: &str) -> Vec<(usize, usize, &str)> {
     found
 }
 
+/// The `{{name` being typed at byte `cursor`, for completing it: where the
+/// name starts and what of it is typed so far. None once the braces are
+/// closed or the text since them can't be a name.
+pub fn partial_name_at(input: &str, cursor: usize) -> Option<(usize, &str)> {
+    let before = input.get(..cursor)?;
+    let open = before.rfind("{{")?;
+    if before.rfind("}}").is_some_and(|close| close > open) {
+        return None;
+    }
+    let partial = &before[open + 2..];
+    partial.chars().all(is_name_char).then_some((open + 2, partial))
+}
+
 /// Every variable name referenced in `input`.
 pub fn referenced_names(input: &str) -> Vec<String> {
     placeholders(input).into_iter().map(|(_, _, name)| name.to_owned()).collect()
@@ -172,5 +185,27 @@ mod tests {
         let unresolved: BTreeSet<String> = ["baseUrl".to_string(), "token".to_string()].into();
         assert_eq!(missing_host_variables("{{baseUrl}}/users", "/users", &unresolved), ["baseUrl"]);
         assert!(missing_host_variables("{{baseUrl}}/users", "https://x/users", &unresolved).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod partial_name_tests {
+    use super::partial_name_at;
+
+    #[test]
+    fn finds_the_name_being_typed() {
+        assert_eq!(partial_name_at("{{base", 6), Some((2, "base")));
+        assert_eq!(partial_name_at("https://{{", 10), Some((10, "")));
+        assert_eq!(partial_name_at("{{a}}/{{b.c-d", 13), Some((8, "b.c-d")));
+        // The caret mid-name completes only what is before it.
+        assert_eq!(partial_name_at("{{host}}", 4), Some((2, "ho")));
+    }
+
+    #[test]
+    fn stops_once_closed_or_not_a_name() {
+        assert_eq!(partial_name_at("{{host}}/x", 10), None);
+        assert_eq!(partial_name_at("{{a b", 5), None);
+        assert_eq!(partial_name_at("plain", 5), None);
+        assert_eq!(partial_name_at("{{é", 3), None);
     }
 }

@@ -33,6 +33,7 @@ icons! {
     "bell",
     "book-open",
     "bot",
+    "braces",
     "building-2",
     "calendar",
     "case-sensitive",
@@ -141,6 +142,7 @@ pub enum Ph {
     Pencil,
     Star,
     StarFill,
+    Braces,
 }
 
 impl IconNamed for Ph {
@@ -153,6 +155,7 @@ impl IconNamed for Ph {
             Ph::Pencil => "icons/pencil.svg",
             Ph::Star => "icons/star.svg",
             Ph::StarFill => "icons/star-fill.svg",
+            Ph::Braces => "icons/braces.svg",
         }
         .into()
     }

@@ -32,6 +32,7 @@ use crate::auth_editor::{AuthEditor, AuthEvent};
 use crate::form_editor::{FormEditor, FormEvent};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::theme::{format_bytes, request_badge};
+use crate::var_suggest::{VarNames, VarSuggest};
 use crate::ws_console::WsStatus;
 
 type Choice = SelectState<SearchableVec<SharedString>>;
@@ -84,6 +85,7 @@ pub struct RequestEditor {
     name: Entity<InputState>,
     method: Entity<Choice>,
     url: Entity<InputState>,
+    url_suggest: Entity<VarSuggest>,
     params: Entity<KvEditor>,
     headers: Entity<KvEditor>,
     body_type: Entity<Choice>,
@@ -155,6 +157,7 @@ impl RequestEditor {
             cx.new(|cx| SelectState::new(SearchableVec::new(body_types), Some(IndexPath::new(0)), window, cx));
         let name = cx.new(|cx| InputState::new(window, cx).placeholder("Request name"));
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(HTTP_URL_HINT));
+        let url_suggest = cx.new(|cx| VarSuggest::new(url.clone(), cx));
         let subprotocols = cx.new(|cx| InputState::new(window, cx).placeholder("graphql-transport-ws, json"));
         let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
@@ -266,6 +269,7 @@ impl RequestEditor {
             name,
             method,
             url,
+            url_suggest,
             params,
             headers,
             body_type,
@@ -396,6 +400,11 @@ impl RequestEditor {
     }
 
     /// The response the Extract and Tests tabs preview against.
+    /// Where the URL field finds the variables it completes.
+    pub fn set_var_names(&mut self, names: VarNames, cx: &mut Context<Self>) {
+        self.url_suggest.update(cx, |s, _| s.set_names(names));
+    }
+
     pub fn set_last_response(&mut self, response: Option<&crate::net::Response>, cx: &mut Context<Self>) {
         self.last = response.map(|r| Rc::new(Received::of(r)));
         let last = self.last.clone();
@@ -1108,19 +1117,27 @@ impl Render for RequestEditor {
                             .text_color(request_badge(&self.request, cx).1)
                             .child(Select::new(&self.method).small().id("method")),
                     )
-                    .child(div().flex_1().child(Input::new(&self.url).small().id("url").on_paste({
-                        let this = cx.entity().downgrade();
-                        move |item, _, cx| {
-                            // A plain URL pastes as text, as usual.
-                            let Some(text) = item.text().filter(|t| reqlo_core::curl::looks_like_curl(t)) else {
-                                return false;
-                            };
-                            if reqlo_core::curl::parse(&text).url.is_empty() {
-                                return false;
-                            }
-                            this.update(cx, |_, cx| cx.emit(RequestEvent::PasteCurl(text))).is_ok()
-                        }
-                    })))
+                    .child(
+                        VarSuggest::wrap(
+                            &self.url_suggest,
+                            Input::new(&self.url).small().id("url").on_paste({
+                                let this = cx.entity().downgrade();
+                                move |item, _, cx| {
+                                    // A plain URL pastes as text, as usual.
+                                    let Some(text) = item.text().filter(|t| reqlo_core::curl::looks_like_curl(t))
+                                    else {
+                                        return false;
+                                    };
+                                    if reqlo_core::curl::parse(&text).url.is_empty() {
+                                        return false;
+                                    }
+                                    this.update(cx, |_, cx| cx.emit(RequestEvent::PasteCurl(text))).is_ok()
+                                }
+                            }),
+                            cx,
+                        )
+                        .flex_1(),
+                    )
                     .when_some(net_controls, |el, (timeout, redirects)| el.child(timeout).child(redirects))
                     .when(!is_ws, |el| {
                         el.child(
@@ -1128,7 +1145,9 @@ impl Render for RequestEditor {
                                 .small()
                                 .ghost()
                                 .label("Code")
-                                .tooltip("Copy this request as cURL, JavaScript or Python")
+                                .tooltip(
+                                    "Copy this request as code: cURL, fetch, Axios, Python, Go, Rust, Java, C# or PHP",
+                                )
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::ShowCode))),
                         )
                     })

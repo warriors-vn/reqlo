@@ -14,6 +14,7 @@ mod request_editor;
 mod response_view;
 mod runner_view;
 mod theme;
+mod var_suggest;
 mod workbench;
 mod ws_console;
 
