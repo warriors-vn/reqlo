@@ -26,7 +26,7 @@ impl ResponseView {
         if r.error.is_some() || r.body.is_empty() {
             return;
         }
-        let body = self.panes().iter().position(|p| *p == Pane::Body).unwrap_or(0);
+        let Some(body) = self.panes().iter().position(|p| *p == Pane::Body) else { return };
         if self.tab != body {
             self.tab = body;
             cx.notify();
@@ -78,7 +78,12 @@ enum Pane {
     Events,
     /// An image drawn, or a way to open a page or PDF elsewhere.
     Preview,
+    /// The body as text: pretty-printed when it is JSON.
     Body,
+    /// JSON as it was received, when Body shows it pretty-printed.
+    Raw,
+    /// What a binary body is, in place of text nobody can read.
+    Summary,
     Headers,
 }
 
@@ -97,6 +102,11 @@ pub struct ResponseView {
     scroll: ScrollHandle,
     tab: usize,
     body: Entity<EditorState>,
+    raw: Entity<EditorState>,
+    /// Body shows JSON pretty-printed, so Raw is offered.
+    pretty: bool,
+    /// The body isn't text.
+    binary: bool,
     /// Whether "Save as mock" is offered: only for the open request's own
     /// response, not a history entry's.
     mockable: bool,
@@ -203,6 +213,7 @@ pub fn language_for_type(content_type: &str, shown: &str) -> &'static str {
 impl ResponseView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
+        let raw = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
         Self {
             response: None,
             sending: false,
@@ -212,6 +223,9 @@ impl ResponseView {
             scroll: ScrollHandle::new(),
             tab: 0,
             body,
+            raw,
+            pretty: false,
+            binary: false,
             mockable: false,
         }
     }
@@ -239,8 +253,11 @@ impl ResponseView {
     fn panes(&self) -> &'static [Pane] {
         match &self.preview {
             _ if self.events.is_some() => &[Pane::Events, Pane::Body, Pane::Headers],
-            Some(Preview::Image(_)) => &[Pane::Preview, Pane::Body, Pane::Headers],
+            Some(Preview::Image(_)) => &[Pane::Preview, Pane::Headers],
+            Some(Preview::Page { extension: "pdf", .. }) => &[Pane::Preview, Pane::Headers],
             Some(Preview::Page { .. }) => &[Pane::Body, Pane::Preview, Pane::Headers],
+            None if self.binary => &[Pane::Summary, Pane::Headers],
+            None if self.pretty => &[Pane::Body, Pane::Raw, Pane::Headers],
             None => &[Pane::Body, Pane::Headers],
         }
     }
@@ -260,15 +277,21 @@ impl ResponseView {
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
         let text = response.as_ref().map(display_body).unwrap_or_default();
         let language = response.as_ref().map_or("text", |r| language_for(r, &text));
+        let raw = response.as_ref().map(|r| String::from_utf8_lossy(&r.body).into_owned()).unwrap_or_default();
+        let before = self.panes();
+        self.pretty = language == "json" && raw != text;
+        self.binary = response.as_ref().is_some_and(|r| r.error.is_none() && std::str::from_utf8(&r.body).is_err());
         self.body.update(cx, |s, cx| {
             s.set_highlighter(language, cx);
             s.set_value(text, window, cx)
         });
+        if self.pretty {
+            self.raw.update(cx, |s, cx| s.set_value(raw, window, cx));
+        }
         let events = response
             .as_ref()
             .filter(|r| r.error.is_none() && sse::is_event_stream(r.content_type()))
             .map(|r| sse::parse_events(&String::from_utf8_lossy(&r.body)));
-        let before = self.panes();
         self.events = events;
         self.preview = response.as_ref().and_then(preview_for);
         if self.panes() != before {
@@ -332,7 +355,7 @@ impl Render for ResponseView {
                         .child("Mocked"),
                 )
             });
-        let find = (r.error.is_none() && !r.body.is_empty()).then(|| {
+        let find = (r.error.is_none() && !r.body.is_empty() && self.panes().contains(&Pane::Body)).then(|| {
             Button::new("find-in-response")
                 .small()
                 .ghost()
@@ -378,6 +401,30 @@ impl Render for ResponseView {
             render_events(self.events.as_deref().unwrap_or_default(), None, cx)
         } else if pane == Pane::Body {
             div().size_full().child(Editor::new(&self.body).readonly(true).h_full()).into_any_element()
+        } else if pane == Pane::Raw {
+            div().size_full().child(Editor::new(&self.raw).readonly(true).h_full()).into_any_element()
+        } else if pane == Pane::Summary {
+            let ct = r.content_type();
+            v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .text_sm()
+                .text_color(muted)
+                .child(format!(
+                    "A binary body: {}{}.",
+                    format_bytes(r.body.len()),
+                    if ct.is_empty() { String::new() } else { format!(" of {ct}") }
+                ))
+                .child(
+                    Button::new("save-binary")
+                        .small()
+                        .icon(IconName::ArrowDown)
+                        .label("Save to file")
+                        .on_click(cx.listener(|this, _, window, cx| this.save_to_file(window, cx))),
+                )
+                .into_any_element()
         } else if pane == Pane::Preview
             && let Some(preview) = preview.take()
         {
@@ -411,8 +458,11 @@ impl Render for ResponseView {
                                 Tab::new().label(match pane {
                                     Pane::Events => format!("Events {}", self.events.as_ref().map_or(0, Vec::len)),
                                     Pane::Preview => "Preview".into(),
+                                    Pane::Body if self.pretty => "Pretty".into(),
                                     Pane::Body if self.panes()[0] != Pane::Body => "Raw".into(),
                                     Pane::Body => "Body".into(),
+                                    Pane::Raw => "Raw".into(),
+                                    Pane::Summary => "Summary".into(),
                                     Pane::Headers => format!("Headers {}", r.headers.len()),
                                 })
                             }))
