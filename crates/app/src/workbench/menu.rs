@@ -9,6 +9,7 @@ use gpui_kit::{prelude::*, *};
 
 use super::{Main, Workbench};
 use crate::assets::Ph;
+use reqlo_core::model::Protocol;
 
 impl Workbench {
     /// The actions a row's menu offers, the same as its hover buttons plus
@@ -35,12 +36,20 @@ impl Workbench {
         let mut menu = menu.item(item("Rename", Icon::new(Ph::Pencil), Workbench::rename));
         if let Some((collection, folder)) = place {
             let this = this.clone();
-            let (c, f) = (collection.clone(), folder.clone());
+            let (c, f) = (&collection, &folder);
             menu = menu
                 .item(PopupMenuItem::new("New request").icon(IconName::Plus).on_click({
-                    let this = this.clone();
+                    let (this, c, f) = (this.clone(), c.clone(), f.clone());
                     move |_, window, cx| {
                         let _ = this.update(cx, |wb, cx| wb.new_request(Some(c.clone()), f.clone(), window, cx));
+                    }
+                }))
+                .item(PopupMenuItem::new("New WebSocket request").icon(IconName::Plus).on_click({
+                    let (this, c, f) = (this.clone(), c.clone(), f.clone());
+                    move |_, window, cx| {
+                        let _ = this.update(cx, |wb, cx| {
+                            wb.new_request_of(Some(c.clone()), f.clone(), Protocol::Websocket, window, cx)
+                        });
                     }
                 }))
                 .item(PopupMenuItem::new("New folder").icon(IconName::FolderClosed).on_click(move |_, window, cx| {

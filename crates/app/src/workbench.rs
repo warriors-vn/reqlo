@@ -1112,9 +1112,21 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.new_request_of(collection, folder, Protocol::Http, window, cx)
+    }
+
+    pub(super) fn new_request_of(
+        &mut self,
+        collection: Option<String>,
+        folder: Option<String>,
+        protocol: Protocol,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let siblings = self.data.requests.iter().filter(|r| r.collection_id == collection && r.folder_id == folder);
         let request = ApiRequest {
             workspace_id: self.data.workspace.id.clone(),
+            protocol,
             position: Self::next_position(siblings.map(|r| &r.position)),
             collection_id: collection,
             folder_id: folder.clone(),
