@@ -43,6 +43,8 @@ fn main() {
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
+        // Bottom right, as on the web: at the top they cover Code and Send.
+        cx.global_mut::<gpui_kit::component::Theme>().notification.placement = Anchor::BottomRight;
         workbench::keys::init(cx);
         #[cfg(feature = "driver")]
         files::drop_keys::init(cx);
