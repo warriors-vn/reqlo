@@ -4,10 +4,11 @@
 //! Kept free of the UI so it builds and tests on its own (`cargo test -p
 //! reqlo-http`).
 
+use std::collections::HashMap;
 use std::error::Error as StdError;
 use std::fmt;
 use std::io;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -73,6 +74,75 @@ pub struct ProxySettings {
     pub bypass: String,
 }
 
+/// A certificate the client shows the servers that ask for one (mutual
+/// TLS), read from PEM files.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ClientCert {
+    /// `api.example.com`, `*.example.com` for its subdomains, either with
+    /// `:port` to narrow it to one port.
+    pub host: String,
+    /// The certificate (and its chain), in PEM.
+    pub cert: String,
+    /// The private key, in PEM; empty when it's in the certificate's file.
+    pub key: String,
+}
+
+impl ClientCert {
+    /// Whether a request to `url` shows this certificate.
+    pub fn matches(&self, url: &Url) -> bool {
+        let pattern = self.host.trim().to_ascii_lowercase();
+        // `name:port`, `[v6]:port`, or no port; a bare v6 address has colons
+        // of its own.
+        let (name, port) = match pattern.rsplit_once(':') {
+            Some((name, port)) if !name.contains(':') || name.ends_with(']') => match port.parse::<u16>() {
+                Ok(port) => (name.to_owned(), Some(port)),
+                Err(_) => return false,
+            },
+            _ => (pattern.clone(), None),
+        };
+        let Some(host) = url.host_str().map(|h| h.trim_start_matches('[').trim_end_matches(']').to_ascii_lowercase())
+        else {
+            return false;
+        };
+        let name = name.trim_start_matches('[').trim_end_matches(']');
+        let host_ok = match name.strip_prefix("*.") {
+            Some(parent) => host.ends_with(&format!(".{parent}")),
+            None => !name.is_empty() && host == name,
+        };
+        host_ok && port.is_none_or(|p| url.port_or_known_default() == Some(p))
+    }
+
+    /// Reads and parses the files, saying in a sentence what's wrong.
+    pub fn identity(&self) -> Result<reqwest::Identity, String> {
+        let read = |path: &str, what: &str| {
+            std::fs::read(path.trim()).map_err(|e| format!("Couldn't read the client {what} {}: {e}", path.trim()))
+        };
+        if self.cert.trim().is_empty() {
+            return Err("Choose the client certificate's file.".into());
+        }
+        let mut pem = read(&self.cert, "certificate")?;
+        if !self.key.trim().is_empty() {
+            pem.push(b'\n');
+            pem.extend(read(&self.key, "key")?);
+        }
+        let text = String::from_utf8_lossy(&pem);
+        if !text.contains("-----BEGIN CERTIFICATE-----") {
+            return Err("The certificate file isn't PEM (-----BEGIN CERTIFICATE-----). Convert a .p12 or .pfx with \
+                        openssl pkcs12 -nodes."
+                .into());
+        }
+        if text.contains("ENCRYPTED PRIVATE KEY") || text.contains("Proc-Type: 4,ENCRYPTED") {
+            return Err("The private key has a passphrase; Reqlo needs it without one (openssl pkey).".into());
+        }
+        if !text.contains("PRIVATE KEY-----") {
+            return Err("No private key found. Choose the key's file, or one with both in it.".into());
+        }
+        reqwest::Identity::from_pem(&pem)
+            .map_err(|e| format!("The certificate and key can't be used together: {}", chain_text(&e)))
+    }
+}
+
 /// What the bypass list starts as, so a local server isn't sent to the proxy.
 pub const DEFAULT_BYPASS: &str = "localhost, 127.0.0.1, ::1";
 
@@ -119,6 +189,7 @@ fn build(
     verify_tls: bool,
     cookies: Option<Arc<dyn CookieStore>>,
     proxy: &ProxySettings,
+    identity: Option<reqwest::Identity>,
 ) -> Result<reqwest::Client, SendError> {
     let mut defaults = HeaderMap::new();
     defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
@@ -129,6 +200,9 @@ fn build(
     let mut builder = reqwest::Client::builder();
     if let Some(cookies) = cookies {
         builder = builder.cookie_provider(Arc::new(Shared(cookies)));
+    }
+    if let Some(identity) = identity {
+        builder = builder.identity(identity);
     }
     match proxy.mode {
         ProxyMode::System => {}
@@ -203,6 +277,10 @@ impl fmt::Display for SendError {
 
 impl StdError for SendError {}
 
+/// A certificate's place in the list, the redirect mode and the certificate
+/// check.
+type CertClient = (usize, bool, bool);
+
 /// Pooled clients, one per redirect mode and certificate check: reqwest fixes
 /// both per client, and building a client per send would throw the
 /// connection pool away every time. The unchecked pair is built on first use.
@@ -214,6 +292,10 @@ pub struct HttpClient {
     user_agent: String,
     cookies: Option<Arc<dyn CookieStore>>,
     proxy: ProxySettings,
+    certs: Arc<[ClientCert]>,
+    /// Clients that show a certificate, built on first use: by the
+    /// certificate's place in `certs`, redirect mode and certificate check.
+    with_cert: Arc<Mutex<HashMap<CertClient, reqwest::Client>>>,
 }
 
 impl HttpClient {
@@ -225,37 +307,64 @@ impl HttpClient {
     /// Cookies the responses set go into `cookies`, and come back out on
     /// later requests, redirects included.
     pub fn with_cookies(user_agent: &str, cookies: Option<Arc<dyn CookieStore>>) -> Result<Self, SendError> {
-        Self::configured(user_agent, cookies, ProxySettings::default())
+        Self::configured(user_agent, cookies, ProxySettings::default(), Vec::new())
     }
 
-    /// As `with_cookies`, sending through `proxy`.
+    /// As `with_cookies`, sending through `proxy` and showing the first of
+    /// `certs` that matches the host to a server that asks for one.
     pub fn configured(
         user_agent: &str,
         cookies: Option<Arc<dyn CookieStore>>,
         proxy: ProxySettings,
+        certs: Vec<ClientCert>,
     ) -> Result<Self, SendError> {
         Ok(Self {
-            following: build(user_agent, true, true, cookies.clone(), &proxy)?,
-            manual: build(user_agent, false, true, cookies.clone(), &proxy)?,
+            following: build(user_agent, true, true, cookies.clone(), &proxy, None)?,
+            manual: build(user_agent, false, true, cookies.clone(), &proxy, None)?,
             unchecked: Arc::default(),
             user_agent: user_agent.to_owned(),
             cookies,
             proxy,
+            certs: certs.into(),
+            with_cert: Arc::default(),
         })
     }
 
-    fn client(&self, follow_redirects: bool, verify_tls: bool) -> Result<&reqwest::Client, SendError> {
+    fn client(&self, url: &Url, follow_redirects: bool, verify_tls: bool) -> Result<reqwest::Client, SendError> {
+        if url.scheme() == "https"
+            && let Some(ix) = self.certs.iter().position(|c| c.matches(url))
+        {
+            let mut built = self.with_cert.lock().unwrap();
+            if let Some(client) = built.get(&(ix, follow_redirects, verify_tls)) {
+                return Ok(client.clone());
+            }
+            let cert = &self.certs[ix];
+            let identity = cert.identity().map_err(|e| {
+                SendError::Other(format!("The client certificate for {} can't be used. {e}", cert.host))
+            })?;
+            let client = build(
+                &self.user_agent,
+                follow_redirects,
+                verify_tls,
+                self.cookies.clone(),
+                &self.proxy,
+                Some(identity),
+            )?;
+            built.insert((ix, follow_redirects, verify_tls), client.clone());
+            return Ok(client);
+        }
         if verify_tls {
-            return Ok(if follow_redirects { &self.following } else { &self.manual });
+            return Ok(if follow_redirects { self.following.clone() } else { self.manual.clone() });
         }
         let pair = self.unchecked.get_or_init(|| {
             let build = |follow| {
-                build(&self.user_agent, follow, false, self.cookies.clone(), &self.proxy).map_err(|e| e.to_string())
+                build(&self.user_agent, follow, false, self.cookies.clone(), &self.proxy, None)
+                    .map_err(|e| e.to_string())
             };
             Ok([build(true)?, build(false)?])
         });
         match pair {
-            Ok([following, manual]) => Ok(if follow_redirects { following } else { manual }),
+            Ok([following, manual]) => Ok(if follow_redirects { following.clone() } else { manual.clone() }),
             Err(e) => Err(SendError::Other(e.clone())),
         }
     }
@@ -285,7 +394,7 @@ impl HttpClient {
             headers.append(header_name, header_value);
         }
 
-        let client = self.client(request.follow_redirects, request.verify_tls)?;
+        let client = self.client(&url, request.follow_redirects, request.verify_tls)?;
         let mut builder = client.request(method, url.clone()).headers(headers);
         if let Some(body) = request.body {
             builder = builder.body(body);

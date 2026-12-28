@@ -367,7 +367,7 @@ async fn a_manual_proxy_carries_the_request_except_for_the_bypassed_hosts() {
         String::from_utf8(body).unwrap()
     };
 
-    let client = HttpClient::configured("reqlo-test", None, settings("")).unwrap();
+    let client = HttpClient::configured("reqlo-test", None, settings(""), vec![]).unwrap();
     assert_eq!(body(client.clone(), "http://api.example.invalid/users?page=2".into()).await, "via proxy");
     assert_eq!(body(client, format!("{direct}/local")).await, "via proxy");
     let heads: Vec<String> =
@@ -375,10 +375,11 @@ async fn a_manual_proxy_carries_the_request_except_for_the_bypassed_hosts() {
     assert_eq!(heads[0], "GET http://api.example.invalid/users?page=2 HTTP/1.1");
     assert!(heads[1].starts_with("GET http://127.0.0.1:"), "{}", heads[1]);
 
-    let client = HttpClient::configured("reqlo-test", None, settings(DEFAULT_BYPASS)).unwrap();
+    let client = HttpClient::configured("reqlo-test", None, settings(DEFAULT_BYPASS), vec![]).unwrap();
     assert_eq!(body(client, format!("{direct}/local")).await, "direct");
     let client =
-        HttpClient::configured("reqlo-test", None, ProxySettings { mode: ProxyMode::Off, ..settings("") }).unwrap();
+        HttpClient::configured("reqlo-test", None, ProxySettings { mode: ProxyMode::Off, ..settings("") }, vec![])
+            .unwrap();
     assert_eq!(body(client, format!("{direct}/local")).await, "direct");
 }
 
@@ -391,5 +392,101 @@ fn a_proxy_address_is_checked() {
     assert!(manual("proxy:8080").check().unwrap_err().contains("starts with"));
     assert!(manual("ftp://proxy").check().unwrap_err().contains("ftp"));
     assert!(ProxySettings { mode: ProxyMode::System, ..manual("") }.check().is_ok());
-    assert!(HttpClient::configured("t", None, manual("nope")).is_err());
+    assert!(HttpClient::configured("t", None, manual("nope"), vec![]).is_err());
+}
+
+/// A CA, a client certificate it signed (in PEM files under `dir`), and an
+/// HTTPS server for `localhost` that only answers a client showing one.
+async fn serve_mutual_tls(dir: &std::path::Path) -> (String, ClientCert) {
+    use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, ExtendedKeyUsagePurpose, IsCa, KeyPair};
+    let mut ca_params = CertificateParams::new(vec![]).unwrap();
+    ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
+    let ca = CertifiedIssuer::self_signed(ca_params, KeyPair::generate().unwrap()).unwrap();
+    let mut client_params = CertificateParams::new(vec!["reqlo-client".to_owned()]).unwrap();
+    client_params.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
+    let client_key = KeyPair::generate().unwrap();
+    let client_cert = client_params.signed_by(&client_key, &ca).unwrap();
+    std::fs::write(dir.join("client.pem"), client_cert.pem()).unwrap();
+    std::fs::write(dir.join("client.key"), client_key.serialize_pem()).unwrap();
+
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(ca.der().clone()).unwrap();
+    let verifier =
+        rustls::server::WebPkiClientVerifier::builder_with_provider(Arc::new(roots), provider.clone()).build().unwrap();
+    let server = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(server.signing_key.serialize_der().into());
+    let config = rustls::ServerConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(vec![server.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((socket, _)) = listener.accept().await else { return };
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                let Ok(mut tls) = acceptor.accept(socket).await else { return };
+                let mut buf = [0u8; 4096];
+                let _ = tls.read(&mut buf).await;
+                let _ = tls.write_all(&reply("200 OK", &[], "hello, client")[0]).await;
+                let _ = tls.shutdown().await;
+            });
+        }
+    });
+    let cert = ClientCert {
+        host: format!("localhost:{port}"),
+        cert: dir.join("client.pem").display().to_string(),
+        key: dir.join("client.key").display().to_string(),
+    };
+    (format!("https://localhost:{port}/"), cert)
+}
+
+#[tokio::test]
+async fn a_client_certificate_goes_to_the_hosts_it_is_for() {
+    let dir = std::env::temp_dir().join(format!("reqlo-mtls-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (url, cert) = serve_mutual_tls(&dir).await;
+    let send = |certs: Vec<ClientCert>| {
+        let req = OutgoingRequest { verify_tls: false, ..request(&url) };
+        async move {
+            let client = HttpClient::configured("reqlo-test", None, ProxySettings::default(), certs).unwrap();
+            let mut body = Vec::new();
+            client.send(req, |_| {}, |c| body.extend_from_slice(&c)).await.map(|_| String::from_utf8(body).unwrap())
+        }
+    };
+
+    assert_eq!(send(vec![cert.clone()]).await.unwrap(), "hello, client");
+    // In one file, and for every port.
+    let both = dir.join("both.pem");
+    let pem = std::fs::read_to_string(&cert.cert).unwrap() + &std::fs::read_to_string(&cert.key).unwrap();
+    std::fs::write(&both, pem).unwrap();
+    let one_file = ClientCert { host: "localhost".into(), cert: both.display().to_string(), key: String::new() };
+    assert_eq!(send(vec![one_file]).await.unwrap(), "hello, client");
+
+    assert!(send(vec![]).await.is_err());
+    assert!(send(vec![ClientCert { host: "api.example.com".into(), ..cert.clone() }]).await.is_err());
+    let missing = ClientCert { key: dir.join("nope.key").display().to_string(), ..cert };
+    let err = send(vec![missing]).await.unwrap_err().to_string();
+    assert!(err.contains("Couldn't read the client key"), "{err}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_client_certificate_matches_by_host_and_port() {
+    let cert = |host: &str| ClientCert { host: host.into(), ..ClientCert::default() };
+    let url = |s: &str| Url::parse(s).unwrap();
+    assert!(cert("api.example.com").matches(&url("https://API.example.com/x")));
+    assert!(cert("api.example.com:443").matches(&url("https://api.example.com/x")));
+    assert!(!cert("api.example.com:8443").matches(&url("https://api.example.com/x")));
+    assert!(cert("*.example.com").matches(&url("https://a.b.example.com:8443/")));
+    assert!(!cert("*.example.com").matches(&url("https://example.com/")));
+    assert!(!cert("example.com").matches(&url("https://notexample.com/")));
+    assert!(!cert("").matches(&url("https://example.com/")));
+    assert!(cert("[::1]:8443").matches(&url("https://[::1]:8443/")));
+    assert!(cert("::1").matches(&url("https://[::1]:8443/")));
 }

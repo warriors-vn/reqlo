@@ -29,6 +29,7 @@ Features
 * **Local mock responses**: switch a request to mock mode and get a saved response back instantly, with zero network calls; any response can be saved as the mock.
 * **Cookie jar**: cookies servers set, redirects included, are kept per workspace and sent back to the same site; look through and delete them in the Cookies dialog. A Cookie header you write yourself wins.
 * **Proxy**: send through the system's proxy, none, or one you set in Settings (HTTP, HTTPS or SOCKS5, with a login and a list of hosts sent straight). WebSockets go through it too.
+* **Client certificates**: give a PEM certificate and key to the hosts that ask for one (mutual TLS), set per host in Settings.
 * **Self-signed certificates**: turn the certificate check off for one request, for a local server with a self-signed certificate; `curl -k` imports that way.
 * **Streaming responses**: `text/event-stream` renders live, event by event.
 * **WebSocket client**: a two-way message console with direction and size per frame, a filter, and saved drafts. Headers and auth go on the handshake.

@@ -1,6 +1,7 @@
 //! The main window: the collection tree on the left, the open request and its
 //! response on the right.
 
+mod certs;
 mod cookies;
 pub mod keys;
 mod menu;
@@ -259,6 +260,7 @@ impl Workbench {
         };
         this.load_cookies();
         this.load_proxy();
+        this.load_certs();
         let request_auth = this.editor.read(cx).auth_editor();
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.appearance = settings::Appearance::load(&this.store);

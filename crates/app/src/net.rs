@@ -9,7 +9,7 @@ use futures_channel::oneshot;
 use reqlo_core::cookies::Jar;
 use reqlo_core::{MockConfig, Prepared, now_ms, oauth2};
 use reqlo_http::ws::{WsCommand, WsEvent, WsTarget};
-use reqlo_http::{CookieHeader, CookieStore, HttpClient, OutgoingRequest, ProxySettings, loopback};
+use reqlo_http::{ClientCert, CookieHeader, CookieStore, HttpClient, OutgoingRequest, ProxySettings, loopback};
 use url::Url;
 
 /// The most body kept in memory for display; the rest is counted, not kept.
@@ -47,6 +47,7 @@ pub struct Net {
     runtime: tokio::runtime::Runtime,
     client: HttpClient,
     proxy: ProxySettings,
+    certs: Vec<ClientCert>,
     /// The open workspace's cookies, which every HTTP send uses.
     pub cookies: Arc<CookieJar>,
 }
@@ -148,7 +149,7 @@ impl Net {
             .expect("start the network runtime");
         let cookies = Arc::new(CookieJar::default());
         let client = HttpClient::with_cookies(&user_agent(), Some(cookies.clone())).expect("build the HTTP client");
-        Self { runtime, client, proxy: ProxySettings::default(), cookies }
+        Self { runtime, client, proxy: ProxySettings::default(), certs: Vec::new(), cookies }
     }
 
     pub fn proxy(&self) -> &ProxySettings {
@@ -158,9 +159,23 @@ impl Net {
     /// Sends from now on through `proxy`; a send already going keeps the
     /// route it started on.
     pub fn set_proxy(&mut self, proxy: ProxySettings) -> Result<(), String> {
-        self.client = HttpClient::configured(&user_agent(), Some(self.cookies.clone()), proxy.clone())
+        self.configure(proxy, self.certs.clone())
+    }
+
+    pub fn certs(&self) -> &[ClientCert] {
+        &self.certs
+    }
+
+    /// Shows these certificates from now on, to the hosts they're for.
+    pub fn set_certs(&mut self, certs: Vec<ClientCert>) -> Result<(), String> {
+        self.configure(self.proxy.clone(), certs)
+    }
+
+    fn configure(&mut self, proxy: ProxySettings, certs: Vec<ClientCert>) -> Result<(), String> {
+        self.client = HttpClient::configured(&user_agent(), Some(self.cookies.clone()), proxy.clone(), certs.clone())
             .map_err(|e| e.to_string())?;
         self.proxy = proxy;
+        self.certs = certs;
         Ok(())
     }
 
