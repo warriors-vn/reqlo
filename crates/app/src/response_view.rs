@@ -91,6 +91,9 @@ enum Pane {
 /// arrives.
 const MAX_EVENTS: usize = 1000;
 const MAX_LIVE_TEXT: usize = 100 * 1024;
+/// Bodies over this are shown cut, as plain text: pretty-printing,
+/// highlighting and wrapping megabytes in the editor freezes the window.
+const MAX_SHOWN: usize = 1024 * 1024;
 
 pub struct ResponseView {
     response: Option<Response>,
@@ -107,6 +110,8 @@ pub struct ResponseView {
     pretty: bool,
     /// The body isn't text.
     binary: bool,
+    /// The body is over `MAX_SHOWN`, so Body shows only its start.
+    clipped: bool,
     /// Whether "Save as mock" is offered: only for the open request's own
     /// response, not a history entry's.
     mockable: bool,
@@ -181,6 +186,34 @@ pub fn display_body(response: &Response) -> String {
     text.into_owned()
 }
 
+/// Lines longer than this aren't wrapped: wrapping one with no spaces to
+/// break at (minified JSON) takes the editor seconds.
+const MAX_WRAPPED_LINE: usize = 10_000;
+
+/// Puts `text` in `editor`, wrapped unless a line is too long for that.
+fn show(editor: &Entity<EditorState>, text: String, language: &str, window: &mut Window, cx: &mut App) {
+    let wrap = text.lines().all(|line| line.len() <= MAX_WRAPPED_LINE);
+    editor.update(cx, |s, cx| {
+        // Emptied first, so the old text isn't laid out again under the
+        // new wrapping.
+        s.set_value("", window, cx);
+        s.set_soft_wrap(wrap, window, cx);
+        s.set_highlighter(language, cx);
+        s.set_value(text, window, cx);
+    });
+}
+
+/// The start of a body too large to show whole, as text.
+fn clipped_body(response: &Response) -> String {
+    let head = &response.body[..response.body.len().min(MAX_SHOWN)];
+    let mut text = String::from_utf8_lossy(head).into_owned();
+    // A character the cut split in two.
+    while text.ends_with('\u{FFFD}') {
+        text.pop();
+    }
+    text
+}
+
 /// The highlighting for a response body, from its Content-Type, or from the
 /// text itself when the server didn't say.
 pub fn language_for(response: &Response, shown: &str) -> &'static str {
@@ -226,6 +259,7 @@ impl ResponseView {
             raw,
             pretty: false,
             binary: false,
+            clipped: false,
             mockable: false,
         }
     }
@@ -275,18 +309,22 @@ impl ResponseView {
     }
 
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
-        let text = response.as_ref().map(display_body).unwrap_or_default();
-        let language = response.as_ref().map_or("text", |r| language_for(r, &text));
-        let raw = response.as_ref().map(|r| String::from_utf8_lossy(&r.body).into_owned()).unwrap_or_default();
         let before = self.panes();
+        self.clipped = response.as_ref().is_some_and(|r| r.body.len() > MAX_SHOWN);
+        let (text, language, raw) = match &response {
+            Some(r) if self.clipped => (clipped_body(r), "text", String::new()),
+            Some(r) => {
+                let text = display_body(r);
+                let language = language_for(r, &text);
+                (text, language, String::from_utf8_lossy(&r.body).into_owned())
+            }
+            None => Default::default(),
+        };
         self.pretty = language == "json" && raw != text;
         self.binary = response.as_ref().is_some_and(|r| r.error.is_none() && std::str::from_utf8(&r.body).is_err());
-        self.body.update(cx, |s, cx| {
-            s.set_highlighter(language, cx);
-            s.set_value(text, window, cx)
-        });
+        show(&self.body, text, language, window, cx);
         if self.pretty {
-            self.raw.update(cx, |s, cx| s.set_value(raw, window, cx));
+            show(&self.raw, raw, "json", window, cx);
         }
         let events = response
             .as_ref()
@@ -399,6 +437,16 @@ impl Render for ResponseView {
             div().p_3().text_sm().text_color(theme.danger).child(error.clone()).into_any_element()
         } else if pane == Pane::Events {
             render_events(self.events.as_deref().unwrap_or_default(), None, cx)
+        } else if pane == Pane::Body && self.clipped {
+            v_flex()
+                .size_full()
+                .child(div().px_3().py_1().text_xs().text_color(muted).child(format!(
+                    "Showing the first {} of {} as plain text. Save it to a file to see it all.",
+                    crate::theme::format_bytes(MAX_SHOWN),
+                    crate::theme::format_bytes(r.body.len()),
+                )))
+                .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
+                .into_any_element()
         } else if pane == Pane::Body {
             div().size_full().child(Editor::new(&self.body).readonly(true).h_full()).into_any_element()
         } else if pane == Pane::Raw {
@@ -618,8 +666,18 @@ fn fxhash(bytes: &[u8]) -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::{language_for, mock_problem};
+    use super::{MAX_SHOWN, clipped_body, language_for, mock_problem};
     use crate::net::Response;
+
+    #[test]
+    fn a_clipped_body_does_not_end_in_half_a_character() {
+        // "é" is two bytes: the cut lands between them.
+        let mut body = vec![b'a'; MAX_SHOWN - 1];
+        body.extend("é".repeat(10).as_bytes());
+        let text = clipped_body(&Response { body, ..Response::default() });
+        assert_eq!(text.len(), MAX_SHOWN - 1);
+        assert!(text.ends_with('a'));
+    }
 
     fn response(content_type: Option<&str>) -> Response {
         Response {
