@@ -272,7 +272,7 @@ impl Render for AuthEditor {
                 h_flex()
                     .gap_2()
                     .child(div().text_sm().child("Type"))
-                    .child(Select::new(&self.kind).small().w(px(200.)).id("auth-type")),
+                    .child(div().w(px(200.)).child(Select::new(&self.kind).small().id("auth-type"))),
             )
             .child(match self.auth.kind {
                 AuthType::Inherit => note(match &self.inherited_from {
@@ -295,7 +295,7 @@ impl Render for AuthEditor {
                         h_flex()
                             .gap_2()
                             .child(div().text_sm().child("Add to"))
-                            .child(Select::new(&self.add_to).small().w(px(160.)).id("auth-add-to")),
+                            .child(div().w(px(160.)).child(Select::new(&self.add_to).small().id("auth-add-to"))),
                     )
                     .into_any_element(),
                 AuthType::Oauth2 => self.render_oauth2(cx),
@@ -396,7 +396,7 @@ impl AuthEditor {
                 h_flex()
                     .gap_2()
                     .child(div().text_sm().child("Grant"))
-                    .child(Select::new(&self.grant).small().w(px(200.)).id("oauth-grant")),
+                    .child(div().w(px(200.)).child(Select::new(&self.grant).small().id("oauth-grant"))),
             )
             .when(code_grant, |el| {
                 el.child(pair(
