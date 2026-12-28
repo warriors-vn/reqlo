@@ -87,6 +87,25 @@ Testing
 
 CI runs the same three on every push to `main`. `script/drive-headless` runs the app on a virtual X display and drives it from a script (clicks, typing, screenshots), so the UI can be checked without opening a window on your desktop.
 
+Contributing
+------------
+
+Bug reports, ideas and pull requests are welcome.
+
+* **Bugs and ideas**: open an [issue][issues]. For a bug, say what you did, what you expected and what happened, plus your OS and the Reqlo version (or commit). A screenshot, or a small collection export that shows the problem, helps a lot. Blank out tokens and passwords first.
+* **Pull requests**:
+  1. Fork the repo and branch off `main`.
+  2. Build and run it as described in [Building from source](#building-from-source).
+  3. Keep each pull request to one change. Add or update tests in the crate you touch; most logic lives in `crates/core`, which is tested without a UI.
+  4. Before you push, run the three checks under [Testing](#testing). CI runs the same ones and fails on any warning.
+  5. For a UI change, check it in the app, or with `script/drive-headless`. Add a screenshot to the pull request.
+* **Commit messages** follow [Conventional Commits](https://www.conventionalcommits.org), for example `feat(runner): stop at the first failure` or `fix(auth): renew an expired token before sending`. Release notes are generated from them with [git-cliff](https://git-cliff.org), so `feat`, `fix`, `perf`, `refactor` and `docs` commits show up in the changelog.
+* **Code style**: `cargo fmt` with the repo's `rustfmt.toml` (120 columns). Comments say why, not what.
+* **Privacy**: Reqlo is local-first. A change must not send data anywhere the user didn't ask for, and must not need an account.
+
+By contributing, you agree that your work is licensed under the project's MIT license.
+
+[issues]: https://github.com/warriors-vn/reqlo/issues
 [rust-img]: https://github.com/warriors-vn/reqlo/actions/workflows/rust.yml/badge.svg?branch=main
 [rust]: https://github.com/warriors-vn/reqlo/actions/workflows/rust.yml
 [release-img]: https://img.shields.io/github/v/release/warriors-vn/reqlo
