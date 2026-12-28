@@ -19,6 +19,7 @@ mod var_suggest;
 mod workbench;
 mod ws_console;
 
+use gpui_kit::component::{WindowExt as _, notification::Notification};
 use gpui_kit::*;
 use reqlo_store::Store;
 
@@ -30,6 +31,14 @@ fn main() {
             eprintln!("reqlo: can't open {}: {e}", path.display());
             std::process::exit(1);
         }
+    };
+
+    // Each copy of the app keeps the workspace in memory and saves over the
+    // other's changes, so a second one warns. The lock goes with the process.
+    let lock = std::fs::File::options().create(true).truncate(false).write(true).open(path.with_extension("lock"));
+    let alone = match &lock {
+        Ok(file) => file.try_lock().is_ok(),
+        Err(_) => true,
     };
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
@@ -45,7 +54,21 @@ fn main() {
             app_id: Some("reqlo".into()),
             ..Default::default()
         };
-        gpui_kit::open_window(options, cx, move |window, cx| cx.new(|cx| workbench::Workbench::new(store, window, cx)))
-            .detach_and_log_err(cx);
+        let _lock = &lock;
+        gpui_kit::open_window(options, cx, move |window, cx| {
+            if !alone {
+                window.defer(cx, |window, cx| {
+                    let note = Notification::warning(
+                        "Changes made in one window aren't shown in the other, and saving from the older one can \
+                         overwrite them. Keep one open, and reopen this one to see the latest.",
+                    )
+                    .title("Reqlo is already open")
+                    .autohide(false);
+                    window.push_notification(note, cx);
+                });
+            }
+            cx.new(|cx| workbench::Workbench::new(store, window, cx))
+        })
+        .detach_and_log_err(cx);
     });
 }
