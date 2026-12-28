@@ -6,6 +6,7 @@ use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    menu::{ContextMenuExt as _, PopupMenuItem},
 };
 use gpui_kit::{prelude::*, *};
 
@@ -61,6 +62,22 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Closes every tab but `id`'s, or only those to its right, and shows
+    /// `id`'s if the one showing went.
+    fn close_tabs_around(&mut self, id: &str, only_right: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.tabs.iter().position(|t| t == id) else { return };
+        if only_right {
+            self.tabs.truncate(ix + 1);
+        } else {
+            self.tabs.retain(|t| t == id);
+        }
+        self.save_tabs();
+        if matches!(&self.main, Main::Request(open) if !self.tabs.contains(open)) {
+            self.open(Main::Request(id.to_owned()), window, cx);
+        }
+        cx.notify();
+    }
+
     pub(super) fn render_tabs(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.tabs.is_empty() {
             return None;
@@ -76,6 +93,7 @@ impl Workbench {
             let name = if request.name.is_empty() { "Untitled".to_owned() } else { request.name.clone() };
             let sending = self.in_flight.as_ref().is_some_and(|(rid, _)| rid == id);
             let (open_id, close_id, middle_id) = (id.clone(), id.clone(), id.clone());
+            let (this, menu_id, last) = (cx.entity().downgrade(), id.clone(), ix + 1 == self.tabs.len());
             Some(
                 h_flex()
                     .id(("tab", ix))
@@ -122,7 +140,27 @@ impl Workbench {
                     .on_mouse_up(
                         MouseButton::Middle,
                         cx.listener(move |this, _, window, cx| this.close_tab(&middle_id, window, cx)),
-                    ),
+                    )
+                    .context_menu(move |menu, _, _| {
+                        let item = |label: &'static str, run: fn(&mut Workbench, &str, &mut Window, &mut Context<Workbench>)| {
+                            let (this, id) = (this.clone(), menu_id.clone());
+                            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                                let _ = this.update(cx, |wb, cx| run(wb, &id, window, cx));
+                            })
+                        };
+                        menu.item(item("Close", Workbench::close_tab))
+                            .item(item("Close others", |wb, id, window, cx| wb.close_tabs_around(id, false, window, cx)))
+                            .item(
+                                item("Close tabs to the right", |wb, id, window, cx| {
+                                    wb.close_tabs_around(id, true, window, cx)
+                                })
+                                .disabled(last),
+                            )
+                            .separator()
+                            .item(item("Duplicate", |wb, id, window, cx| {
+                                wb.duplicate(Main::Request(id.to_owned()), window, cx)
+                            }))
+                    }),
             )
         });
         Some(
