@@ -9,7 +9,8 @@ description: Local-first API client.
 homepage: https://github.com/warriors-vn/reqlo
 license: MIT
 contents:
-  - src: target/${TARGET}/release/reqlo
+  # nfpm expands no variables in paths: CI copies the binary here first.
+  - src: target/package/reqlo
     dst: /usr/bin/reqlo
   - src: crates/app/resources/reqlo.desktop
     dst: /usr/share/applications/reqlo.desktop
