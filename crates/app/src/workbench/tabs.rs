@@ -70,11 +70,17 @@ impl Workbench {
         let _ = self.store.set_setting(&self.tabs_setting(), Some(&self.tabs.join(",")));
     }
 
+    /// Adds the request's tab if it isn't open, and scrolls the strip to it.
     pub(super) fn add_tab(&mut self, id: &str) {
-        if !self.tabs.iter().any(|t| t == id) {
-            self.tabs.push(id.to_owned());
-            self.save_tabs();
-        }
+        let ix = match self.tabs.iter().position(|t| t == id) {
+            Some(ix) => ix,
+            None => {
+                self.tabs.push(id.to_owned());
+                self.save_tabs();
+                self.tabs.len() - 1
+            }
+        };
+        self.tab_scroll.scroll_to_item(ix);
     }
 
     /// Drops the tabs of requests that are gone.
@@ -217,6 +223,7 @@ impl Workbench {
                 .h(px(34.))
                 .w_full()
                 .overflow_x_scroll()
+                .track_scroll(&self.tab_scroll)
                 .bg(bar)
                 .border_b_1()
                 .border_color(border)

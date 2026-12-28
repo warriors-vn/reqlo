@@ -93,6 +93,8 @@ pub struct Workbench {
     last_run_target: Option<Main>,
     /// The requests open as tabs, in order.
     tabs: Vec<String>,
+    /// The tab strip's scroll position: opening a tab brings it into view.
+    tab_scroll: ScrollHandle,
     /// The request opened last, previewed on the variables pages.
     last_request: Option<String>,
     /// Holds focus when no field does, so shortcuts still reach the
@@ -225,6 +227,7 @@ impl Workbench {
             run_flight: None,
             last_run_target: None,
             tabs: Vec::new(),
+            tab_scroll: ScrollHandle::new(),
             last_request: None,
             focus: cx.focus_handle(),
             appearance: settings::Appearance::System,
