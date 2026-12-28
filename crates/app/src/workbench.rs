@@ -110,6 +110,8 @@ pub struct Workbench {
     // The settings page shared by collections, folders, environments and
     // globals: a name, variables, and for containers headers and auth.
     title: Entity<InputState>,
+    /// Filters the sidebar's requests by name or URL.
+    search: Entity<InputState>,
     variables: Entity<KvEditor>,
     default_headers: Entity<KvEditor>,
     default_auth: Entity<AuthEditor>,
@@ -142,6 +144,7 @@ impl Workbench {
         let env_select = cx
             .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search requests…"));
         let variables = cx.new(|cx| KvEditor::new("variables", &[], "Variable", "Value", window, cx));
         let default_headers = cx.new(|cx| KvEditor::new("default-headers", &[], "Header", "Value", window, cx));
         let default_auth = cx.new(|cx| AuthEditor::new(false, window, cx));
@@ -169,6 +172,11 @@ impl Workbench {
             cx.subscribe_in(&title, window, |this, _, e: &InputEvent, window, cx| {
                 if let InputEvent::Change = e {
                     this.save_settings(window, cx);
+                }
+            }),
+            cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
+                if let InputEvent::Change = e {
+                    cx.notify();
                 }
             }),
             cx.subscribe_in(&variables, window, |this, _, _: &KvEvent, window, cx| this.save_settings(window, cx)),
@@ -205,6 +213,7 @@ impl Workbench {
             collapsed: HashSet::new(),
             confirm_delete: None,
             title,
+            search,
             variables,
             default_headers,
             default_auth,
@@ -1903,6 +1912,27 @@ impl Workbench {
 
     fn render_tree(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let mut out = Vec::new();
+        let query = self.search.read(cx).value().trim().to_lowercase();
+        if !query.is_empty() {
+            let found: Vec<ApiRequest> = self
+                .data
+                .requests
+                .iter()
+                .filter(|r| r.name.to_lowercase().contains(&query) || r.url.to_lowercase().contains(&query))
+                .cloned()
+                .collect();
+            let muted = cx.theme().muted_foreground;
+            let heading = match found.len() {
+                0 => "No requests match.".to_string(),
+                1 => "1 request".to_string(),
+                n => format!("{n} requests"),
+            };
+            out.push(div().px_2().pb_1().text_xs().text_color(muted).child(heading).into_any_element());
+            for r in &found {
+                self.request_row("found-", 0, r, &mut out, cx);
+            }
+            return out;
+        }
         let favorites: Vec<ApiRequest> =
             self.data.requests.iter().filter(|r| r.favorite == Some(true)).cloned().collect();
         if !favorites.is_empty() {
@@ -2054,6 +2084,15 @@ impl Workbench {
                             .label("Collection")
                             .on_click(cx.listener(|this, _, window, cx| this.new_collection(window, cx))),
                     ),
+            )
+            .child(
+                div().px_2().pt_2().child(
+                    Input::new(&self.search)
+                        .small()
+                        .id("sidebar-search")
+                        .prefix(Icon::new(IconName::Search).small().text_color(muted))
+                        .cleanable(true),
+                ),
             )
             .children(onboarding)
             .child(v_flex().id("tree").flex_1().min_h_0().overflow_y_scroll().p_2().gap_px().children(tree).when(

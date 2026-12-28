@@ -1,7 +1,7 @@
 //! Keyboard shortcuts: the workbench's actions, their bindings, and the
 //! dialog that lists them. `secondary` is Cmd on macOS and Ctrl elsewhere.
 
-use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, kbd::Kbd, v_flex};
+use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, input::SelectAll, kbd::Kbd, v_flex};
 use gpui_kit::{prelude::*, *};
 
 use super::settings::Appearance;
@@ -34,6 +34,7 @@ actions!(
         ShowCode,
         ToggleTheme,
         ToggleFavorite,
+        SearchRequests,
     ]
 );
 
@@ -52,6 +53,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&DuplicateItem, "Duplicate the open item"),
             (&RenameItem, "Rename the open item"),
             (&ToggleFavorite, "Star or unstar the open request"),
+            (&SearchRequests, "Search the sidebar's requests"),
             (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
@@ -124,6 +126,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-c", ShowCode),
         bind!("secondary-alt-t", ToggleTheme),
         bind!("secondary-shift-s", ToggleFavorite),
+        bind!("secondary-shift-f", SearchRequests),
     ];
     cx.bind_keys(bindings);
 }
@@ -179,6 +182,10 @@ impl Workbench {
                 if matches!(this.main, Main::Request(_)) {
                     this.show_code(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &SearchRequests, window, cx| {
+                this.search.update(cx, |s, cx| s.focus(window, cx));
+                window.dispatch_action(Box::new(SelectAll), cx);
             }))
             .on_action(cx.listener(|this, _: &ToggleFavorite, window, cx| {
                 if let Main::Request(id) = this.main.clone() {
