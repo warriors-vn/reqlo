@@ -109,6 +109,13 @@ pub struct Workbench {
     collapsed: HashSet<String>,
     /// A delete waiting for its second click.
     confirm_delete: Option<String>,
+    /// The sidebar tree's scroll position, which a drag near its top or
+    /// bottom edge moves.
+    tree_scroll: UniformListScrollHandle,
+    /// How far each tick of a drag's edge scrolling moves the tree, and the
+    /// loop that ticks while it is not zero.
+    tree_autoscroll: Pixels,
+    tree_autoscroll_task: Option<Task<()>>,
     // The settings page shared by collections, folders, environments and
     // globals: a name, variables, and for containers headers and auth.
     title: Entity<InputState>,
@@ -221,6 +228,9 @@ impl Workbench {
             env_select,
             collapsed: HashSet::new(),
             confirm_delete: None,
+            tree_scroll: UniformListScrollHandle::new(),
+            tree_autoscroll: px(0.),
+            tree_autoscroll_task: None,
             title,
             search,
             variables,
@@ -2152,6 +2162,36 @@ impl Workbench {
         }
     }
 
+    /// Scrolls the tree while a drag holds the pointer near one of its edges,
+    /// so a row can be carried to one that is off screen.
+    fn autoscroll_tree(&mut self, cx: &mut Context<Self>) {
+        if self.tree_autoscroll == px(0.) || self.tree_autoscroll_task.is_some() {
+            return;
+        }
+        self.tree_autoscroll_task = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor().timer(std::time::Duration::from_millis(16)).await;
+                let going = this.update(cx, |this, cx| {
+                    let step = this.tree_autoscroll;
+                    if step == px(0.) || !cx.has_active_drag() {
+                        this.tree_autoscroll = px(0.);
+                        this.tree_autoscroll_task = None;
+                        return false;
+                    }
+                    let handle = this.tree_scroll.0.borrow().base_handle.clone();
+                    let mut offset = handle.offset();
+                    offset.y = (offset.y - step).clamp(-handle.max_offset().y, px(0.));
+                    handle.set_offset(offset);
+                    cx.notify();
+                    true
+                });
+                if !matches!(going, Ok(true)) {
+                    break;
+                }
+            }
+        }));
+    }
+
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
@@ -2165,6 +2205,11 @@ impl Workbench {
                 range.map(|i| div().h(px(TREE_ROW)).pb_px().child(this.tree_item(&items[i], cx))).collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&self.tree_scroll)
+        .on_drag_move::<TreeDrag>(cx.listener(|this, e: &DragMoveEvent<TreeDrag>, _, cx| {
+            this.tree_autoscroll = edge_scroll(e.event.position, e.bounds);
+            this.autoscroll_tree(cx);
+        }))
         .flex_1()
         .min_h_0()
         .p_2();
@@ -2648,6 +2693,27 @@ fn history_entry(
 /// Every sidebar row is this tall, with a pixel between rows, so the tree can
 /// be a uniform list.
 const TREE_ROW: f32 = 29.;
+
+/// How far a tick of edge scrolling moves the tree for a drag at `pointer`:
+/// nothing in the middle, faster the nearer the pointer is to an edge (or past
+/// it), negative toward the top. Nothing when the pointer is beside the tree.
+fn edge_scroll(pointer: Point<Pixels>, bounds: Bounds<Pixels>) -> Pixels {
+    const ZONE: f32 = 36.;
+    const FASTEST: f32 = 18.;
+    if pointer.x < bounds.left() || pointer.x > bounds.right() {
+        return px(0.);
+    }
+    let into_top = f32::from(pointer.y - bounds.top());
+    let into_bottom = f32::from(bounds.bottom() - pointer.y);
+    let speed = |into: f32| FASTEST * ((ZONE - into) / ZONE).min(1.);
+    if into_top < ZONE {
+        px(-speed(into_top))
+    } else if into_bottom < ZONE {
+        px(speed(into_bottom))
+    } else {
+        px(0.)
+    }
+}
 
 /// Folder and request indices by where they sit: (collection, parent folder).
 #[derive(Default)]
