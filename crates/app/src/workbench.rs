@@ -1627,6 +1627,11 @@ impl Workbench {
                         "OpenAPI 3.1",
                         "Paths, parameters and example bodies, as a starting spec.",
                     ))
+                    .child(option(
+                        ExportFormat::Git,
+                        "Git folder",
+                        "A folder with one JSON file per request, to commit and review as diffs.",
+                    ))
                     .child(
                         div()
                             .text_xs()
@@ -1642,6 +1647,10 @@ impl Workbench {
         let mut redactor = redact::Redactor::default();
         redactor.collection_export(&mut export);
         let base = slug(&export.collection.name);
+        if let ExportFormat::Git = format {
+            let files = reqlo_core::git_export::files(&export);
+            return self.save_folder(base, files, redact::summary(redactor.left_out), window, cx);
+        }
         let (name, json, warnings) = match format {
             ExportFormat::Reqlo => (format!("{base}.reqlo.json"), serde_json::to_string_pretty(&export), Vec::new()),
             ExportFormat::Postman => {
@@ -1652,6 +1661,7 @@ impl Workbench {
                 let (doc, warnings) = reqlo_core::openapi_export::build(&export);
                 (format!("{base}.openapi.json"), serde_json::to_string_pretty(&doc), warnings)
             }
+            ExportFormat::Git => unreachable!("written as a folder above"),
         };
         if !warnings.is_empty() {
             notify_warnings(&warnings, window, cx);
@@ -1683,6 +1693,40 @@ impl Workbench {
                         Some(note) => format!("Exported to {}. {note}", path.display()),
                         None => format!("Exported to {}.", path.display()),
                     };
+                    window.push_notification(Notification::success(message), cx)
+                }
+                Err(e) => window.push_notification(Notification::error(format!("Export failed: {e}")), cx),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for a folder to create (or fill) and writes the files into it.
+    fn save_folder(
+        &mut self,
+        name: String,
+        files: Vec<reqlo_core::git_export::GitFile>,
+        note: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
+        let target = crate::files::save_path(&dir, &name, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(root) = target.await else { return };
+            let result = files.iter().try_for_each(|file| {
+                let path = root.join(&file.path);
+                if let Some(parent) = path.parent() {
+                    std::fs::create_dir_all(parent)?;
+                }
+                std::fs::write(&path, &file.content)
+            });
+            let _ = this.update_in(cx, |_, window, cx| match result {
+                Ok(()) => {
+                    let mut message = format!("Exported {} files to {}.", files.len(), root.display());
+                    if let Some(note) = &note {
+                        message = format!("{message} {note}");
+                    }
                     window.push_notification(Notification::success(message), cx)
                 }
                 Err(e) => window.push_notification(Notification::error(format!("Export failed: {e}")), cx),
@@ -2464,6 +2508,7 @@ enum ExportFormat {
     Reqlo,
     Postman,
     OpenApi,
+    Git,
 }
 
 impl ExportFormat {
@@ -2472,6 +2517,7 @@ impl ExportFormat {
             Self::Reqlo => "export-reqlo",
             Self::Postman => "export-postman",
             Self::OpenApi => "export-openapi",
+            Self::Git => "export-git",
         }
     }
 }
