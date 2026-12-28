@@ -1814,8 +1814,18 @@ impl Workbench {
             Main::Request(id) => self.request(id).map(|r| r.favorite == Some(true)),
             _ => None,
         };
+        let (rest, hover) = row_colors(self.main == target, cx);
+        // Laid over the end of the label, on the row's own colour, so a row not
+        // hovered shows its whole name.
         h_flex()
+            .absolute()
+            .right(px(4.))
+            .top_0()
+            .h_full()
+            .items_center()
+            .pl_1()
             .gap_0p5()
+            .bg(rest)
             .when_some(favorite.filter(|_| !confirming), |el, on| {
                 let target = target.clone();
                 el.child(
@@ -1832,7 +1842,8 @@ impl Workbench {
                         })),
                 )
             })
-            .when(!confirming, |el| el.invisible().group_hover(group.clone(), |s| s.visible()))
+            .when(confirming, |el| el.group_hover(group.clone(), |s| s.bg(hover)))
+            .when(!confirming, |el| el.invisible().group_hover(group.clone(), |s| s.visible().bg(hover)))
             .when_some(add, |el, (collection, folder)| {
                 el.child(
                     Button::new(SharedString::from(format!("add-{key}")))
@@ -1943,6 +1954,7 @@ impl Workbench {
         let in_tree = section.is_empty();
         let drag = self.tree_drag(&target).filter(|_| in_tree);
         let drop_on = tree::drop_on(&target).filter(|_| in_tree);
+        let row_hover = row_colors(false, cx).1;
         let theme = cx.theme();
         let (drop_bg, drop_edge) = (theme.drop_target, theme.primary);
         let before = matches!(drop_on, Some(DropOn::Request(_)));
@@ -1957,8 +1969,9 @@ impl Workbench {
             .rounded_md()
             .text_sm()
             .cursor_pointer()
+            .relative()
             .when(selected, |el| el.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
-            .when(!selected, |el| el.hover(|s| s.bg(theme.sidebar_accent.opacity(0.5))))
+            .when(!selected, |el| el.hover(|s| s.bg(row_hover)))
             .border_t_2()
             .border_color(gpui_kit::transparent_black())
             .child(leading)
@@ -2705,5 +2718,17 @@ impl Render for Workbench {
                 )
                 .child(resizable_panel().child(main)),
         )
+    }
+}
+
+/// A tree row's background at rest and under the pointer, as solid colours
+/// so the hover actions can cover the end of the label.
+fn row_colors(selected: bool, cx: &App) -> (Hsla, Hsla) {
+    let theme = cx.theme();
+    if selected {
+        let on = theme.sidebar.blend(theme.sidebar_accent);
+        (on, on)
+    } else {
+        (theme.sidebar, theme.sidebar.blend(theme.sidebar_accent.opacity(0.5)))
     }
 }
