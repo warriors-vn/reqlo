@@ -40,6 +40,7 @@ actions!(
         ExportCollection,
         ToggleRequestPanel,
         CopyCode,
+        SwitchEnvironment,
     ]
 );
 
@@ -64,6 +65,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&ExportCollection, "Export the open item's collection"),
             (&ToggleRequestPanel, "Fold the request panel away, or bring it back"),
             (&CopyCode, "Copy the open request as code"),
+            (&SwitchEnvironment, "Pick the active environment"),
             (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
@@ -142,6 +144,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-alt-shift-e", ExportCollection),
         bind!("secondary-shift-d", ToggleRequestPanel),
         bind!("secondary-shift-y", CopyCode),
+        bind!("secondary-shift-e", SwitchEnvironment),
     ];
     cx.bind_keys(bindings);
 }
@@ -197,6 +200,13 @@ impl Workbench {
                 if matches!(this.main, Main::Request(_)) {
                     this.show_code(window, cx);
                 }
+            }))
+            .on_action(cx.listener(|this, _: &SwitchEnvironment, window, cx| {
+                // The picker opens on Down, the way the keyboard opens it.
+                this.sidebar_hidden = false;
+                this.env_select.update(cx, |s, cx| s.focus(window, cx));
+                window.dispatch_action(Box::new(gpui_kit::base::actions::SelectDown), cx);
+                cx.notify();
             }))
             .on_action(cx.listener(|this, _: &CopyCode, window, cx| {
                 if matches!(this.main, Main::Request(_)) {
