@@ -8,7 +8,8 @@ use super::settings::Appearance;
 use super::{Main, Workbench};
 
 pub const CONTEXT: &str = "Workbench";
-/// The sidebar tree, while it has the keys.
+/// The sidebar tree, or another list that moves a selection with the
+/// arrows (history), while it has the keys.
 pub const TREE_CONTEXT: &str = "Tree";
 
 // The sidebar tree's keys: move the cursor, fold and unfold, open.
@@ -98,6 +99,16 @@ const GROUPS: &[(&str, &[Entry])] = &[
     ("Help", &[(&ShowShortcuts, "Keyboard shortcuts")]),
 ];
 
+/// The keys of the sidebar tree and the history list: in the shortcuts
+/// dialog, but not the palette, as they act on the list that has the keys.
+const LIST_KEYS: &[Entry] = &[
+    (&TreeUp, "Previous row"),
+    (&TreeDown, "Next row"),
+    (&TreeExpand, "Unfold, or step into"),
+    (&TreeCollapse, "Fold, or step out"),
+    (&TreeOpen, "Open the row"),
+];
+
 /// Commands only the palette offers.
 const UNBOUND: &[Entry] = &[(&NewCollection, "New collection"), (&OpenGlobals, "Globals")];
 
@@ -161,8 +172,9 @@ pub fn init(cx: &mut App) {
         in_tree("down", Box::new(TreeDown), cx),
         in_tree("right", Box::new(TreeExpand), cx),
         in_tree("left", Box::new(TreeCollapse), cx),
-        in_tree("enter", Box::new(TreeOpen), cx),
+        // The last binding is the one the shortcuts dialog shows.
         in_tree("space", Box::new(TreeOpen), cx),
+        in_tree("enter", Box::new(TreeOpen), cx),
     ];
     cx.bind_keys(tree_bindings);
     // A focused dropdown (the method, the body type) binds the same keys to
@@ -298,9 +310,14 @@ fn show_shortcuts(window: &mut Window, cx: &mut App) {
     window.open_dialog(cx, |dialog, window, cx| {
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
-        dialog.title("Keyboard shortcuts").w(px(480.)).child(v_flex().gap_4().children(GROUPS.iter().map(
-            |(group, items)| {
-                v_flex().gap_1().child(div().text_xs().text_color(muted).child(*group)).children(items.iter().map(
+        let groups = GROUPS.iter().map(|(group, items)| (*group, *items, CONTEXT)).chain([(
+            "Sidebar and history lists",
+            LIST_KEYS,
+            TREE_CONTEXT,
+        )]);
+        dialog.title("Keyboard shortcuts").w(px(480.)).child(v_flex().gap_4().children(groups.map(
+            |(group, items, context)| {
+                v_flex().gap_1().child(div().text_xs().text_color(muted).child(group)).children(items.iter().map(
                     |(action, title)| {
                         h_flex()
                             .justify_between()
@@ -309,7 +326,7 @@ fn show_shortcuts(window: &mut Window, cx: &mut App) {
                             .border_color(border)
                             .text_sm()
                             .child(*title)
-                            .children(Kbd::binding_for_action(*action, Some(CONTEXT), window))
+                            .children(Kbd::binding_for_action(*action, Some(context), window))
                     },
                 ))
             },

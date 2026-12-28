@@ -24,6 +24,7 @@ use reqlo_core::model::{HistoryEntry, Millis, now_ms};
 use crate::net::Response;
 use crate::response_view::ResponseView;
 use crate::theme::{format_bytes, method_color, status_color};
+use crate::workbench::keys;
 
 /// Every row of the list is this tall, a pixel of it the gap below, so the
 /// list can be a uniform list.
@@ -61,6 +62,8 @@ pub struct HistoryView {
     picked: Vec<String>,
     /// The list's scroll position: a new filter starts it from the top.
     list_scroll: UniformListScrollHandle,
+    /// The list takes Up and Down once a row is clicked.
+    list_focus: FocusHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -112,6 +115,7 @@ impl HistoryView {
             comparing: false,
             picked: Vec::new(),
             list_scroll: UniformListScrollHandle::new(),
+            list_focus: cx.focus_handle(),
             _subscriptions: subs,
         }
     }
@@ -144,6 +148,36 @@ impl HistoryView {
             .and_then(|(_, items)| items.first())
             .map(|e| e.id.clone());
         self.select(first, window, cx);
+    }
+
+    /// Selects the entry `by` rows along the list as it shows, headings
+    /// skipped, and scrolls it into view.
+    fn step_selection(&mut self, by: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.comparing {
+            return;
+        }
+        let query = self.query.read(cx).value().to_string();
+        let visible = self.visible(&query);
+        // Each entry with its place in the list, counting the headings.
+        let mut rows: Vec<(usize, String)> = Vec::new();
+        let mut ix = 0;
+        for (_, group) in history::group(&visible, today_start(), now_ms()) {
+            ix += 1;
+            for e in group {
+                rows.push((ix, e.id.clone()));
+                ix += 1;
+            }
+        }
+        if rows.is_empty() {
+            return;
+        }
+        let next = match self.selected.as_ref().and_then(|id| rows.iter().position(|(_, r)| r == id)) {
+            Some(at) => at.saturating_add_signed(by).min(rows.len() - 1),
+            None => 0,
+        };
+        let (ix, id) = rows.swap_remove(next);
+        self.list_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+        self.select(Some(id), window, cx);
     }
 
     fn select(&mut self, id: Option<String>, window: &mut Window, cx: &mut Context<Self>) {
@@ -245,6 +279,7 @@ impl HistoryView {
                     .child(div().text_color(muted).child(history::relative_time(entry.executed_at, now))),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
+                this.list_focus.focus(window, cx);
                 if this.comparing {
                     this.toggle_pick(id.clone(), cx);
                 } else {
@@ -296,6 +331,10 @@ impl HistoryView {
             }),
         )
         .track_scroll(&self.list_scroll)
+        .track_focus(&self.list_focus)
+        .key_context(keys::TREE_CONTEXT)
+        .on_action(cx.listener(|this, _: &keys::TreeDown, window, cx| this.step_selection(1, window, cx)))
+        .on_action(cx.listener(|this, _: &keys::TreeUp, window, cx| this.step_selection(-1, window, cx)))
         .size_full()
         .px_2()
         .pb_2();
