@@ -117,6 +117,7 @@ pub struct Workbench {
     default_auth: Entity<AuthEditor>,
     loading_settings: bool,
     sidebar_hidden: bool,
+    request_collapsed: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -220,6 +221,7 @@ impl Workbench {
             default_auth,
             loading_settings: false,
             sidebar_hidden: false,
+            request_collapsed: false,
             _subscriptions: subs,
         };
         let request_auth = this.editor.read(cx).auth_editor();
@@ -243,6 +245,12 @@ impl Workbench {
 
     fn notify_error(&self, message: impl Into<SharedString>, window: &mut Window, cx: &mut App) {
         window.push_notification(Notification::error(message), cx);
+    }
+
+    pub(super) fn collapse_request(&mut self, on: bool, cx: &mut Context<Self>) {
+        self.request_collapsed = on;
+        self.editor.update(cx, |e, cx| e.set_collapsed(on, cx));
+        cx.notify();
     }
 
     /// Stars or unstars a request; starred ones are listed under Favorites.
@@ -495,6 +503,7 @@ impl Workbench {
             }
             RequestEvent::PasteCurl(text) => self.apply_curl(text, window, cx),
             RequestEvent::ShowCode => self.show_code(window, cx),
+            RequestEvent::Collapse(on) => self.collapse_request(*on, cx),
             RequestEvent::Cancel => {
                 if let Some((id, flight)) = self.in_flight.take() {
                     if let Some(flight) = flight {
@@ -2465,12 +2474,19 @@ impl Render for Workbench {
                 } else {
                     self.response.clone().into_any_element()
                 };
-                v_resizable("request-response")
-                    .child(resizable_panel().size(px(360.)).child(self.editor.clone()))
-                    .child(
-                        resizable_panel().child(div().size_full().border_t_1().border_color(theme.border).child(lower)),
-                    )
-                    .into_any_element()
+                let lower = div().size_full().border_t_1().border_color(theme.border).child(lower);
+                if self.request_collapsed {
+                    v_flex()
+                        .size_full()
+                        .child(self.editor.clone())
+                        .child(div().flex_1().min_h_0().child(lower))
+                        .into_any_element()
+                } else {
+                    v_resizable("request-response")
+                        .child(resizable_panel().size(px(360.)).child(self.editor.clone()))
+                        .child(resizable_panel().child(lower))
+                        .into_any_element()
+                }
             }
             Main::Empty => v_flex()
                 .size_full()

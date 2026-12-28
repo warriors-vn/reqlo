@@ -79,6 +79,8 @@ pub enum Phase {
 pub struct RequestEditor {
     request: ApiRequest,
     tab: TabKind,
+    /// Only the URL row and tab names show, to give the response room.
+    collapsed: bool,
     name: Entity<InputState>,
     method: Entity<Choice>,
     url: Entity<InputState>,
@@ -126,6 +128,8 @@ pub enum RequestEvent {
     PasteCurl(String),
     /// Show the request as code to copy.
     ShowCode,
+    /// Fold the tab content away, or bring it back.
+    Collapse(bool),
 }
 
 impl EventEmitter<RequestEvent> for RequestEditor {}
@@ -258,6 +262,7 @@ impl RequestEditor {
         Self {
             request: ApiRequest::default(),
             tab: TabKind::Params,
+            collapsed: false,
             name,
             method,
             url,
@@ -487,6 +492,11 @@ impl RequestEditor {
     /// Keeps a star given from the sidebar when the editor next saves.
     pub fn set_favorite(&mut self, favorite: Option<bool>) {
         self.request.favorite = favorite;
+    }
+
+    pub fn set_collapsed(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        self.collapsed = collapsed;
+        cx.notify();
     }
 
     /// The request's name field.
@@ -1084,8 +1094,9 @@ impl Render for RequestEditor {
         let net_controls = if is_ws { None } else { Some((self.render_timeout(cx), self.render_redirects(cx))) };
         let theme = cx.theme();
 
+        let collapsed = self.collapsed;
         v_flex()
-            .size_full()
+            .when(!collapsed, |el| el.size_full())
             .child(h_flex().px_3().pt_3().pb_1().child(Input::new(&self.name).appearance(false).small()))
             .child(
                 h_flex()
@@ -1147,44 +1158,62 @@ impl Render for RequestEditor {
                     }),
             )
             .child(
-                div().px_3().pt_2().child(
-                    TabBar::new("request-tabs")
-                        .small()
-                        .selected_index(selected)
-                        .children(tabs.iter().map(|tab| {
-                            Tab::new().label(match tab {
-                                TabKind::Params => format!("Params{}", count(params_n)),
-                                TabKind::Headers => format!("Headers{}", count(headers_n)),
-                                TabKind::Body => "Body".into(),
-                                TabKind::Auth => "Auth".into(),
-                                TabKind::Extract => format!("Extract{}", count(extract_n)),
-                                TabKind::Scripts => format!("Scripts{}", count(scripts_on)),
-                                TabKind::Tests => tests_label.clone(),
-                                TabKind::Mock if self.request.mock.enabled => "Mock · On".into(),
-                                TabKind::Mock => "Mock".into(),
-                                TabKind::Message => {
-                                    format!("Message{}", count(self.request.websocket.message_drafts.len()))
-                                }
-                            })
-                        }))
-                        .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                            if let Some(tab) = this.tabs().get(*ix) {
-                                this.tab = *tab;
-                            }
-                            cx.notify();
-                        })),
-                ),
+                h_flex()
+                    .px_3()
+                    .pt_2()
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            TabBar::new("request-tabs")
+                                .small()
+                                .selected_index(selected)
+                                .children(tabs.iter().map(|tab| {
+                                    Tab::new().label(match tab {
+                                        TabKind::Params => format!("Params{}", count(params_n)),
+                                        TabKind::Headers => format!("Headers{}", count(headers_n)),
+                                        TabKind::Body => "Body".into(),
+                                        TabKind::Auth => "Auth".into(),
+                                        TabKind::Extract => format!("Extract{}", count(extract_n)),
+                                        TabKind::Scripts => format!("Scripts{}", count(scripts_on)),
+                                        TabKind::Tests => tests_label.clone(),
+                                        TabKind::Mock if self.request.mock.enabled => "Mock · On".into(),
+                                        TabKind::Mock => "Mock".into(),
+                                        TabKind::Message => {
+                                            format!("Message{}", count(self.request.websocket.message_drafts.len()))
+                                        }
+                                    })
+                                }))
+                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                    if let Some(tab) = this.tabs().get(*ix) {
+                                        this.tab = *tab;
+                                    }
+                                    if this.collapsed {
+                                        cx.emit(RequestEvent::Collapse(false));
+                                    }
+                                    cx.notify();
+                                })),
+                        ),
+                    )
+                    .child(
+                        Button::new("collapse-request")
+                            .ghost()
+                            .xsmall()
+                            .icon(if collapsed { IconName::ChevronDown } else { IconName::ChevronUp })
+                            .tooltip(if collapsed { "Show the request panel" } else { "Hide the request panel" })
+                            .on_click(cx.listener(move |_, _, _, cx| cx.emit(RequestEvent::Collapse(!collapsed)))),
+                    ),
             )
-            .child(
-                div()
-                    .id("request-tab-content")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .border_t_1()
-                    .border_color(theme.border)
-                    .p_3()
-                    .child(content),
-            )
+            .when(!collapsed, |el| {
+                el.child(
+                    div()
+                        .id("request-tab-content")
+                        .flex_1()
+                        .min_h_0()
+                        .overflow_y_scroll()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .p_3()
+                        .child(content),
+                )
+            })
     }
 }
