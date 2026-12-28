@@ -307,3 +307,51 @@ async fn a_self_signed_certificate_is_refused_unless_the_check_is_off() {
     assert_eq!(head.status, 200);
     assert_eq!(body, b"secure");
 }
+
+/// Remembers every Set-Cookie it is given and sends back `name=value` for
+/// each, whatever the URL.
+#[derive(Default)]
+struct TestJar(Mutex<Vec<String>>);
+
+impl CookieStore for TestJar {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &CookieHeader>, _: &Url) {
+        let mut kept = self.0.lock().unwrap();
+        for h in headers {
+            kept.push(h.to_str().unwrap().split(';').next().unwrap().to_owned());
+        }
+    }
+
+    fn cookies(&self, _: &Url) -> Option<CookieHeader> {
+        let kept = self.0.lock().unwrap();
+        (!kept.is_empty()).then(|| CookieHeader::from_str(&kept.join("; ")).unwrap())
+    }
+}
+
+#[tokio::test]
+async fn cookies_set_on_a_redirect_come_back_and_a_written_cookie_header_wins() {
+    let (base, seen) = serve(|req, port| {
+        if req.head.starts_with("GET /login") {
+            let location = format!("http://127.0.0.1:{port}/home");
+            reply("302 Found", &[("set-cookie", "session=abc; Path=/"), ("location", &location)], "")
+        } else {
+            reply("200 OK", &[], "home")
+        }
+    })
+    .await;
+    let jar = Arc::new(TestJar::default());
+    let client = HttpClient::with_cookies("reqlo-test", Some(jar.clone())).unwrap();
+    let send = |req| client.send(req, |_| {}, |_| {});
+    send(request(&format!("{base}/login"))).await.unwrap();
+    send(request(&format!("{base}/other"))).await.unwrap();
+    let mut own = request(&format!("{base}/mine"));
+    own.headers.push(("Cookie".into(), "mine=1".into()));
+    send(own).await.unwrap();
+
+    let seen = seen.lock().unwrap();
+    let cookies: Vec<Vec<String>> = seen.iter().map(|s| s.header("cookie")).collect();
+    assert_eq!(
+        cookies,
+        [vec![], vec!["session=abc".to_owned()], vec!["session=abc".to_owned()], vec!["mine=1".to_owned()]]
+    );
+    assert_eq!(*jar.0.lock().unwrap(), ["session=abc"]);
+}

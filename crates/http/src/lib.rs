@@ -18,6 +18,11 @@ use serde::{Deserialize, Serialize};
 /// Matches what browsers allow before giving up on a redirect loop.
 pub const MAX_REDIRECTS: usize = 20;
 
+/// Where the client keeps and finds cookies. A request that sets its own
+/// Cookie header is sent with that one instead.
+pub use reqwest::cookie::CookieStore;
+pub use reqwest::header::HeaderValue as CookieHeader;
+
 /// One request, as the UI built it.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,14 +47,36 @@ fn default_true() -> bool {
     true
 }
 
-fn build(user_agent: &str, follow_redirects: bool, verify_tls: bool) -> Result<reqwest::Client, SendError> {
+/// reqwest wants a sized store; the app's is shared by every client.
+struct Shared(Arc<dyn CookieStore>);
+
+impl CookieStore for Shared {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &CookieHeader>, url: &Url) {
+        self.0.set_cookies(headers, url);
+    }
+
+    fn cookies(&self, url: &Url) -> Option<CookieHeader> {
+        self.0.cookies(url)
+    }
+}
+
+fn build(
+    user_agent: &str,
+    follow_redirects: bool,
+    verify_tls: bool,
+    cookies: Option<Arc<dyn CookieStore>>,
+) -> Result<reqwest::Client, SendError> {
     let mut defaults = HeaderMap::new();
     defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
     // reqwest's own following does what a browser does: 303 (and 301/302
     // after a POST) become a GET without the body, and Authorization/Cookie
     // are dropped when the redirect leaves the original host.
     let policy = if follow_redirects { redirect::Policy::limited(MAX_REDIRECTS) } else { redirect::Policy::none() };
-    reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    if let Some(cookies) = cookies {
+        builder = builder.cookie_provider(Arc::new(Shared(cookies)));
+    }
+    builder
         .user_agent(user_agent)
         .default_headers(defaults)
         .redirect(policy)
@@ -120,16 +147,24 @@ pub struct HttpClient {
     manual: reqwest::Client,
     unchecked: Arc<OnceLock<Result<[reqwest::Client; 2], String>>>,
     user_agent: String,
+    cookies: Option<Arc<dyn CookieStore>>,
 }
 
 impl HttpClient {
     /// `user_agent` is sent unless the request sets its own.
     pub fn new(user_agent: &str) -> Result<Self, SendError> {
+        Self::with_cookies(user_agent, None)
+    }
+
+    /// Cookies the responses set go into `cookies`, and come back out on
+    /// later requests, redirects included.
+    pub fn with_cookies(user_agent: &str, cookies: Option<Arc<dyn CookieStore>>) -> Result<Self, SendError> {
         Ok(Self {
-            following: build(user_agent, true, true)?,
-            manual: build(user_agent, false, true)?,
+            following: build(user_agent, true, true, cookies.clone())?,
+            manual: build(user_agent, false, true, cookies.clone())?,
             unchecked: Arc::default(),
             user_agent: user_agent.to_owned(),
+            cookies,
         })
     }
 
@@ -138,7 +173,8 @@ impl HttpClient {
             return Ok(if follow_redirects { &self.following } else { &self.manual });
         }
         let pair = self.unchecked.get_or_init(|| {
-            let build = |follow| build(&self.user_agent, follow, false).map_err(|e| e.to_string());
+            let build =
+                |follow| build(&self.user_agent, follow, false, self.cookies.clone()).map_err(|e| e.to_string());
             Ok([build(true)?, build(false)?])
         });
         match pair {

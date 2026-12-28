@@ -27,6 +27,7 @@ Features
 * **Auth**: Basic, Bearer, API key (header or query), and OAuth 2.0 (authorization code with PKCE, or client credentials), with expired tokens renewed before a send.
 * **GraphQL**: introspect a schema and get completion while writing a query.
 * **Local mock responses**: switch a request to mock mode and get a saved response back instantly, with zero network calls; any response can be saved as the mock.
+* **Cookie jar**: cookies servers set, redirects included, are kept per workspace and sent back to the same site; look through and delete them in the Cookies dialog. A Cookie header you write yourself wins.
 * **Self-signed certificates**: turn the certificate check off for one request, for a local server with a self-signed certificate; `curl -k` imports that way.
 * **Streaming responses**: `text/event-stream` renders live, event by event.
 * **WebSocket client**: a two-way message console with direction and size per frame, a filter, and saved drafts. Headers and auth go on the handshake.

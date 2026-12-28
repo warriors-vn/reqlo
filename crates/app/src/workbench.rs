@@ -1,6 +1,7 @@
 //! The main window: the collection tree on the left, the open request and its
 //! response on the right.
 
+mod cookies;
 pub mod keys;
 mod menu;
 mod onboarding;
@@ -255,6 +256,7 @@ impl Workbench {
             code_lang: Default::default(),
             _subscriptions: subs,
         };
+        this.load_cookies();
         let request_auth = this.editor.read(cx).auth_editor();
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.appearance = settings::Appearance::load(&this.store);
@@ -1182,6 +1184,7 @@ impl Workbench {
     }
 
     fn finish(&mut self, id: String, response: Response, window: &mut Window, cx: &mut Context<Self>) {
+        self.keep_cookies();
         self.responses.insert(id.clone(), response.clone());
         if self.main == Main::Request(id) {
             self.editor.update(cx, |e, cx| e.set_sending(false, cx));
@@ -1652,7 +1655,9 @@ impl Workbench {
     fn switch_workspace(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Ok(Some(ws)) = self.store.get::<Workspace>(id) else { return };
         let _ = self.store.set_setting("activeWorkspace", Some(id));
+        self.keep_cookies();
         self.data.workspace = ws;
+        self.load_cookies();
         self.active_env = self.store.setting(&format!("activeEnvironment:{id}")).ok().flatten();
         self.main = Main::Empty;
         self.restore_tabs();
@@ -2385,6 +2390,14 @@ impl Workbench {
                             .xsmall()
                             .label("Globals")
                             .on_click(cx.listener(|this, _, window, cx| this.open(Main::Globals, window, cx))),
+                    )
+                    .child(
+                        Button::new("open-cookies")
+                            .ghost()
+                            .xsmall()
+                            .label("Cookies")
+                            .tooltip("The cookies servers set, kept for this workspace")
+                            .on_click(cx.listener(|this, _, window, cx| this.show_cookies(window, cx))),
                     )
                     .child(
                         Button::new("add-env")

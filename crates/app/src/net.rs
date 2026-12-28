@@ -1,13 +1,16 @@
 //! Runs requests on a tokio runtime beside GPUI's executor: reqwest needs
 //! tokio, GPUI awaits the result through a oneshot channel.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use futures_channel::oneshot;
-use reqlo_core::{MockConfig, Prepared, oauth2};
+use reqlo_core::cookies::Jar;
+use reqlo_core::{MockConfig, Prepared, now_ms, oauth2};
 use reqlo_http::ws::{WsCommand, WsEvent, WsTarget};
-use reqlo_http::{HttpClient, OutgoingRequest, loopback};
+use reqlo_http::{CookieHeader, CookieStore, HttpClient, OutgoingRequest, loopback};
+use url::Url;
 
 /// The most body kept in memory for display; the rest is counted, not kept.
 pub const MAX_BODY: usize = 50 * 1024 * 1024;
@@ -43,6 +46,64 @@ impl Response {
 pub struct Net {
     runtime: tokio::runtime::Runtime,
     client: HttpClient,
+    /// The open workspace's cookies, which every HTTP send uses.
+    pub cookies: Arc<CookieJar>,
+}
+
+/// The jar the HTTP client fills from responses and reads for requests,
+/// with which workspace it belongs to and whether it changed since saved.
+#[derive(Default)]
+pub struct CookieJar {
+    state: Mutex<(String, Jar)>,
+    changed: AtomicBool,
+}
+
+impl CookieJar {
+    /// Swaps in a workspace's saved jar.
+    pub fn load(&self, workspace_id: &str, mut jar: Jar) {
+        jar.purge(now_ms());
+        *self.state.lock().unwrap() = (workspace_id.to_owned(), jar);
+        self.changed.store(false, Ordering::SeqCst);
+    }
+
+    pub fn jar(&self) -> Jar {
+        self.state.lock().unwrap().1.clone()
+    }
+
+    /// Changes the jar from the UI; it is saved like any other change.
+    pub fn update(&self, change: impl FnOnce(&mut Jar)) {
+        change(&mut self.state.lock().unwrap().1);
+        self.changed.store(true, Ordering::SeqCst);
+    }
+
+    /// The workspace and jar to save, if anything changed since the last
+    /// call.
+    pub fn take_changed(&self) -> Option<(String, Jar)> {
+        if !self.changed.swap(false, Ordering::SeqCst) {
+            return None;
+        }
+        let mut state = self.state.lock().unwrap();
+        state.1.purge(now_ms());
+        Some(state.clone())
+    }
+}
+
+impl CookieStore for CookieJar {
+    fn set_cookies(&self, headers: &mut dyn Iterator<Item = &CookieHeader>, url: &Url) {
+        let now = now_ms();
+        let mut state = self.state.lock().unwrap();
+        for header in headers {
+            if let Ok(text) = header.to_str() {
+                state.1.store(text, url, now);
+                self.changed.store(true, Ordering::SeqCst);
+            }
+        }
+    }
+
+    fn cookies(&self, url: &Url) -> Option<CookieHeader> {
+        let header = self.state.lock().unwrap().1.header_for(url, now_ms())?;
+        CookieHeader::from_str(&header).ok()
+    }
 }
 
 pub struct InFlight {
@@ -80,8 +141,10 @@ impl Net {
             .enable_all()
             .build()
             .expect("start the network runtime");
-        let client = HttpClient::new(&format!("Reqlo/{}", env!("CARGO_PKG_VERSION"))).expect("build the HTTP client");
-        Self { runtime, client }
+        let cookies = Arc::new(CookieJar::default());
+        let client = HttpClient::with_cookies(&format!("Reqlo/{}", env!("CARGO_PKG_VERSION")), Some(cookies.clone()))
+            .expect("build the HTTP client");
+        Self { runtime, client, cookies }
     }
 
     /// Starts the request; the receiver yields its response (or is dropped if

@@ -32,6 +32,7 @@ actions!(
         OpenPalette,
         NewCollection,
         OpenGlobals,
+        OpenCookies,
         OpenSettings,
         FindInResponse,
         DuplicateItem,
@@ -110,7 +111,7 @@ const LIST_KEYS: &[Entry] = &[
 ];
 
 /// Commands only the palette offers.
-const UNBOUND: &[Entry] = &[(&NewCollection, "New collection"), (&OpenGlobals, "Globals")];
+const UNBOUND: &[Entry] = &[(&NewCollection, "New collection"), (&OpenGlobals, "Globals"), (&OpenCookies, "Cookies")];
 
 /// What the command palette lists under Commands.
 pub(super) fn commands() -> Vec<(Box<dyn Action>, &'static str)> {
@@ -216,6 +217,7 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.show_settings(window, cx)))
             .on_action(cx.listener(|this, _: &OpenGlobals, window, cx| this.open(Main::Globals, window, cx)))
+            .on_action(cx.listener(|this, _: &OpenCookies, window, cx| this.show_cookies(window, cx)))
             .on_action(cx.listener(|this, _: &DuplicateItem, window, cx| {
                 if matches!(this.main, Main::Request(_) | Main::Collection(_) | Main::Environment(_)) {
                     this.duplicate(this.main.clone(), window, cx);
