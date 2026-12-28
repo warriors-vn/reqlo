@@ -918,7 +918,7 @@ print(response.status_code, response.text)
         request.follow_redirects = Some(false);
         request.timeout_ms = 2500;
         let p = parts(&request);
-        assert!(generate(Lang::Go, &p).contains("Timeout: 2500 * time.Millisecond"));
+        assert!(generate(Lang::Go, &p).contains("\t\tTimeout:       2500 * time.Millisecond,\n"));
         assert!(generate(Lang::Go, &p).contains("http.ErrUseLastResponse"));
         assert!(generate(Lang::Rust, &p).contains("Policy::none()"));
         assert!(generate(Lang::Java, &p).contains(".followRedirects(false)"));
