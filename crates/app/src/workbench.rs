@@ -439,6 +439,7 @@ impl Workbench {
         }
         self.loading_settings = false;
         self.main = main;
+        self.reveal_in_tree(cx);
         cx.notify();
     }
 

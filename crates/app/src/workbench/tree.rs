@@ -267,6 +267,26 @@ impl Workbench {
         self.tree_focus.focus(window, cx);
     }
 
+    /// Scrolls the sidebar to the open item's row in the tree, if it shows
+    /// one: opened from a tab or the palette, it may be off screen.
+    pub(super) fn reveal_in_tree(&mut self, cx: &App) {
+        if !matches!(self.main, Main::Request(_) | Main::Folder(_) | Main::Collection(_)) {
+            return;
+        }
+        let rows = self.cursor_rows(cx);
+        // The row clicked (a favorite, say) over the item's row in the tree.
+        let clicked = self.tree_cursor.as_ref().filter(|c| c.1 == self.main);
+        let row = clicked
+            .and_then(|cursor| rows.iter().find(|(_, c)| c == cursor))
+            .or_else(|| rows.iter().find(|(_, c)| c.0.is_empty() && c.1 == self.main))
+            .or_else(|| rows.iter().find(|(_, c)| c.1 == self.main));
+        if let Some((ix, cursor)) = row.cloned() {
+            self.tree_scroll.scroll_to_item(ix, ScrollStrategy::Nearest);
+            // The keys carry on from the open row.
+            self.tree_cursor = Some(cursor);
+        }
+    }
+
     /// The folder or collection a row sits in, in the tree.
     fn parent_of(&self, target: &Main) -> Option<Main> {
         let (collection, folder) = match target {
