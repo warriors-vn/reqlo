@@ -11,6 +11,8 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
 
 use reqlo_core::sse::{self, SseEvent};
 
@@ -74,6 +76,8 @@ pub struct LiveBody {
 enum Pane {
     /// A `text/event-stream` body, as its events.
     Events,
+    /// An image drawn, or a way to open a page or PDF elsewhere.
+    Preview,
     Body,
     Headers,
 }
@@ -89,12 +93,45 @@ pub struct ResponseView {
     live: Option<LiveBody>,
     /// The finished response's events, when it is an event stream.
     events: Option<Vec<SseEvent>>,
+    preview: Option<Preview>,
     scroll: ScrollHandle,
     tab: usize,
     body: Entity<EditorState>,
     /// Whether "Save as mock" is offered: only for the open request's own
     /// response, not a history entry's.
     mockable: bool,
+}
+
+/// What the Preview pane shows.
+#[derive(Clone)]
+enum Preview {
+    Image(Arc<Image>),
+    /// HTML or a PDF: the app can't draw it, a browser can.
+    Page {
+        extension: &'static str,
+        what: &'static str,
+    },
+}
+
+/// The preview a whole, finished response gets, if any.
+fn preview_for(r: &Response) -> Option<Preview> {
+    if r.error.is_some() || r.truncated || r.body.is_empty() {
+        return None;
+    }
+    let ct = r.content_type().to_ascii_lowercase();
+    let mime = ct.split(';').next().unwrap_or_default().trim();
+    let format = match mime {
+        "image/png" => ImageFormat::Png,
+        "image/jpeg" | "image/jpg" => ImageFormat::Jpeg,
+        "image/webp" => ImageFormat::Webp,
+        "image/gif" => ImageFormat::Gif,
+        "image/svg+xml" => ImageFormat::Svg,
+        "image/bmp" => ImageFormat::Bmp,
+        "text/html" | "application/xhtml+xml" => return Some(Preview::Page { extension: "html", what: "HTML" }),
+        "application/pdf" => return Some(Preview::Page { extension: "pdf", what: "PDF" }),
+        _ => return None,
+    };
+    Some(Preview::Image(Arc::new(Image::from_bytes(format, r.body.clone()))))
 }
 
 pub enum ResponseEvent {
@@ -171,6 +208,7 @@ impl ResponseView {
             sending: false,
             live: None,
             events: None,
+            preview: None,
             scroll: ScrollHandle::new(),
             tab: 0,
             body,
@@ -199,7 +237,24 @@ impl ResponseView {
     }
 
     fn panes(&self) -> &'static [Pane] {
-        if self.events.is_some() { &[Pane::Events, Pane::Body, Pane::Headers] } else { &[Pane::Body, Pane::Headers] }
+        match &self.preview {
+            _ if self.events.is_some() => &[Pane::Events, Pane::Body, Pane::Headers],
+            Some(Preview::Image(_)) => &[Pane::Preview, Pane::Body, Pane::Headers],
+            Some(Preview::Page { .. }) => &[Pane::Body, Pane::Preview, Pane::Headers],
+            None => &[Pane::Body, Pane::Headers],
+        }
+    }
+
+    /// Writes an HTML or PDF body to a temporary file and opens it in the
+    /// browser.
+    fn open_page(&mut self, extension: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(r) = &self.response else { return };
+        let dir = std::env::temp_dir().join("reqlo-preview");
+        let path = dir.join(format!("response-{:x}.{extension}", fxhash(&r.body)));
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &r.body)) {
+            Ok(()) => crate::workbench::open_in_browser(&format!("file://{}", path.display()), cx),
+            Err(e) => window.push_notification(Notification::error(format!("Couldn't open the preview: {e}")), cx),
+        }
     }
 
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
@@ -213,10 +268,12 @@ impl ResponseView {
             .as_ref()
             .filter(|r| r.error.is_none() && sse::is_event_stream(r.content_type()))
             .map(|r| sse::parse_events(&String::from_utf8_lossy(&r.body)));
-        if events.is_some() != self.events.is_some() {
+        let before = self.panes();
+        self.events = events;
+        self.preview = response.as_ref().and_then(preview_for);
+        if self.panes() != before {
             self.tab = 0;
         }
-        self.events = events;
         self.response = response;
         self.sending = false;
         self.live = None;
@@ -226,6 +283,7 @@ impl ResponseView {
 
 impl Render for ResponseView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut preview = self.preview.is_some().then(|| self.render_preview(cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let placeholder = |text: String| {
@@ -320,6 +378,10 @@ impl Render for ResponseView {
             render_events(self.events.as_deref().unwrap_or_default(), None, cx)
         } else if pane == Pane::Body {
             div().size_full().child(Editor::new(&self.body).readonly(true).h_full()).into_any_element()
+        } else if pane == Pane::Preview
+            && let Some(preview) = preview.take()
+        {
+            preview
         } else {
             v_flex()
                 .id("response-headers")
@@ -348,7 +410,8 @@ impl Render for ResponseView {
                             .children(panes.iter().map(|pane| {
                                 Tab::new().label(match pane {
                                     Pane::Events => format!("Events {}", self.events.as_ref().map_or(0, Vec::len)),
-                                    Pane::Body if self.events.is_some() => "Raw".into(),
+                                    Pane::Preview => "Preview".into(),
+                                    Pane::Body if self.panes()[0] != Pane::Body => "Raw".into(),
                                     Pane::Body => "Body".into(),
                                     Pane::Headers => format!("Headers {}", r.headers.len()),
                                 })
@@ -366,6 +429,37 @@ impl Render for ResponseView {
 }
 
 impl ResponseView {
+    fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        match self.preview.clone() {
+            Some(Preview::Image(image)) => div()
+                .size_full()
+                .p_4()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(img(image).max_w_full().max_h_full().object_fit(ObjectFit::ScaleDown))
+                .into_any_element(),
+            Some(Preview::Page { extension, what }) => v_flex()
+                .size_full()
+                .items_center()
+                .justify_center()
+                .gap_3()
+                .text_sm()
+                .text_color(theme.muted_foreground)
+                .child(format!("Reqlo can't draw {what} here. Your browser can."))
+                .child(
+                    Button::new("open-preview")
+                        .small()
+                        .icon(IconName::ExternalLink)
+                        .label("Open in browser")
+                        .on_click(cx.listener(move |this, _, window, cx| this.open_page(extension, window, cx))),
+                )
+                .into_any_element(),
+            None => div().into_any_element(),
+        }
+    }
+
     /// The body so far, as events for a stream, else as text.
     fn render_live(&self, live: &LiveBody, cx: &App) -> AnyElement {
         let theme = cx.theme();
@@ -463,6 +557,13 @@ fn render_events(events: &[SseEvent], scroll: Option<&ScrollHandle>, cx: &App) -
             )
         })
         .into_any_element()
+}
+
+/// A short, stable name for a body's temporary file.
+fn fxhash(bytes: &[u8]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    bytes.hash(&mut h);
+    h.finish()
 }
 
 #[cfg(test)]

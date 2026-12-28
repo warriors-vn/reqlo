@@ -2203,7 +2203,7 @@ fn token_renewal(
 
 /// Opens a page in the user's browser. `REQLO_OPEN_URL` names a program to
 /// hand it to instead, so headless runs never reach a real browser.
-fn open_in_browser(url: &str, cx: &mut App) {
+pub(crate) fn open_in_browser(url: &str, cx: &mut App) {
     match std::env::var("REQLO_OPEN_URL") {
         Ok(program) if !program.is_empty() => {
             let _ = std::process::Command::new(program).arg(url).spawn();
