@@ -1,6 +1,5 @@
-//! Turns a saved request into exactly what goes on the wire, as the web
-//! build's buildResolvedRequestArtifacts does: defaults inherited, variables
-//! filled, auth applied, query appended, body serialized.
+//! Turns a saved request into exactly what goes on the wire: defaults
+//! inherited, variables filled, auth applied, query appended, body serialized.
 
 use std::collections::BTreeSet;
 
@@ -184,8 +183,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
         format!("{base}{}{encoded}", if base.contains('?') { '&' } else { '?' })
     };
 
-    // The web build still serializes a GET's body (and fetch then refuses);
-    // here it is simply not sent, but its variables still count.
+    // A GET's body is not sent, but its variables still count.
     let drafts = resolve_drafts(&request.body_drafts, vars, &mut misses);
     let body_type = if request.method.allows_body() { request.body_type } else { BodyType::None };
 
@@ -241,7 +239,7 @@ fn file_bytes(file: &StoredFile) -> Result<Vec<u8>, PrepareError> {
 }
 
 /// The GraphQL POST body. Variables that aren't valid JSON go as a string,
-/// as the web build does, so the server's error names the problem.
+/// so the server's error names the problem.
 pub fn graphql_payload(drafts: &BodyDrafts) -> String {
     let raw = drafts.graphql.variables.trim();
     let variables = if raw.is_empty() {

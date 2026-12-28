@@ -1,5 +1,4 @@
-//! Collection and folder defaults merged down onto a request, as in the web
-//! build's inheritance.ts.
+//! Collection and folder defaults merged down onto a request.
 
 use std::collections::{HashMap, HashSet};
 

@@ -2283,7 +2283,7 @@ impl Workbench {
                             .p_3()
                             .text_sm()
                             .text_color(muted)
-                            .child("No requests yet. Create one, or import an export from the web version."),
+                            .child("No requests yet. Create one, or import a collection."),
                     )
                 },
             ))
@@ -2324,7 +2324,9 @@ impl Workbench {
                         Button::new("add-env")
                             .ghost()
                             .xsmall()
-                            .label("+ Environment")
+                            .icon(IconName::Plus)
+                            .label("Env")
+                            .tooltip("New environment")
                             .on_click(cx.listener(|this, _, window, cx| this.add_environment(window, cx))),
                     )
                     .child(div().flex_1())

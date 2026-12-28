@@ -1,6 +1,5 @@
 //! A collection as a tree of small JSON files, one per request and a
 //! `_folder.json` per folder, so it can live in Git and diff by request.
-//! The layout matches the web build's Git export.
 
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +16,7 @@ pub struct GitFile {
     pub content: String,
 }
 
-/// Lowercase ASCII words joined by `-`, as the web build names files.
+/// Lowercase ASCII words joined by `-`, for file names.
 fn slugify(value: &str) -> String {
     let mut out = String::new();
     for c in value.chars() {
@@ -64,7 +63,7 @@ pub fn files(export: &CollectionExport) -> Vec<GitFile> {
         list.sort_by(|a, b| a.position.total_cmp(&b.position).then(a.created_at.cmp(&b.created_at)));
     }
     let mut dirs: HashMap<&str, String> = HashMap::new();
-    // Depth first, parents before children, as the web build writes them.
+    // Depth first, parents before children.
     let mut order: Vec<(&Folder, String)> = Vec::new();
     fn assign<'a>(
         parent: Option<&str>,

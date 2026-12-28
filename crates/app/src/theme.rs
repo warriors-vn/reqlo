@@ -4,7 +4,7 @@ use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{App, Hsla};
 use reqlo_core::model::{ApiRequest, HttpMethod, Protocol};
 
-/// The same hue per method as the web build's method badge.
+/// One hue per method, shared by every method badge.
 pub fn method_color(method: HttpMethod, cx: &App) -> Hsla {
     let t = cx.theme();
     match method {

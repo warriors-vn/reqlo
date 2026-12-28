@@ -170,7 +170,7 @@ pub fn parse(input: &str) -> ApiRequest {
                     url = positional.to_string();
                 } else if is_bare_host(positional) {
                     // curl defaults a schemeless URL to http; https is the
-                    // safer guess today and what the web version does.
+                    // safer guess today.
                     url = format!("https://{positional}");
                 }
             }

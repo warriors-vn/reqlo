@@ -1,5 +1,5 @@
 //! Local persistence: one SQLite file in the OS data directory, each entity
-//! stored as the same JSON document the web build exports. Keeping the JSON
+//! stored as the same JSON document a Reqlo export holds. Keeping the JSON
 //! shape means no column migrations as fields are added — `#[serde(default)]`
 //! on the model fills them in on read.
 
@@ -206,7 +206,7 @@ impl Store {
     pub fn add_history(&self, entry: &HistoryEntry) -> Result<()> {
         self.put(entry)?;
         // Pinned and favorite entries are what people come back for: kept
-        // past the limit, as in the web build.
+        // past the limit.
         self.conn.execute(
             "DELETE FROM docs WHERE kind = 'history' AND workspace_id = ?1
                AND NOT json_extract(body, '$.pinned') AND NOT json_extract(body, '$.favorite')

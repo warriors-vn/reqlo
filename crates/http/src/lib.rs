@@ -1,13 +1,8 @@
-//! The desktop app's HTTP transport: what `/api/proxy` does for the web build,
-//! done in-process instead of on a server.
-//!
-//! The web build has to tunnel every send through its own server because a
-//! browser applies CORS and drops headers it considers its own (`Cookie`,
-//! `Host`, `Origin`, ...). Here the request leaves the machine exactly as the
+//! The app's HTTP transport. The request leaves the machine exactly as the
 //! user wrote it: no CORS, no forbidden headers, and nothing to deploy.
 //!
-//! Kept free of Tauri so it builds and tests on its own (`cargo test -p
-//! reqlo-http`) without a webview toolkit installed.
+//! Kept free of the UI so it builds and tests on its own (`cargo test -p
+//! reqlo-http`).
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -19,8 +14,7 @@ use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Method, Url, redirect};
 use serde::{Deserialize, Serialize};
 
-/// Matches what browsers allow before giving up on a redirect loop, and what
-/// the web proxy uses.
+/// Matches what browsers allow before giving up on a redirect loop.
 pub const MAX_REDIRECTS: usize = 20;
 
 /// One request, as the UI built it.
@@ -51,7 +45,7 @@ pub struct ResponseHead {
     pub status_text: String,
     /// As the server sent them, repeats (each `set-cookie`) kept apart. The
     /// body is decompressed, so `content-encoding` and `content-length` are
-    /// gone, exactly as with the web proxy.
+    /// gone.
     pub headers: Vec<(String, String)>,
     /// Where the response actually came from, after any redirects.
     pub url: String,
@@ -119,10 +113,10 @@ impl HttpClient {
                 .map_err(|e| SendError::Other(format!("Couldn't start the HTTP client: {e}")))
         };
         Ok(Self {
-            // reqwest's own following already does what the web proxy does by
-            // hand: 303 (and 301/302 after a POST) become a GET without the
-            // body, and Authorization/Cookie are dropped when the redirect
-            // leaves the original host.
+            // reqwest's own following does what a browser does: 303 (and
+            // 301/302 after a POST) become a GET without the body, and
+            // Authorization/Cookie are dropped when the redirect leaves the
+            // original host.
             following: build(redirect::Policy::limited(MAX_REDIRECTS))?,
             manual: build(redirect::Policy::none())?,
         })
@@ -209,8 +203,7 @@ fn io_kind(error: &(dyn StdError + 'static)) -> Option<io::ErrorKind> {
     None
 }
 
-/// The failure in words, with the same codes the web proxy reports so a user
-/// switching between the two sees the same thing.
+/// The failure in words, with a stable code for each kind.
 fn describe(error: &reqwest::Error, url: &Url) -> SendError {
     if error.is_redirect() {
         return SendError::TooManyRedirects;

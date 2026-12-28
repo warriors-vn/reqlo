@@ -359,7 +359,7 @@ impl RequestEditor {
                     this.switch_to_ws_if_asked(window, cx);
                     this.changed(cx)
                 }
-                // Enter in the URL sends; in the name it ends the rename, as on the web.
+                // Enter in the URL sends; in the name it ends the rename.
                 InputEvent::PressEnter { .. } if sends => cx.emit(RequestEvent::Send),
                 InputEvent::PressEnter { .. } => this.focus_url(window, cx),
                 _ => {}

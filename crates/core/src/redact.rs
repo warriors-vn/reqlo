@@ -1,5 +1,4 @@
-//! What an export leaves out: secrets typed into fields, as the web build's
-//! exports do. A value written as `{{token}}` is only a pointer to a
+//! What an export leaves out: secrets typed into fields. A value written as `{{token}}` is only a pointer to a
 //! variable, and stays; the variable itself is blanked if it is secret.
 //! Usernames, key names, client ids and URLs are configuration, and stay.
 

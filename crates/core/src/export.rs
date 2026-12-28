@@ -1,5 +1,5 @@
-//! The web build's export files (`reqlo.workspace`, `reqlo.collection`), so
-//! a workspace moves to the desktop app in one import and back again.
+//! Reqlo's export files (`reqlo.workspace`, `reqlo.collection`), so a
+//! workspace or collection moves between machines in one import.
 
 use serde::{Deserialize, Serialize};
 
@@ -97,7 +97,7 @@ mod tests {
     use crate::model::{AuthType, BodyType, HttpMethod};
 
     #[test]
-    fn reads_a_sparse_older_web_export() {
+    fn reads_a_sparse_older_export() {
         let text = r#"{
           "schema": "reqlo.workspace", "version": 3, "exportedAt": 1,
           "workspace": {"id": "w", "name": "Team", "createdAt": 1, "updatedAt": 1},

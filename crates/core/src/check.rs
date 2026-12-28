@@ -1,12 +1,11 @@
 //! What happens after a response arrives: assertion rules checked against it
-//! and extract rules pulling values out of its JSON into variables, as the
-//! web build's assertions.ts and extract.ts do.
+//! and extract rules pulling values out of its JSON into variables.
 
 use serde_json::Value;
 
 use crate::model::{AssertionKind, AssertionOperator, AssertionRule, ExtractRule, Kv};
 
-/// Bodies longer than this aren't parsed, as the web build's render cap.
+/// Bodies longer than this aren't parsed.
 pub const MAX_PARSE: usize = 1_000_000;
 
 /// A response body read as JSON, or why it couldn't be.

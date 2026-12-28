@@ -1,4 +1,4 @@
-//! Request scripts, as in the web build's scripting.ts: JavaScript run in a
+//! Request scripts: JavaScript run in a
 //! QuickJS sandbox with nothing bound into it, so a script can't reach the
 //! network, the disk or app data beyond what it is handed.
 //!

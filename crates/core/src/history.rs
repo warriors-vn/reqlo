@@ -1,5 +1,4 @@
-//! Grouping, searching and labelling history entries, as the web build's
-//! history panel does.
+//! Grouping, searching and labelling history entries.
 
 use crate::model::{HistoryEntry, Millis};
 

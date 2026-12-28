@@ -1,12 +1,12 @@
-//! Reqlo's data, shaped exactly like the web build's (src/services/db.ts) so
-//! a `reqlo.workspace` / `reqlo.collection` export from it reads straight in.
+//! Reqlo's data, in the same JSON shape as the `reqlo.workspace` /
+//! `reqlo.collection` export files, so an export reads straight back in.
 //!
 //! Every field has a default: exports from older versions, and rows written
 //! before a field existed, parse instead of failing the whole file.
 
 use serde::{Deserialize, Serialize};
 
-/// Epoch milliseconds, as the web build stores every timestamp.
+/// Epoch milliseconds, as every timestamp is stored.
 pub type Millis = i64;
 
 pub fn new_id() -> String {
@@ -135,9 +135,8 @@ impl Kv {
     }
 }
 
-/// A file attached to a request body. The web build keeps the bytes in
-/// IndexedDB and carries them in exports as `blobData`; the desktop app can
-/// also point at a file on disk.
+/// A file attached to a request body: its bytes carried inline (as exports
+/// carry them, in `blobData`) or a path to a file on disk.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct StoredFile {

@@ -2,6 +2,8 @@
 
 ``reqlo`` is a local-first API client for the desktop, written in Rust on [GPUI](https://www.gpui.rs).
 
+![A request and its response in Reqlo](docs/screenshots/request.png)
+
 Everything you compose (requests, collections, environments, history) lives in one SQLite file on your machine, so there's no account, no sync server, and no request ever leaves your machine except the one you actually send.
 
 ``reqlo`` may look like [Postman](https://www.postman.com/) or [Insomnia](https://insomnia.rest/) at a glance, but it's built from scratch for a single workflow: open it, paste a cURL command or build a request by hand, send it, and keep working, with no cloud workspace required.
@@ -29,6 +31,17 @@ Features
 * **Code snippets**: copy a request as cURL, fetch, Axios, Python, Go, Rust, Java, C# or PHP.
 * **Command palette** (Ctrl+K) and keyboard shortcuts for the common actions.
 
+Screenshots
+-----------
+
+| Collection Runner | History |
+| --- | --- |
+| ![Every request in a collection run in order, with checks](docs/screenshots/runner.png) | ![Every send recorded, searchable and comparable](docs/screenshots/history.png) |
+
+Dark theme:
+
+![Reqlo in the dark theme](docs/screenshots/dark.png)
+
 Why this name?
 ---------------
 
@@ -52,7 +65,7 @@ You need a stable Rust toolchain. On Debian/Ubuntu, install the system libraries
 
 Then:
 
-    git clone git@github.com:warriors-vn/reqlo.git
+    git clone https://github.com/warriors-vn/reqlo.git
     cd reqlo
     cargo run --release -p reqlo
 
@@ -73,8 +86,6 @@ Testing
     cargo test --workspace
 
 CI runs the same three on every push to `main`. `script/drive-headless` runs the app on a virtual X display and drives it from a script (clicks, typing, screenshots), so the UI can be checked without opening a window on your desktop.
-
-The TypeScript web version this app replaced is kept at the `web-final` tag.
 
 [rust-img]: https://github.com/warriors-vn/reqlo/actions/workflows/rust.yml/badge.svg?branch=main
 [rust]: https://github.com/warriors-vn/reqlo/actions/workflows/rust.yml

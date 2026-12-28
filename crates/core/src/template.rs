@@ -1,5 +1,4 @@
-//! `{{variable}}` substitution and URL clean-up, as in the web build's
-//! request-resolver.ts.
+//! `{{variable}}` substitution and URL clean-up.
 
 use std::collections::{BTreeSet, HashMap};
 
