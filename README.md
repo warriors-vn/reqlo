@@ -103,7 +103,7 @@ Bug reports, ideas and pull requests are welcome.
 * **Code style**: `cargo fmt` with the repo's `rustfmt.toml` (120 columns). Comments say why, not what.
 * **Privacy**: Reqlo is local-first. A change must not send data anywhere the user didn't ask for, and must not need an account.
 
-By contributing, you agree that your work is licensed under the project's MIT license.
+By contributing, you agree that your work is licensed under the project's [MIT license](LICENSE).
 
 [issues]: https://github.com/warriors-vn/reqlo/issues
 [rust-img]: https://github.com/warriors-vn/reqlo/actions/workflows/rust.yml/badge.svg?branch=main
