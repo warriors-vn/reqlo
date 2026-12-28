@@ -8,6 +8,7 @@ mod preview;
 mod run;
 mod settings;
 mod tabs;
+mod tree;
 
 use std::collections::{HashMap, HashSet};
 
@@ -41,6 +42,8 @@ use crate::response_view::{ResponseEvent, ResponseView};
 use crate::runner_view::RunnerView;
 use crate::theme::request_badge;
 use crate::ws_console::{WsConsole, WsConsoleEvent};
+use reqlo_core::tree::DropOn;
+use tree::TreeDrag;
 
 type Choice = SelectState<SearchableVec<SharedString>>;
 
@@ -1679,7 +1682,11 @@ impl Workbench {
     ) -> impl IntoElement {
         let key = target_key(&target);
         let selected = self.main == target;
+        let drag = self.tree_drag(&target);
+        let drop_on = tree::drop_on(&target);
         let theme = cx.theme();
+        let (drop_bg, drop_edge) = (theme.drop_target, theme.primary);
+        let before = matches!(drop_on, Some(DropOn::Request(_)));
         h_flex()
             .id(SharedString::from(format!("tree-{key}")))
             .group(SharedString::from(format!("row-{key}")))
@@ -1692,9 +1699,20 @@ impl Workbench {
             .cursor_pointer()
             .when(selected, |el| el.bg(theme.sidebar_accent).text_color(theme.sidebar_accent_foreground))
             .when(!selected, |el| el.hover(|s| s.bg(theme.sidebar_accent.opacity(0.5))))
+            .border_t_2()
+            .border_color(gpui_kit::transparent_black())
             .child(leading)
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(actions)
+            .when_some(drag, |row, drag| row.on_drag(drag, |d, grab, _, cx| cx.new(|_| d.grabbed_at(grab))))
+            .when_some(drop_on, |row, on| {
+                row.drag_over::<TreeDrag>(
+                    move |style, _, _, _| {
+                        if before { style.border_color(drop_edge) } else { style.bg(drop_bg) }
+                    },
+                )
+                .on_drop(cx.listener(move |this, d: &TreeDrag, window, cx| this.drop_on(&d.item, &on, window, cx)))
+            })
             .on_click(cx.listener(move |this, _, window, cx| {
                 if let Main::Collection(id) | Main::Folder(id) = &target {
                     // Clicking an open container folds it; any other click opens it.
@@ -1799,14 +1817,23 @@ impl Workbench {
             }
         }
         if self.data.requests.iter().any(|r| r.collection_id.is_none()) {
+            let drop_bg = cx.theme().drop_target;
             out.push(
                 div()
+                    .id("tree-drafts")
                     .px_2()
                     .pt_3()
                     .pb_1()
+                    .rounded_md()
                     .text_xs()
                     .text_color(cx.theme().muted_foreground)
                     .child("Drafts")
+                    .drag_over::<TreeDrag>(move |style, _, _, _| style.bg(drop_bg))
+                    .on_drop(
+                        cx.listener(|this, d: &TreeDrag, window, cx| {
+                            this.drop_on(&d.item, &DropOn::Drafts, window, cx)
+                        }),
+                    )
                     .into_any_element(),
             );
             self.request_rows(0, None, None, &mut out, cx);

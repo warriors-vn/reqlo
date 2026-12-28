@@ -477,6 +477,13 @@ impl RequestEditor {
         }
     }
 
+    /// Follows a move in the sidebar, so the next save keeps the new place.
+    pub fn set_place(&mut self, collection: Option<String>, folder: Option<String>, position: f64) {
+        self.request.collection_id = collection;
+        self.request.folder_id = folder;
+        self.request.position = position;
+    }
+
     /// The request as currently edited.
     pub fn collect(&mut self, cx: &App) -> ApiRequest {
         self.sync_body_from_fields(cx);
