@@ -100,6 +100,7 @@ impl Net {
                 headers: prepared.headers,
                 body: prepared.body,
                 follow_redirects: prepared.follow_redirects,
+                verify_tls: prepared.verify_tls,
             };
             let mut head = None;
             let mut body = Vec::new();

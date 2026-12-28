@@ -100,6 +100,7 @@ fn request(url: &str) -> OutgoingRequest {
         headers: vec![],
         body: None,
         follow_redirects: true,
+        verify_tls: true,
     }
 }
 
@@ -255,4 +256,54 @@ async fn refuses_what_it_cannot_send() {
     let mut bad_header = request("http://127.0.0.1:9/");
     bad_header.headers = vec![("Bad Name".into(), "x".into())];
     assert!(matches!(run(bad_header).await.unwrap_err(), SendError::InvalidHeader(_)));
+}
+
+/// An HTTPS server with a self-signed certificate for `localhost`, answering
+/// every request with 200 "secure".
+async fn serve_self_signed() -> String {
+    let certified = rcgen::generate_simple_self_signed(vec!["localhost".to_owned()]).unwrap();
+    let key = rustls::pki_types::PrivateKeyDer::Pkcs8(certified.signing_key.serialize_der().into());
+    let config = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_no_client_auth()
+        .with_single_cert(vec![certified.cert.der().clone()], key)
+        .unwrap();
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((socket, _)) = listener.accept().await else { return };
+            let acceptor = acceptor.clone();
+            tokio::spawn(async move {
+                // A refused handshake is the point of one of the tests.
+                let Ok(mut tls) = acceptor.accept(socket).await else { return };
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 1024];
+                while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match tls.read(&mut chunk).await {
+                        Ok(0) | Err(_) => return,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                let _ = tls.write_all(&reply("200 OK", &[], "secure")[0]).await;
+                let _ = tls.shutdown().await;
+            });
+        }
+    });
+    format!("https://localhost:{port}/")
+}
+
+#[tokio::test]
+async fn a_self_signed_certificate_is_refused_unless_the_check_is_off() {
+    let url = serve_self_signed().await;
+    let err = run(request(&url)).await.unwrap_err();
+    let text = err.to_string();
+    assert!(matches!(err, SendError::Connect { .. }), "{text}");
+    assert!(text.contains("turn off the certificate check"), "{text}");
+
+    let (head, body, _) = run(OutgoingRequest { verify_tls: false, ..request(&url) }).await.unwrap();
+    assert_eq!(head.status, 200);
+    assert_eq!(body, b"secure");
 }

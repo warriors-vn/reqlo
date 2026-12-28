@@ -158,6 +158,7 @@ pub fn token_request(token_url: &str, form: &Form) -> Prepared {
         ],
         body: Some(body.into_bytes()),
         follow_redirects: true,
+        verify_tls: true,
         timeout_ms: TOKEN_TIMEOUT_MS,
         unresolved: Vec::new(),
         missing_host: Vec::new(),

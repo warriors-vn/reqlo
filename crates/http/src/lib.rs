@@ -7,6 +7,7 @@
 use std::error::Error as StdError;
 use std::fmt;
 use std::io;
+use std::sync::{Arc, OnceLock};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -31,10 +32,30 @@ pub struct OutgoingRequest {
     /// `false` hands a 3xx back as it is, for someone testing the redirect.
     #[serde(default = "default_true")]
     pub follow_redirects: bool,
+    /// `false` accepts any server certificate: self-signed, expired or for
+    /// another host.
+    #[serde(default = "default_true")]
+    pub verify_tls: bool,
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn build(user_agent: &str, follow_redirects: bool, verify_tls: bool) -> Result<reqwest::Client, SendError> {
+    let mut defaults = HeaderMap::new();
+    defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
+    // reqwest's own following does what a browser does: 303 (and 301/302
+    // after a POST) become a GET without the body, and Authorization/Cookie
+    // are dropped when the redirect leaves the original host.
+    let policy = if follow_redirects { redirect::Policy::limited(MAX_REDIRECTS) } else { redirect::Policy::none() };
+    reqwest::Client::builder()
+        .user_agent(user_agent)
+        .default_headers(defaults)
+        .redirect(policy)
+        .tls_danger_accept_invalid_certs(!verify_tls)
+        .build()
+        .map_err(|e| SendError::Other(format!("Couldn't start the HTTP client: {e}")))
 }
 
 /// Status line and headers, sent before any of the body.
@@ -90,36 +111,40 @@ impl fmt::Display for SendError {
 
 impl StdError for SendError {}
 
-/// Two pooled clients, one per redirect mode: reqwest fixes the policy per
-/// client, and building a client per send would throw the connection pool
-/// away every time.
+/// Pooled clients, one per redirect mode and certificate check: reqwest fixes
+/// both per client, and building a client per send would throw the
+/// connection pool away every time. The unchecked pair is built on first use.
 #[derive(Clone)]
 pub struct HttpClient {
     following: reqwest::Client,
     manual: reqwest::Client,
+    unchecked: Arc<OnceLock<Result<[reqwest::Client; 2], String>>>,
+    user_agent: String,
 }
 
 impl HttpClient {
     /// `user_agent` is sent unless the request sets its own.
     pub fn new(user_agent: &str) -> Result<Self, SendError> {
-        let build = |policy: redirect::Policy| {
-            let mut defaults = HeaderMap::new();
-            defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
-            reqwest::Client::builder()
-                .user_agent(user_agent)
-                .default_headers(defaults)
-                .redirect(policy)
-                .build()
-                .map_err(|e| SendError::Other(format!("Couldn't start the HTTP client: {e}")))
-        };
         Ok(Self {
-            // reqwest's own following does what a browser does: 303 (and
-            // 301/302 after a POST) become a GET without the body, and
-            // Authorization/Cookie are dropped when the redirect leaves the
-            // original host.
-            following: build(redirect::Policy::limited(MAX_REDIRECTS))?,
-            manual: build(redirect::Policy::none())?,
+            following: build(user_agent, true, true)?,
+            manual: build(user_agent, false, true)?,
+            unchecked: Arc::default(),
+            user_agent: user_agent.to_owned(),
         })
+    }
+
+    fn client(&self, follow_redirects: bool, verify_tls: bool) -> Result<&reqwest::Client, SendError> {
+        if verify_tls {
+            return Ok(if follow_redirects { &self.following } else { &self.manual });
+        }
+        let pair = self.unchecked.get_or_init(|| {
+            let build = |follow| build(&self.user_agent, follow, false).map_err(|e| e.to_string());
+            Ok([build(true)?, build(false)?])
+        });
+        match pair {
+            Ok([following, manual]) => Ok(if follow_redirects { following } else { manual }),
+            Err(e) => Err(SendError::Other(e.clone())),
+        }
     }
 
     /// Sends `request`, calling `on_head` once the status and headers are in
@@ -147,7 +172,7 @@ impl HttpClient {
             headers.append(header_name, header_value);
         }
 
-        let client = if request.follow_redirects { &self.following } else { &self.manual };
+        let client = self.client(request.follow_redirects, request.verify_tls)?;
         let mut builder = client.request(method, url.clone()).headers(headers);
         if let Some(body) = request.body {
             builder = builder.body(body);
@@ -236,7 +261,15 @@ fn describe(error: &reqwest::Error, url: &Url) -> SendError {
         };
     }
     if lower.contains("certificate") || lower.contains("tls") || lower.contains("handshake") {
-        return SendError::Connect { host, reason: format!("TLS problem — {text}") };
+        let reason = if lower.contains("certificate") {
+            format!(
+                "TLS problem — {text}. If the server uses a self-signed certificate, turn off the certificate \
+                 check for this request"
+            )
+        } else {
+            format!("TLS problem — {text}")
+        };
+        return SendError::Connect { host, reason };
     }
     if error.is_connect() || error.is_request() {
         return SendError::Connect { host, reason: text };

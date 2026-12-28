@@ -802,6 +802,30 @@ impl RequestEditor {
             .into_any_element()
     }
 
+    /// Like redirects: off is the unusual state, so it is the one labelled.
+    fn render_tls(&self, cx: &mut Context<Self>) -> AnyElement {
+        let verify = self.request.verifies_tls();
+        Button::new("verify-tls")
+            .small()
+            .map(|b| {
+                if verify {
+                    b.ghost().icon(Icon::new(Ph::ShieldCheck))
+                } else {
+                    b.outline().icon(Icon::new(Ph::ShieldSlash)).label("No TLS check")
+                }
+            })
+            .tooltip(if verify {
+                "Server certificates are checked. Click to accept any, for a server with a self-signed one."
+            } else {
+                "Any server certificate is accepted, even a self-signed one. Click to check it again."
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.request.verify_tls = if verify { Some(false) } else { None };
+                this.changed(cx);
+            }))
+            .into_any_element()
+    }
+
     fn params_from_url(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loading || self.syncing_query || self.request.protocol != Protocol::Http {
             return;
@@ -1391,7 +1415,8 @@ impl Render for RequestEditor {
             .iter()
             .filter(|s| s.enabled && !s.source.trim().is_empty())
             .count();
-        let net_controls = if is_ws { None } else { Some((self.render_timeout(cx), self.render_redirects(cx))) };
+        let net_controls =
+            if is_ws { None } else { Some((self.render_timeout(cx), self.render_redirects(cx), self.render_tls(cx))) };
         let theme = cx.theme();
 
         let collapsed = self.collapsed;
@@ -1429,7 +1454,9 @@ impl Render for RequestEditor {
                         )
                         .flex_1(),
                     )
-                    .when_some(net_controls, |el, (timeout, redirects)| el.child(timeout).child(redirects))
+                    .when_some(net_controls, |el, (timeout, redirects, tls)| {
+                        el.child(timeout).child(redirects).child(tls)
+                    })
                     .when(!is_ws, |el| {
                         el.child(
                             Button::new("show-code")

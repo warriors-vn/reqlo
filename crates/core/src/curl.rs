@@ -67,6 +67,7 @@ pub fn parse(input: &str) -> ApiRequest {
     // `--data-binary @file`: the body is that file.
     let mut data_file: Option<String> = None;
     let mut get = false;
+    let mut insecure = false;
 
     let mut it = tokens.into_iter().peekable();
     if it.peek().is_some_and(|t| t.eq_ignore_ascii_case("curl")) {
@@ -157,8 +158,11 @@ pub fn parse(input: &str) -> ApiRequest {
             "-G" | "--get" => get = true,
             "--url" => url = value(),
             flag if flag.starts_with('-') && flag.len() > 1 => {
-                let switch = SWITCHES.contains(&flag)
-                    || (!flag.starts_with("--") && flag[1..].chars().all(|c| SHORT_SWITCHES.contains(c)));
+                let bundle = !flag.starts_with("--") && flag[1..].chars().all(|c| SHORT_SWITCHES.contains(c));
+                let switch = SWITCHES.contains(&flag) || bundle;
+                if flag == "--insecure" || (bundle && flag.contains('k')) {
+                    insecure = true;
+                }
                 // Any other flag is assumed to take a value, unless the next
                 // token is plainly another flag.
                 if !switch && it.peek().is_some_and(|n| !n.starts_with('-')) {
@@ -255,6 +259,7 @@ pub fn parse(input: &str) -> ApiRequest {
         body_type,
         body_drafts,
         auth,
+        verify_tls: insecure.then_some(false),
         ..ApiRequest::default()
     }
 }
@@ -428,6 +433,16 @@ mod tests {
 
     fn headers(r: &ApiRequest) -> Vec<(&str, &str)> {
         r.headers.iter().map(|h| (h.key.as_str(), h.value.as_str())).collect()
+    }
+
+    #[test]
+    fn insecure_turns_the_certificate_check_off() {
+        assert_eq!(parse("curl https://x.io").verify_tls, None);
+        assert_eq!(parse("curl -k https://x.io").verify_tls, Some(false));
+        assert_eq!(parse("curl -sSk https://x.io").verify_tls, Some(false));
+        assert_eq!(parse("curl --insecure https://x.io").verify_tls, Some(false));
+        let r = parse("curl -sk https://x.io/a");
+        assert_eq!(r.url, "https://x.io/a");
     }
 
     #[test]

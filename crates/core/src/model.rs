@@ -549,6 +549,10 @@ pub struct ApiRequest {
     pub timeout_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub follow_redirects: Option<bool>,
+    /// `Some(false)` accepts any certificate, for a server with a
+    /// self-signed one; unset means checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verify_tls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
     pub created_at: Millis,
@@ -582,6 +586,7 @@ impl Default for ApiRequest {
             post_response_script: ScriptConfig::default(),
             timeout_ms: 0,
             follow_redirects: None,
+            verify_tls: None,
             favorite: None,
             created_at: now,
             updated_at: now,
@@ -592,6 +597,10 @@ impl Default for ApiRequest {
 impl ApiRequest {
     pub fn follows_redirects(&self) -> bool {
         self.follow_redirects.unwrap_or(true)
+    }
+
+    pub fn verifies_tls(&self) -> bool {
+        self.verify_tls.unwrap_or(true)
     }
 }
 

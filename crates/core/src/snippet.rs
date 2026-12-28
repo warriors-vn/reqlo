@@ -101,6 +101,7 @@ struct Request {
     headers: Vec<(String, String)>,
     body: Body,
     follow_redirects: bool,
+    verify_tls: bool,
     timeout_ms: u64,
 }
 
@@ -176,6 +177,7 @@ fn request(parts: &Parts) -> Request {
         headers,
         body,
         follow_redirects: parts.follow_redirects,
+        verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
     }
 }
@@ -212,6 +214,9 @@ fn curl(r: &Request) -> String {
     }
     if r.follow_redirects {
         args.push("-L".into());
+    }
+    if !r.verify_tls {
+        args.push("-k".into());
     }
     if r.timeout_ms > 0 {
         args.push(format!("--max-time {}", seconds(r.timeout_ms)));
@@ -364,6 +369,9 @@ fn python(r: &Request) -> String {
     }
     if r.timeout_ms > 0 {
         args.push(format!("timeout={}", seconds(r.timeout_ms)));
+    }
+    if !r.verify_tls {
+        args.push("verify=False".into());
     }
     let mut out = format!("import requests\n\nresponse = requests.{}(\n", r.method.as_str().to_lowercase());
     for arg in args {
@@ -592,12 +600,15 @@ fn rust(r: &Request) -> String {
         out.push_str("use std::time::Duration;\n\n");
     }
     out.push_str("#[tokio::main]\nasync fn main() -> Result<(), Box<dyn std::error::Error>> {\n");
-    if r.follow_redirects && r.timeout_ms == 0 {
+    if r.follow_redirects && r.verify_tls && r.timeout_ms == 0 {
         out.push_str("    let client = reqwest::Client::new();\n\n");
     } else {
         out.push_str("    let client = reqwest::Client::builder()\n");
         if !r.follow_redirects {
             out.push_str("        .redirect(reqwest::redirect::Policy::none())\n");
+        }
+        if !r.verify_tls {
+            out.push_str("        .danger_accept_invalid_certs(true)\n");
         }
         if r.timeout_ms > 0 {
             out.push_str(&format!("        .timeout(Duration::from_millis({}))\n", r.timeout_ms));
@@ -926,6 +937,19 @@ print(response.status_code, response.text)
         assert!(generate(Lang::Axios, &p).contains("maxRedirects: 0"));
         let php = generate(Lang::Php, &p);
         assert!(php.contains("CURLOPT_TIMEOUT_MS => 2500") && !php.contains("FOLLOWLOCATION"));
+    }
+
+    #[test]
+    fn an_unchecked_certificate_carries_over() {
+        let mut request = json_post();
+        let p = parts(&request);
+        assert!(!generate(Lang::Curl, &p).contains("-k"));
+        assert!(!generate(Lang::Python, &p).contains("verify="));
+        request.verify_tls = Some(false);
+        let p = parts(&request);
+        assert!(generate(Lang::Curl, &p).contains("\\\n  -k \\\n"));
+        assert!(generate(Lang::Python, &p).contains("    verify=False,\n"));
+        assert!(generate(Lang::Rust, &p).contains(".danger_accept_invalid_certs(true)"));
     }
 
     #[test]

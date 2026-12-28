@@ -21,6 +21,8 @@ icons! {
     "broom",
     "tree-structure",
     "sparkle",
+    "shield-slash",
+    "shield-check",
     "a-large-small",
     "arrow-down",
     "arrow-left",
@@ -155,6 +157,8 @@ pub enum Ph {
     Broom,
     TreeStructure,
     Wrap,
+    ShieldSlash,
+    ShieldCheck,
 }
 
 impl IconNamed for Ph {
@@ -174,6 +178,8 @@ impl IconNamed for Ph {
             Ph::Broom => "icons/broom.svg",
             Ph::TreeStructure => "icons/tree-structure.svg",
             Ph::Wrap => "icons/arrow-u-down-left.svg",
+            Ph::ShieldSlash => "icons/shield-slash.svg",
+            Ph::ShieldCheck => "icons/shield-check.svg",
         }
         .into()
     }
