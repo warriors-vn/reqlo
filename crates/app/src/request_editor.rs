@@ -481,6 +481,8 @@ impl RequestEditor {
             }
             Protocol::Websocket => (request.url.clone(), request.query_params.clone()),
         };
+        // The tab counts read the request, so it holds the rows shown.
+        self.request.query_params = params.clone();
         self.url.update(cx, |s, cx| s.set_value(shown, window, cx));
         let m = match request.protocol {
             Protocol::Websocket => Some(HttpMethod::ALL.len()),
