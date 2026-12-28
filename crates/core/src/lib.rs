@@ -7,6 +7,7 @@ pub mod curl;
 pub mod duplicate;
 pub mod export;
 pub mod file;
+pub mod har;
 pub mod history;
 pub mod import;
 pub mod inherit;

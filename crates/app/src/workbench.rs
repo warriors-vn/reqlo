@@ -1516,6 +1516,7 @@ impl Workbench {
             (Export::Collection(c), Source::Insomnia) => {
                 (format!("Insomnia collection “{}”", c.collection.name), false)
             }
+            (Export::Collection(_), Source::Har) => ("HAR capture".into(), false),
             (Export::Collection(c), Source::OpenApi) => (format!("API “{}”", c.collection.name), false),
         };
         let count = match &imported.export {
@@ -2061,7 +2062,7 @@ impl Workbench {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::ArrowDown)
-                                    .tooltip("Import a Reqlo export, Postman collection or OpenAPI spec")
+                                    .tooltip("Import a Reqlo export, Postman or Insomnia collection, HAR file or OpenAPI spec")
                                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
                             )
                             .child(

@@ -5,13 +5,14 @@ use serde_json::Value;
 
 use crate::export::{self, CollectionExport, Export, SCHEMA_VERSION};
 use crate::model::{ApiRequest, Collection, Folder, Kv, now_ms};
-use crate::{insomnia, openapi, postman};
+use crate::{har, insomnia, openapi, postman};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
     Reqlo,
     Postman,
     Insomnia,
+    Har,
     OpenApi,
 }
 
@@ -45,6 +46,10 @@ pub fn parse(text: &str) -> Result<Imported, String> {
         let (export, warnings) = insomnia::parse(&value);
         return Ok(Imported { source: Source::Insomnia, export, warnings });
     }
+    if har::looks_like(&value) {
+        let (export, warnings) = har::parse(&value);
+        return Ok(Imported { source: Source::Har, export, warnings });
+    }
     if openapi::looks_like(&value) {
         let (export, warnings) = openapi::parse(&value);
         return Ok(Imported { source: Source::OpenApi, export, warnings });
@@ -54,7 +59,7 @@ pub fn parse(text: &str) -> Result<Imported, String> {
                     Editor's Edit → Convert to OpenAPI 3, or the swagger2openapi tool), then import the result."
             .into());
     }
-    Err("This file isn't a Reqlo export, a Postman collection (v2.1), an Insomnia export or an OpenAPI 3 spec.".into())
+    Err("This file isn't a Reqlo export, a Postman collection (v2.1), an Insomnia export, a HAR file or an OpenAPI 3 spec.".into())
 }
 
 /// The parts every converter builds, packed as a collection export; the
