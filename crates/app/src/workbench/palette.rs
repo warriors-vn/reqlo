@@ -22,6 +22,7 @@ enum Pick {
 
 impl Workbench {
     pub(super) fn show_palette(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.note_palette(window, cx);
         let mut groups = Vec::new();
         let mut picks: Vec<Vec<Pick>> = Vec::new();
 

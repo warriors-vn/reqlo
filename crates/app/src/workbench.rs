@@ -2,6 +2,7 @@
 //! response on the right.
 
 pub mod keys;
+mod onboarding;
 mod palette;
 mod preview;
 mod run;
@@ -83,6 +84,7 @@ pub struct Workbench {
     /// workbench.
     focus: FocusHandle,
     appearance: settings::Appearance,
+    onboarding: onboarding::Onboarding,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
     /// A Get New Access Token in progress, and the auth form showing it.
@@ -182,6 +184,7 @@ impl Workbench {
             last_request: None,
             focus: cx.focus_handle(),
             appearance: settings::Appearance::System,
+            onboarding: onboarding::Onboarding::default(),
             in_flight: None,
             token_job: None,
             responses: HashMap::new(),
@@ -198,6 +201,7 @@ impl Workbench {
         let request_auth = this.editor.read(cx).auth_editor();
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.appearance = settings::Appearance::load(&this.store);
+        this.onboarding = onboarding::Onboarding::load(&this.store, &this.data.workspace.id);
         this.appearance.apply(window, cx);
         this._subscriptions.push(cx.observe_window_appearance(window, Self::on_system_appearance));
         this.refresh_env_select(window, cx);
@@ -233,6 +237,7 @@ impl Workbench {
         }
         self.refresh_env_select(window, cx);
         self.prune_tabs();
+        self.check_onboarding(window, cx);
         cx.notify();
     }
 
@@ -888,6 +893,7 @@ impl Workbench {
                 if let Err(e) = this.store.add_history(&entry) {
                     eprintln!("reqlo: history not saved: {e}");
                 }
+                this.note_sent(window, cx);
                 if this.main == Main::History {
                     this.refresh_history(window, cx);
                 }
@@ -1119,6 +1125,7 @@ impl Workbench {
         let id = request.id.clone();
         self.data.requests.push(request);
         self.open(Main::Request(id), window, cx);
+        self.check_onboarding(window, cx);
     }
 
     /// Replaces the open request's method, URL, headers, body and auth with a
@@ -1813,6 +1820,7 @@ impl Workbench {
         let env_id = self.active_env.clone();
         let tree = self.render_tree(cx);
         let empty = tree.is_empty();
+        let onboarding = self.render_onboarding(cx);
         let theme = cx.theme();
         v_flex()
             .size_full()
@@ -1901,6 +1909,7 @@ impl Workbench {
                             .on_click(cx.listener(|this, _, window, cx| this.new_collection(window, cx))),
                     ),
             )
+            .children(onboarding)
             .child(v_flex().id("tree").flex_1().min_h_0().overflow_y_scroll().p_2().gap_px().children(tree).when(
                 empty,
                 |el| {

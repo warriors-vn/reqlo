@@ -66,7 +66,7 @@ impl Appearance {
 }
 
 impl Workbench {
-    fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
         self.appearance = appearance;
         let _ = self.store.set_setting(THEME_SETTING, Some(appearance.as_str()));
         appearance.apply(window, cx);
@@ -199,6 +199,7 @@ impl Workbench {
         let fresh = self.store.reset(&[THEME_SETTING]).and_then(|_| self.store.ensure_workspace());
         match fresh {
             Ok(ws) => {
+                self.onboarding = super::onboarding::Onboarding::load(&self.store, &ws.id);
                 self.switch_workspace(&ws.id, window, cx);
                 window.push_notification(Notification::info("Local data erased. This is a fresh workspace."), cx);
             }

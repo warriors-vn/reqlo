@@ -277,6 +277,7 @@ async fn run_one(
         if let Err(e) = this.store.add_history(&entry) {
             eprintln!("reqlo: history not saved: {e}");
         }
+        this.note_sent(window, cx);
         if this.main == Main::History {
             this.refresh_history(window, cx);
         }

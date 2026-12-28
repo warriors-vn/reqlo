@@ -44,6 +44,7 @@ icons! {
     "chevrons-up-down",
     "chevron-up",
     "circle-alert",
+    "circle",
     "circle-check",
     "circle-user",
     "circle-x",
@@ -135,6 +136,7 @@ pub enum Ph {
     Timer,
     Route,
     Download,
+    Circle,
 }
 
 impl IconNamed for Ph {
@@ -143,6 +145,7 @@ impl IconNamed for Ph {
             Ph::Timer => "icons/timer.svg",
             Ph::Route => "icons/route.svg",
             Ph::Download => "icons/download.svg",
+            Ph::Circle => "icons/circle.svg",
         }
         .into()
     }
