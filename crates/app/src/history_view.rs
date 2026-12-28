@@ -3,6 +3,9 @@
 
 mod compare;
 
+use std::collections::HashMap;
+use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::component::{
@@ -21,6 +24,16 @@ use reqlo_core::model::{HistoryEntry, Millis, now_ms};
 use crate::net::Response;
 use crate::response_view::ResponseView;
 use crate::theme::{format_bytes, method_color, status_color};
+
+/// Every row of the list is this tall, a pixel of it the gap below, so the
+/// list can be a uniform list.
+const LIST_ROW: f32 = 47.;
+
+/// A list row before it is built: a group heading or an index into `entries`.
+enum ListItem {
+    Heading(&'static str),
+    Entry(usize),
+}
 
 pub enum HistoryEvent {
     /// Open the request an entry was sent from, or a copy of it if it's gone.
@@ -176,8 +189,8 @@ impl HistoryView {
         let muted = theme.muted_foreground;
         h_flex()
             .id(SharedString::from(format!("history-{}", entry.id)))
+            .size_full()
             .px_2()
-            .py_1()
             .gap_2()
             .rounded_md()
             .cursor_pointer()
@@ -243,22 +256,44 @@ impl HistoryView {
         let shown = visible.len();
         let now = now_ms();
         let groups = history::group(&visible, today_start(), now);
-        let mut rows: Vec<AnyElement> = Vec::new();
-        for (label, items) in groups {
-            rows.push(
-                div()
-                    .px_2()
-                    .pt_3()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(label)
-                    .into_any_element(),
-            );
-            for e in items {
-                rows.push(self.row(e, now, cx));
-            }
+        // Rows are built only while on screen: the list can hold hundreds.
+        let at: HashMap<&str, usize> = self.entries.iter().enumerate().map(|(i, e)| (e.id.as_str(), i)).collect();
+        let mut items: Vec<ListItem> = Vec::new();
+        for (label, group) in groups {
+            items.push(ListItem::Heading(label));
+            items.extend(group.iter().filter_map(|e| at.get(e.id.as_str()).map(|&i| ListItem::Entry(i))));
         }
+        let items = Rc::new(items);
+        let list = uniform_list(
+            "history-list",
+            items.len(),
+            cx.processor(move |this, range: Range<usize>, _, cx| {
+                range
+                    .map(|i| {
+                        let row = match items[i] {
+                            ListItem::Heading(label) => div()
+                                .size_full()
+                                .flex()
+                                .items_end()
+                                .px_2()
+                                .pb_1()
+                                .text_xs()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(label)
+                                .into_any_element(),
+                            ListItem::Entry(ix) => match this.entries.get(ix) {
+                                Some(e) => this.row(e, now, cx),
+                                None => div().into_any_element(),
+                            },
+                        };
+                        div().h(px(LIST_ROW)).pb_px().child(row)
+                    })
+                    .collect::<Vec<_>>()
+            }),
+        )
+        .size_full()
+        .px_2()
+        .pb_2();
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let empty = if self.entries.is_empty() {
@@ -337,17 +372,10 @@ impl HistoryView {
                             }),
                     ),
             )
-            .child(
-                v_flex()
-                    .id("history-list")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .px_2()
-                    .pb_2()
-                    .children(rows)
-                    .when_some(empty, |el, text| el.child(div().p_3().text_sm().text_color(muted).child(text))),
-            )
+            .child(v_flex().flex_1().min_h_0().map(|el| match empty {
+                Some(text) => el.child(div().p_5().text_sm().text_color(muted).child(text)),
+                None => el.child(list),
+            }))
             .child(div().px_3().py_1().border_t_1().border_color(theme.border).text_xs().text_color(muted).child({
                 let total = self.entries.len();
                 let noun = if total == 1 { "execution" } else { "executions" };
