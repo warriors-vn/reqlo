@@ -35,6 +35,7 @@ actions!(
         ToggleTheme,
         ToggleFavorite,
         SearchRequests,
+        ToggleSidebar,
     ]
 );
 
@@ -54,6 +55,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&RenameItem, "Rename the open item"),
             (&ToggleFavorite, "Star or unstar the open request"),
             (&SearchRequests, "Search the sidebar's requests"),
+            (&ToggleSidebar, "Show or hide the sidebar"),
             (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
@@ -127,6 +129,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-alt-t", ToggleTheme),
         bind!("secondary-shift-s", ToggleFavorite),
         bind!("secondary-shift-f", SearchRequests),
+        bind!("secondary-b", ToggleSidebar),
     ];
     cx.bind_keys(bindings);
 }
@@ -183,7 +186,12 @@ impl Workbench {
                     this.show_code(window, cx);
                 }
             }))
+            .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {
+                this.sidebar_hidden = !this.sidebar_hidden;
+                cx.notify();
+            }))
             .on_action(cx.listener(|this, _: &SearchRequests, window, cx| {
+                this.sidebar_hidden = false;
                 this.search.update(cx, |s, cx| s.focus(window, cx));
                 window.dispatch_action(Box::new(SelectAll), cx);
             }))

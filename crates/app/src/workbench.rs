@@ -116,6 +116,7 @@ pub struct Workbench {
     default_headers: Entity<KvEditor>,
     default_auth: Entity<AuthEditor>,
     loading_settings: bool,
+    sidebar_hidden: bool,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -218,6 +219,7 @@ impl Workbench {
             default_headers,
             default_auth,
             loading_settings: false,
+            sidebar_hidden: false,
             _subscriptions: subs,
         };
         let request_auth = this.editor.read(cx).auth_editor();
@@ -2489,7 +2491,13 @@ impl Render for Workbench {
         let theme = cx.theme();
         root.size_full().bg(theme.background).text_color(theme.foreground).child(
             h_resizable("workbench")
-                .child(resizable_panel().size(px(280.)).size_range(px(200.)..px(480.)).child(sidebar))
+                .child(
+                    resizable_panel()
+                        .size(px(280.))
+                        .size_range(px(200.)..px(480.))
+                        .visible(!self.sidebar_hidden)
+                        .child(sidebar),
+                )
                 .child(resizable_panel().child(main)),
         )
     }
