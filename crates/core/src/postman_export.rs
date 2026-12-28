@@ -157,6 +157,9 @@ fn url(raw_url: &str, params: &[Kv]) -> Value {
         let path = path.split(['?', '#']).next().unwrap_or("");
         out["protocol"] = json!(parsed.scheme());
         out["host"] = json!(host.split('.').collect::<Vec<_>>());
+        if let Some(port) = parsed.port() {
+            out["port"] = json!(port.to_string());
+        }
         out["path"] = json!(path.split('/').filter(|s| !s.is_empty()).collect::<Vec<_>>());
     }
     out
@@ -278,5 +281,13 @@ mod tests {
             again.requests.iter().map(strip).collect::<Vec<_>>(),
             first.requests.iter().map(strip).collect::<Vec<_>>()
         );
+    }
+
+    #[test]
+    fn keeps_the_port_in_the_url_parts() {
+        let url = super::url("http://127.0.0.1:8769/users/1", &[]);
+        assert_eq!(url["port"], "8769");
+        assert_eq!(url["host"], json!(["127", "0", "0", "1"]));
+        assert!(super::url("https://api.shop/x", &[]).get("port").is_none());
     }
 }
