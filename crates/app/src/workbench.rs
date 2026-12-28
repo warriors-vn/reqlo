@@ -1513,6 +1513,9 @@ impl Workbench {
             (Export::Workspace(w), _) => (format!("workspace “{}”", w.workspace.name), true),
             (Export::Collection(c), Source::Reqlo) => (format!("collection “{}”", c.collection.name), false),
             (Export::Collection(c), Source::Postman) => (format!("Postman collection “{}”", c.collection.name), false),
+            (Export::Collection(c), Source::Insomnia) => {
+                (format!("Insomnia collection “{}”", c.collection.name), false)
+            }
             (Export::Collection(c), Source::OpenApi) => (format!("API “{}”", c.collection.name), false),
         };
         let count = match &imported.export {
