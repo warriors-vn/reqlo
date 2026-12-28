@@ -355,3 +355,41 @@ async fn cookies_set_on_a_redirect_come_back_and_a_written_cookie_header_wins() 
     );
     assert_eq!(*jar.0.lock().unwrap(), ["session=abc"]);
 }
+
+#[tokio::test]
+async fn a_manual_proxy_carries_the_request_except_for_the_bypassed_hosts() {
+    let (proxy, through) = serve(|_, _| reply("200 OK", &[], "via proxy")).await;
+    let (direct, _) = serve(|_, _| reply("200 OK", &[], "direct")).await;
+    let settings = |bypass: &str| ProxySettings { mode: ProxyMode::Manual, url: proxy.clone(), bypass: bypass.into() };
+    let body = |client: HttpClient, url: String| async move {
+        let mut body = Vec::new();
+        client.send(request(&url), |_| {}, |c| body.extend_from_slice(&c)).await.unwrap();
+        String::from_utf8(body).unwrap()
+    };
+
+    let client = HttpClient::configured("reqlo-test", None, settings("")).unwrap();
+    assert_eq!(body(client.clone(), "http://api.example.invalid/users?page=2".into()).await, "via proxy");
+    assert_eq!(body(client, format!("{direct}/local")).await, "via proxy");
+    let heads: Vec<String> =
+        through.lock().unwrap().iter().map(|s| s.head.lines().next().unwrap().to_owned()).collect();
+    assert_eq!(heads[0], "GET http://api.example.invalid/users?page=2 HTTP/1.1");
+    assert!(heads[1].starts_with("GET http://127.0.0.1:"), "{}", heads[1]);
+
+    let client = HttpClient::configured("reqlo-test", None, settings(DEFAULT_BYPASS)).unwrap();
+    assert_eq!(body(client, format!("{direct}/local")).await, "direct");
+    let client =
+        HttpClient::configured("reqlo-test", None, ProxySettings { mode: ProxyMode::Off, ..settings("") }).unwrap();
+    assert_eq!(body(client, format!("{direct}/local")).await, "direct");
+}
+
+#[test]
+fn a_proxy_address_is_checked() {
+    let manual = |url: &str| ProxySettings { mode: ProxyMode::Manual, url: url.into(), bypass: String::new() };
+    assert!(manual("http://proxy.example.com:8080").check().is_ok());
+    assert!(manual("socks5h://user:pw@10.0.0.1:1080").check().is_ok());
+    assert!(manual("").check().unwrap_err().contains("Enter"));
+    assert!(manual("proxy:8080").check().unwrap_err().contains("starts with"));
+    assert!(manual("ftp://proxy").check().unwrap_err().contains("ftp"));
+    assert!(ProxySettings { mode: ProxyMode::System, ..manual("") }.check().is_ok());
+    assert!(HttpClient::configured("t", None, manual("nope")).is_err());
+}

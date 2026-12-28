@@ -212,7 +212,7 @@ impl Workbench {
         let storage = Store::default_path().display().to_string();
         window.open_dialog(cx, move |dialog, _, cx| {
             let Some(wb) = this.upgrade() else { return dialog };
-            let (appearance, can_undo, name, collections, requests, environments) = {
+            let (appearance, can_undo, name, collections, requests, environments, proxy) = {
                 let wb = wb.read(cx);
                 (
                     wb.appearance,
@@ -221,6 +221,7 @@ impl Workbench {
                     wb.data.collections.len(),
                     wb.data.requests.len(),
                     wb.data.environments.len(),
+                    super::proxy::summary(wb.net.proxy()),
                 )
             };
             let muted = cx.theme().muted_foreground;
@@ -271,6 +272,31 @@ impl Workbench {
                             .child(row("Collections", collections.to_string()))
                             .child(row("Requests", requests.to_string()))
                             .child(row("Environments", environments.to_string())),
+                    )
+                    .child(
+                        section("Network").child(
+                            h_flex()
+                                .justify_between()
+                                .gap_4()
+                                .py_1()
+                                .border_b_1()
+                                .border_color(border)
+                                .text_sm()
+                                .child(div().flex_none().text_color(muted).child("Proxy"))
+                                .child(
+                                    h_flex()
+                                        .min_w_0()
+                                        .gap_2()
+                                        .child(div().min_w_0().truncate().child(proxy))
+                                        .child(
+                                            Button::new("settings-proxy")
+                                                .outline()
+                                                .xsmall()
+                                                .label("Change")
+                                                .on_click(on_wb(|wb, window, cx| wb.show_proxy(window, cx))),
+                                        ),
+                                ),
+                        ),
                     )
                     .child(
                         section("Platform")

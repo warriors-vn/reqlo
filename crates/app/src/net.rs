@@ -9,7 +9,7 @@ use futures_channel::oneshot;
 use reqlo_core::cookies::Jar;
 use reqlo_core::{MockConfig, Prepared, now_ms, oauth2};
 use reqlo_http::ws::{WsCommand, WsEvent, WsTarget};
-use reqlo_http::{CookieHeader, CookieStore, HttpClient, OutgoingRequest, loopback};
+use reqlo_http::{CookieHeader, CookieStore, HttpClient, OutgoingRequest, ProxySettings, loopback};
 use url::Url;
 
 /// The most body kept in memory for display; the rest is counted, not kept.
@@ -46,8 +46,13 @@ impl Response {
 pub struct Net {
     runtime: tokio::runtime::Runtime,
     client: HttpClient,
+    proxy: ProxySettings,
     /// The open workspace's cookies, which every HTTP send uses.
     pub cookies: Arc<CookieJar>,
+}
+
+fn user_agent() -> String {
+    format!("Reqlo/{}", env!("CARGO_PKG_VERSION"))
 }
 
 /// The jar the HTTP client fills from responses and reads for requests,
@@ -142,9 +147,21 @@ impl Net {
             .build()
             .expect("start the network runtime");
         let cookies = Arc::new(CookieJar::default());
-        let client = HttpClient::with_cookies(&format!("Reqlo/{}", env!("CARGO_PKG_VERSION")), Some(cookies.clone()))
-            .expect("build the HTTP client");
-        Self { runtime, client, cookies }
+        let client = HttpClient::with_cookies(&user_agent(), Some(cookies.clone())).expect("build the HTTP client");
+        Self { runtime, client, proxy: ProxySettings::default(), cookies }
+    }
+
+    pub fn proxy(&self) -> &ProxySettings {
+        &self.proxy
+    }
+
+    /// Sends from now on through `proxy`; a send already going keeps the
+    /// route it started on.
+    pub fn set_proxy(&mut self, proxy: ProxySettings) -> Result<(), String> {
+        self.client = HttpClient::configured(&user_agent(), Some(self.cookies.clone()), proxy.clone())
+            .map_err(|e| e.to_string())?;
+        self.proxy = proxy;
+        Ok(())
     }
 
     /// Starts the request; the receiver yields its response (or is dropped if

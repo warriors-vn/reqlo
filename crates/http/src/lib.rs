@@ -47,6 +47,59 @@ fn default_true() -> bool {
     true
 }
 
+/// Where requests go out through.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ProxyMode {
+    /// What the system says: `HTTPS_PROXY`, `HTTP_PROXY`, `ALL_PROXY` and
+    /// `NO_PROXY`.
+    #[default]
+    System,
+    /// Straight to the server, whatever the system says.
+    Off,
+    /// Through `url`, except for the hosts in `bypass`.
+    Manual,
+}
+
+/// The app-wide proxy choice.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProxySettings {
+    pub mode: ProxyMode,
+    /// `http://`, `https://`, `socks5://` or `socks5h://`, with
+    /// `user:password@` when the proxy wants a login.
+    pub url: String,
+    /// Hosts sent straight, comma separated: `localhost, .internal, 10.0.0.0/8`.
+    pub bypass: String,
+}
+
+/// What the bypass list starts as, so a local server isn't sent to the proxy.
+pub const DEFAULT_BYPASS: &str = "localhost, 127.0.0.1, ::1";
+
+impl ProxySettings {
+    /// Why `url` can't be used as a proxy, in a sentence.
+    pub fn check(&self) -> Result<(), String> {
+        if self.mode != ProxyMode::Manual {
+            return Ok(());
+        }
+        let url = self.url.trim();
+        if url.is_empty() {
+            return Err("Enter the proxy's address, like http://proxy.example.com:8080.".into());
+        }
+        let parsed = Url::parse(url).map_err(|_| format!("“{url}” isn't a proxy address, like http://host:8080."))?;
+        if !matches!(parsed.scheme(), "http" | "https" | "socks5" | "socks5h") {
+            return Err(format!(
+                "A proxy address starts with http://, https://, socks5:// or socks5h:// (got {}:).",
+                parsed.scheme()
+            ));
+        }
+        if parsed.host_str().is_none_or(str::is_empty) {
+            return Err(format!("“{url}” has no host."));
+        }
+        Ok(())
+    }
+}
+
 /// reqwest wants a sized store; the app's is shared by every client.
 struct Shared(Arc<dyn CookieStore>);
 
@@ -65,6 +118,7 @@ fn build(
     follow_redirects: bool,
     verify_tls: bool,
     cookies: Option<Arc<dyn CookieStore>>,
+    proxy: &ProxySettings,
 ) -> Result<reqwest::Client, SendError> {
     let mut defaults = HeaderMap::new();
     defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
@@ -75,6 +129,17 @@ fn build(
     let mut builder = reqwest::Client::builder();
     if let Some(cookies) = cookies {
         builder = builder.cookie_provider(Arc::new(Shared(cookies)));
+    }
+    match proxy.mode {
+        ProxyMode::System => {}
+        ProxyMode::Off => builder = builder.no_proxy(),
+        ProxyMode::Manual => {
+            proxy.check().map_err(SendError::Other)?;
+            let through = reqwest::Proxy::all(proxy.url.trim())
+                .map_err(|e| SendError::Other(format!("The proxy address can't be used: {e}")))?
+                .no_proxy(reqwest::NoProxy::from_string(&proxy.bypass));
+            builder = builder.proxy(through);
+        }
     }
     builder
         .user_agent(user_agent)
@@ -148,6 +213,7 @@ pub struct HttpClient {
     unchecked: Arc<OnceLock<Result<[reqwest::Client; 2], String>>>,
     user_agent: String,
     cookies: Option<Arc<dyn CookieStore>>,
+    proxy: ProxySettings,
 }
 
 impl HttpClient {
@@ -159,12 +225,22 @@ impl HttpClient {
     /// Cookies the responses set go into `cookies`, and come back out on
     /// later requests, redirects included.
     pub fn with_cookies(user_agent: &str, cookies: Option<Arc<dyn CookieStore>>) -> Result<Self, SendError> {
+        Self::configured(user_agent, cookies, ProxySettings::default())
+    }
+
+    /// As `with_cookies`, sending through `proxy`.
+    pub fn configured(
+        user_agent: &str,
+        cookies: Option<Arc<dyn CookieStore>>,
+        proxy: ProxySettings,
+    ) -> Result<Self, SendError> {
         Ok(Self {
-            following: build(user_agent, true, true, cookies.clone())?,
-            manual: build(user_agent, false, true, cookies.clone())?,
+            following: build(user_agent, true, true, cookies.clone(), &proxy)?,
+            manual: build(user_agent, false, true, cookies.clone(), &proxy)?,
             unchecked: Arc::default(),
             user_agent: user_agent.to_owned(),
             cookies,
+            proxy,
         })
     }
 
@@ -173,8 +249,9 @@ impl HttpClient {
             return Ok(if follow_redirects { &self.following } else { &self.manual });
         }
         let pair = self.unchecked.get_or_init(|| {
-            let build =
-                |follow| build(&self.user_agent, follow, false, self.cookies.clone()).map_err(|e| e.to_string());
+            let build = |follow| {
+                build(&self.user_agent, follow, false, self.cookies.clone(), &self.proxy).map_err(|e| e.to_string())
+            };
             Ok([build(true)?, build(false)?])
         });
         match pair {
