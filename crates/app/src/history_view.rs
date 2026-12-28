@@ -59,6 +59,8 @@ pub struct HistoryView {
     /// Picking two entries to compare instead of one to look at.
     comparing: bool,
     picked: Vec<String>,
+    /// The list's scroll position: a new filter starts it from the top.
+    list_scroll: UniformListScrollHandle,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -96,6 +98,7 @@ impl HistoryView {
         let response = cx.new(|cx| ResponseView::new(window, cx));
         let subs = vec![cx.subscribe_in(&query, window, |this, _, e: &InputEvent, window, cx| {
             if let InputEvent::Change = e {
+                this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
                 this.select_first_visible(window, cx);
             }
         })];
@@ -108,6 +111,7 @@ impl HistoryView {
             confirm_clear: false,
             comparing: false,
             picked: Vec::new(),
+            list_scroll: UniformListScrollHandle::new(),
             _subscriptions: subs,
         }
     }
@@ -291,6 +295,7 @@ impl HistoryView {
                     .collect::<Vec<_>>()
             }),
         )
+        .track_scroll(&self.list_scroll)
         .size_full()
         .px_2()
         .pb_2();
@@ -325,6 +330,7 @@ impl HistoryView {
                                     .children(StatusFilter::ALL.iter().map(|s| Tab::new().label(s.label())))
                                     .on_click(cx.listener(|this, ix: &usize, window, cx| {
                                         this.status = StatusFilter::ALL[*ix];
+                                        this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
                                         this.select_first_visible(window, cx);
                                     })),
                             )
