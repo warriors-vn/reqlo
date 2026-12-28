@@ -1,3 +1,5 @@
+<img src="crates/app/resources/icon.png" width="96" alt="">
+
 # reqlo [![Rust][rust-img]][rust] [![Release][release-img]][release]
 
 ``reqlo`` is a local-first API client for the desktop, written in Rust on [GPUI](https://www.gpui.rs).
