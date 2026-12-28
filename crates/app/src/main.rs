@@ -19,7 +19,7 @@ mod var_suggest;
 mod workbench;
 mod ws_console;
 
-use gpui_kit::component::{WindowExt as _, notification::Notification};
+use gpui_kit::component::{TitleBar, WindowExt as _, notification::Notification};
 use gpui_kit::*;
 use reqlo_store::Store;
 
@@ -46,15 +46,25 @@ fn main() {
         // Bottom right: at the top they cover Code and Send.
         cx.global_mut::<gpui_kit::component::Theme>().notification.placement = Anchor::BottomRight;
         workbench::keys::init(cx);
+        // The title bar's close button only removes the window.
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit();
+            }
+        })
+        .detach();
         #[cfg(feature = "driver")]
         files::drop_keys::init(cx);
         let bounds = Bounds::centered(None, size(px(1280.), px(820.)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
-            titlebar: Some(TitlebarOptions { title: Some("Reqlo".into()), ..Default::default() }),
+            // The window draws its own title bar, with minimize, maximize and
+            // close: GNOME on Wayland draws none for it.
+            titlebar: Some(TitlebarOptions { title: Some("Reqlo".into()), ..TitleBar::title_bar_options() }),
+            window_decorations: Some(WindowDecorations::Client),
             window_min_size: Some(size(px(800.), px(500.))),
             app_id: Some("reqlo".into()),
-            ..Default::default()
+            ..TitleBar::window_options()
         };
         let _lock = &lock;
         gpui_kit::open_window(options, cx, move |window, cx| {

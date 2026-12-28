@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, TitleBar, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
@@ -2843,16 +2843,23 @@ impl Render for Workbench {
         let main = v_flex().size_full().children(tabs).child(div().flex_1().min_h_0().child(main));
         let root = self.on_actions(div().track_focus(&self.focus), cx);
         let theme = cx.theme();
-        root.size_full().bg(theme.background).text_color(theme.foreground).child(
-            h_resizable("workbench")
-                .child(
-                    resizable_panel()
-                        .size(px(280.))
-                        .size_range(px(200.)..px(480.))
-                        .visible(!self.sidebar_hidden)
-                        .child(sidebar),
-                )
-                .child(resizable_panel().child(main)),
+        // Linux only draws it when the window is decorated by the app: a window
+        // manager that decorates it already has its own.
+        let title_bar = (!cfg!(target_os = "linux")
+            || matches!(window.window_decorations(), Decorations::Client { .. }))
+        .then(|| TitleBar::new().child(div().text_sm().text_color(theme.muted_foreground).child("Reqlo")));
+        root.size_full().flex().flex_col().bg(theme.background).text_color(theme.foreground).children(title_bar).child(
+            div().flex_1().min_h_0().child(
+                h_resizable("workbench")
+                    .child(
+                        resizable_panel()
+                            .size(px(280.))
+                            .size_range(px(200.)..px(480.))
+                            .visible(!self.sidebar_hidden)
+                            .child(sidebar),
+                    )
+                    .child(resizable_panel().child(main)),
+            ),
         )
     }
 }
