@@ -4,6 +4,7 @@
 pub mod check;
 pub mod compare;
 pub mod curl;
+pub mod duplicate;
 pub mod export;
 pub mod file;
 pub mod history;

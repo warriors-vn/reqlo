@@ -2,6 +2,7 @@
 
 use gpui_kit::component::{ActiveTheme, h_flex};
 use gpui_kit::{prelude::*, *};
+use reqlo_core::duplicate;
 use reqlo_core::model::{ApiRequest, Collection, Folder};
 use reqlo_core::tree::{self, Dragged, DropOn};
 
@@ -100,5 +101,44 @@ impl Workbench {
             self.editor.update(cx, |e, _| e.set_place(r.collection_id.clone(), r.folder_id.clone(), r.position));
         }
         self.reload(window, cx);
+    }
+}
+
+impl Workbench {
+    /// Copies a request, collection or environment and opens the copy.
+    pub(super) fn duplicate(&mut self, target: Main, window: &mut Window, cx: &mut Context<Self>) {
+        let d = &self.data;
+        let (opened, saved) = match &target {
+            Main::Request(id) => {
+                let Some(copy) = duplicate::request(&d.requests, id) else { return };
+                (Main::Request(copy.id.clone()), self.store.put(&copy))
+            }
+            Main::Collection(id) => {
+                let Some((copy, folders, requests)) =
+                    duplicate::collection(&d.collections, &d.folders, &d.requests, id)
+                else {
+                    return;
+                };
+                let saved = self.store.put(&copy).and_then(|_| {
+                    folders.iter().try_for_each(|f| self.store.put(f))?;
+                    requests.iter().try_for_each(|r| self.store.put(r))
+                });
+                (Main::Collection(copy.id.clone()), saved)
+            }
+            Main::Environment(id) => {
+                let Some(copy) = duplicate::environment(&d.environments, id) else { return };
+                (Main::Environment(copy.id.clone()), self.store.put(&copy))
+            }
+            _ => return,
+        };
+        if let Err(e) = saved {
+            self.notify_error(format!("Couldn't duplicate it: {e}"), window, cx);
+            return;
+        }
+        self.reload(window, cx);
+        if matches!(opened, Main::Environment(_)) {
+            self.refresh_env_select(window, cx);
+        }
+        self.open(opened, window, cx);
     }
 }

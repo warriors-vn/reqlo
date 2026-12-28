@@ -1651,6 +1651,20 @@ impl Workbench {
                     )
                 },
             )
+            .when(!confirming && matches!(target, Main::Request(_) | Main::Collection(_)), |el| {
+                let target = target.clone();
+                el.child(
+                    Button::new(SharedString::from(format!("dup-{key}")))
+                        .ghost()
+                        .xsmall()
+                        .icon(IconName::Copy)
+                        .tooltip("Duplicate")
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.duplicate(target.clone(), window, cx)
+                        })),
+                )
+            })
             .child(if confirming {
                 Button::new(SharedString::from(format!("del-{key}"))).danger().xsmall().label("Delete?").on_click(
                     cx.listener(move |this, _, window, cx| {
@@ -2040,6 +2054,14 @@ impl Workbench {
                         el.child(Button::new("settings-run").small().icon(IconName::Play).label("Run").on_click(
                             cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
                         ))
+                    })
+                    .when(matches!(target, Main::Collection(_) | Main::Environment(_)), |el| {
+                        let target = target.clone();
+                        el.child(
+                            Button::new("settings-duplicate").small().icon(IconName::Copy).label("Duplicate").on_click(
+                                cx.listener(move |this, _, window, cx| this.duplicate(target.clone(), window, cx)),
+                            ),
+                        )
                     })
                     .when(deletable, |el| {
                         let key = target_key(&target);
