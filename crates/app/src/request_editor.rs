@@ -32,7 +32,7 @@ use crate::auth_editor::{AuthEditor, AuthEvent};
 use crate::form_editor::{FormEditor, FormEvent};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::theme::{format_bytes, request_badge};
-use crate::var_suggest::{VarNames, VarSuggest};
+use crate::var_suggest::VarSuggest;
 use crate::ws_console::WsStatus;
 
 type Choice = SelectState<SearchableVec<SharedString>>;
@@ -400,11 +400,6 @@ impl RequestEditor {
     }
 
     /// The response the Extract and Tests tabs preview against.
-    /// Where the URL field finds the variables it completes.
-    pub fn set_var_names(&mut self, names: VarNames, cx: &mut Context<Self>) {
-        self.url_suggest.update(cx, |s, _| s.set_names(names));
-    }
-
     pub fn set_last_response(&mut self, response: Option<&crate::net::Response>, cx: &mut Context<Self>) {
         self.last = response.map(|r| Rc::new(Received::of(r)));
         let last = self.last.clone();

@@ -12,6 +12,8 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::model::{ApiKeyLocation, Auth, AuthType, OAuth2CachedToken, OAuth2Config, OAuth2GrantType};
 use reqlo_core::oauth2::{self, TokenState};
 
+use crate::var_suggest::VarSuggest;
+
 type Choice = SelectState<SearchableVec<SharedString>>;
 
 pub struct AuthEditor {
@@ -36,6 +38,8 @@ pub struct AuthEditor {
     token_busy: Option<TokenBusy>,
     /// Where an inherited auth comes from, shown under "Inherit".
     inherited_from: Option<String>,
+    /// `{{variable}}` completion for each text field.
+    suggest: Vec<Entity<VarSuggest>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -130,6 +134,11 @@ impl AuthEditor {
                 }
             }));
         }
+        let suggest =
+            [&username, &password, &token, &key, &value, &auth_url, &token_url, &client_id, &client_secret, &scope]
+                .into_iter()
+                .map(|input| VarSuggest::attach(input, cx))
+                .collect();
         Self {
             allow_inherit,
             auth: Auth::of(if allow_inherit { AuthType::Inherit } else { AuthType::None }),
@@ -149,6 +158,7 @@ impl AuthEditor {
             environment_id: None,
             token_busy: None,
             inherited_from: None,
+            suggest,
             _subscriptions: subs,
         }
     }
@@ -235,12 +245,19 @@ impl AuthEditor {
     }
 }
 
-/// A labelled input; `masked` ones get a show/hide toggle.
-fn field(label: &'static str, input: &Entity<InputState>, masked: bool, cx: &App) -> Div {
-    v_flex()
-        .gap_1()
-        .child(div().text_xs().text_color(cx.theme().muted_foreground).child(label))
-        .child(Input::new(input).small().when(masked, |i| i.mask_toggle()))
+impl AuthEditor {
+    /// A labelled input that completes `{{variables}}`; `masked` ones get a
+    /// show/hide toggle.
+    fn field(&self, label: &'static str, input: &Entity<InputState>, masked: bool, cx: &App) -> Div {
+        let field = Input::new(input).small().when(masked, |i| i.mask_toggle());
+        let suggest = self.suggest.iter().find(|s| s.read(cx).input() == input);
+        v_flex().gap_1().child(div().text_xs().text_color(cx.theme().muted_foreground).child(label)).child(
+            match suggest {
+                Some(suggest) => VarSuggest::wrap(suggest, field, cx),
+                None => div().child(field),
+            },
+        )
+    }
 }
 
 impl Render for AuthEditor {
@@ -266,14 +283,14 @@ impl Render for AuthEditor {
                 AuthType::None => note("No Authorization header is sent.".into()).into_any_element(),
                 AuthType::Basic => v_flex()
                     .gap_2()
-                    .child(field("Username", &self.username, false, cx))
-                    .child(field("Password", &self.password, true, cx))
+                    .child(self.field("Username", &self.username, false, cx))
+                    .child(self.field("Password", &self.password, true, cx))
                     .into_any_element(),
-                AuthType::Bearer => field("Token", &self.token, true, cx).into_any_element(),
+                AuthType::Bearer => self.field("Token", &self.token, true, cx).into_any_element(),
                 AuthType::ApiKey => v_flex()
                     .gap_2()
-                    .child(field("Key", &self.key, false, cx))
-                    .child(field("Value", &self.value, true, cx))
+                    .child(self.field("Key", &self.key, false, cx))
+                    .child(self.field("Value", &self.value, true, cx))
                     .child(
                         h_flex()
                             .gap_2()
@@ -383,7 +400,7 @@ impl AuthEditor {
             )
             .when(code_grant, |el| {
                 el.child(pair(
-                    field("Auth URL", &self.auth_url, false, cx),
+                    self.field("Auth URL", &self.auth_url, false, cx),
                     v_flex()
                         .gap_1()
                         .child(div().text_xs().text_color(muted).child("Redirect URI (register it with the provider)"))
@@ -414,10 +431,13 @@ impl AuthEditor {
                         ),
                 ))
             })
-            .child(pair(field("Token URL", &self.token_url, false, cx), field("Scope", &self.scope, false, cx)))
             .child(pair(
-                field("Client ID", &self.client_id, false, cx),
-                field("Client secret", &self.client_secret, true, cx),
+                self.field("Token URL", &self.token_url, false, cx),
+                self.field("Scope", &self.scope, false, cx),
+            ))
+            .child(pair(
+                self.field("Client ID", &self.client_id, false, cx),
+                self.field("Client secret", &self.client_secret, true, cx),
             ))
             .when(code_grant, |el| {
                 el.child(div().text_xs().text_color(muted).child(

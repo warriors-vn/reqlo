@@ -45,6 +45,7 @@ use crate::request_editor::{Phase, RequestEditor, RequestEvent};
 use crate::response_view::{ResponseEvent, ResponseView};
 use crate::runner_view::RunnerView;
 use crate::theme::request_badge;
+use crate::var_suggest::VarSource;
 use crate::ws_console::{WsConsole, WsConsoleEvent};
 use reqlo_core::tree::DropOn;
 use tree::TreeDrag;
@@ -142,14 +143,9 @@ impl Workbench {
 
         let editor = cx.new(|cx| RequestEditor::new(window, cx));
         let this = cx.weak_entity();
-        editor.update(cx, |e, cx| {
-            e.set_var_names(
-                Rc::new(move |cx: &App| {
-                    this.upgrade().map(|w| w.read(cx).token_vars().into_keys().collect()).unwrap_or_default()
-                }),
-                cx,
-            )
-        });
+        cx.set_global(VarSource(Rc::new(move |cx: &App| {
+            this.upgrade().map(|w| w.read(cx).token_vars().into_keys().collect()).unwrap_or_default()
+        })));
         let response = cx.new(|cx| ResponseView::new(window, cx).mockable());
         let ws_console = cx.new(|cx| WsConsole::new(window, cx));
         let history = cx.new(|cx| HistoryView::new(window, cx));

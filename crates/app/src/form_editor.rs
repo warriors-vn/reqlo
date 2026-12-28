@@ -17,6 +17,7 @@ use reqlo_core::file;
 use reqlo_core::model::{FormDataKind, FormDataRow, StoredFile, new_id};
 
 use crate::theme::format_bytes;
+use crate::var_suggest::VarSuggest;
 
 struct Row {
     id: String,
@@ -24,6 +25,7 @@ struct Row {
     kind: FormDataKind,
     key: Entity<InputState>,
     value: Entity<InputState>,
+    suggest: [Entity<VarSuggest>; 2],
     files: Vec<StoredFile>,
     content_type: Option<String>,
 }
@@ -89,7 +91,9 @@ impl FormEditor {
                 }
             }));
         }
+        let suggest = [VarSuggest::attach(&key, cx), VarSuggest::attach(&value, cx)];
         self.rows.push(Row {
+            suggest,
             id: if row.id.is_empty() { new_id() } else { row.id },
             enabled: row.enabled,
             kind: row.kind,
@@ -247,7 +251,10 @@ impl Render for FormEditor {
                 };
                 let drop_id = id.clone();
                 let value = match row.kind {
-                    FormDataKind::Text => Input::new(&row.value).small().appearance(false).into_any_element(),
+                    FormDataKind::Text => {
+                        VarSuggest::wrap(&row.suggest[1], Input::new(&row.value).small().appearance(false), cx)
+                            .into_any_element()
+                    }
                     FormDataKind::File => self.render_files(row, cx),
                 };
                 h_flex()
@@ -273,7 +280,9 @@ impl Render for FormEditor {
                             }
                         })),
                     ))
-                    .child(div().flex_1().child(Input::new(&row.key).small().appearance(false)))
+                    .child(
+                        VarSuggest::wrap(&row.suggest[0], Input::new(&row.key).small().appearance(false), cx).flex_1(),
+                    )
                     .child(
                         div().w(px(56.)).child(
                             Button::new(("form-kind", ix))

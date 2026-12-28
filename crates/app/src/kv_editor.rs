@@ -12,12 +12,15 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::model::{Kv, new_id};
 
+use crate::var_suggest::VarSuggest;
+
 struct Row {
     id: String,
     enabled: bool,
     secret: Option<bool>,
     key: Entity<InputState>,
     value: Entity<InputState>,
+    suggest: [Entity<VarSuggest>; 2],
 }
 
 pub struct KvEditor {
@@ -116,7 +119,8 @@ impl KvEditor {
             }));
         }
         let id = if kv.id.is_empty() { new_id() } else { kv.id };
-        self.rows.push(Row { id, enabled: kv.enabled, secret: kv.secret, key, value });
+        let suggest = [VarSuggest::attach(&key, cx), VarSuggest::attach(&value, cx)];
+        self.rows.push(Row { id, enabled: kv.enabled, secret: kv.secret, key, value, suggest });
     }
 
     fn grow_if_needed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -183,8 +187,13 @@ impl Render for KvEditor {
                             ),
                         ))
                     })
-                    .child(div().flex_1().child(Input::new(&row.key).small().appearance(false)))
-                    .child(div().flex_1().child(Input::new(&row.value).small().appearance(false)))
+                    .child(
+                        VarSuggest::wrap(&row.suggest[0], Input::new(&row.key).small().appearance(false), cx).flex_1(),
+                    )
+                    .child(
+                        VarSuggest::wrap(&row.suggest[1], Input::new(&row.value).small().appearance(false), cx)
+                            .flex_1(),
+                    )
                     .child(div().w(px(28.)).when(!is_blank, |el| {
                         el.child(
                             Button::new((SharedString::from(format!("{}-del", self.id)), ix))

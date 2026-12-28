@@ -14,14 +14,18 @@ use reqlo_core::template::partial_name_at;
 
 use crate::assets::Ph;
 
-/// The variable names a field can complete, read when the list opens.
+/// Where every field finds the variable names it completes, read each
+/// time the list opens. The workbench sets it.
+pub struct VarSource(pub VarNames);
+
 pub type VarNames = Rc<dyn Fn(&App) -> Vec<String>>;
+
+impl Global for VarSource {}
 
 const MAX_SHOWN: usize = 8;
 
 pub struct VarSuggest {
     input: Entity<InputState>,
-    names: Option<VarNames>,
     open: Option<Open>,
     _subscription: Subscription,
 }
@@ -40,11 +44,16 @@ impl VarSuggest {
             InputEvent::Blur => this.close(cx),
             _ => {}
         });
-        Self { input, names: None, open: None, _subscription: subscription }
+        Self { input, open: None, _subscription: subscription }
     }
 
-    pub fn set_names(&mut self, names: VarNames) {
-        self.names = Some(names);
+    /// Completion for `input`.
+    pub fn attach(input: &Entity<InputState>, cx: &mut App) -> Entity<Self> {
+        cx.new(|cx| Self::new(input.clone(), cx))
+    }
+
+    pub fn input(&self) -> &Entity<InputState> {
+        &self.input
     }
 
     fn close(&mut self, cx: &mut Context<Self>) {
@@ -56,7 +65,8 @@ impl VarSuggest {
     fn refresh(&mut self, cx: &mut Context<Self>) {
         let state = self.input.read(cx);
         let (text, cursor) = (state.value(), state.cursor());
-        let open = self.names.as_ref().and_then(|names| {
+        let names = cx.try_global::<VarSource>().map(|s| s.0.clone());
+        let open = names.and_then(|names| {
             let (start, partial) = partial_name_at(&text, cursor)?;
             let query = partial.to_lowercase();
             let mut all = names(cx);
