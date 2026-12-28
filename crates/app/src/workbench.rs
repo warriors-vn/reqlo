@@ -127,6 +127,8 @@ pub struct Workbench {
     tree_focus: FocusHandle,
     tree_cursor: Option<(&'static str, Main)>,
     tree_focused: bool,
+    /// Where the title bar was pressed, until the press turns into a window move.
+    title_press: Option<Point<Pixels>>,
     // The settings page shared by collections, folders, environments and
     // globals: a name, variables, and for containers headers and auth.
     title: Entity<InputState>,
@@ -247,6 +249,7 @@ impl Workbench {
             tree_focus: cx.focus_handle(),
             tree_cursor: None,
             tree_focused: false,
+            title_press: None,
             title,
             search,
             variables,
@@ -2842,12 +2845,12 @@ impl Render for Workbench {
         let tabs = self.render_tabs(cx);
         let main = v_flex().size_full().children(tabs).child(div().flex_1().min_h_0().child(main));
         let root = self.on_actions(div().track_focus(&self.focus), cx);
-        let theme = cx.theme();
         // Linux only draws it when the window is decorated by the app: a window
         // manager that decorates it already has its own.
         let title_bar = (!cfg!(target_os = "linux")
             || matches!(window.window_decorations(), Decorations::Client { .. }))
-        .then(|| TitleBar::new().child(div().text_sm().text_color(theme.muted_foreground).child("Reqlo")));
+        .then(|| TitleBar::new().child(self.render_title(cx)));
+        let theme = cx.theme();
         root.size_full().flex().flex_col().bg(theme.background).text_color(theme.foreground).children(title_bar).child(
             div().flex_1().min_h_0().child(
                 h_resizable("workbench")
@@ -2861,6 +2864,49 @@ impl Render for Workbench {
                     .child(resizable_panel().child(main)),
             ),
         )
+    }
+}
+
+impl Workbench {
+    /// The title bar's own area. On Linux it takes the presses itself: the
+    /// bar would start moving the window at the first pixel of motion, and
+    /// the compositor then swallows the second click of a double click, so
+    /// maximizing by double click often missed.
+    fn render_title(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let title = div()
+            .id("title")
+            .size_full()
+            .flex()
+            .items_center()
+            .text_sm()
+            .text_color(cx.theme().muted_foreground)
+            .child("Reqlo");
+        if !cfg!(target_os = "linux") {
+            return title;
+        }
+        title
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if e.click_count >= 2 {
+                        this.title_press = None;
+                        window.zoom_window();
+                    } else {
+                        this.title_press = Some(e.position);
+                    }
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, _| {
+                let Some(from) = this.title_press else { return };
+                if e.pressed_button != Some(MouseButton::Left) {
+                    this.title_press = None;
+                } else if (e.position.x - from.x).abs() > px(4.) || (e.position.y - from.y).abs() > px(4.) {
+                    this.title_press = None;
+                    window.start_window_move();
+                }
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.title_press = None))
     }
 }
 
