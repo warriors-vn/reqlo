@@ -2006,34 +2006,7 @@ impl Workbench {
             .context_menu(move |menu, _, cx| Self::row_menu(this.clone(), &target, menu, cx))
     }
 
-    fn request_rows(
-        &self,
-        depth: usize,
-        collection: Option<&str>,
-        folder: Option<&str>,
-        out: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
-        let requests: Vec<ApiRequest> = self
-            .data
-            .requests
-            .iter()
-            .filter(|r| r.collection_id.as_deref() == collection && r.folder_id.as_deref() == folder)
-            .cloned()
-            .collect();
-        for r in requests {
-            self.request_row("", depth, &r, out, cx);
-        }
-    }
-
-    fn request_row(
-        &self,
-        section: &str,
-        depth: usize,
-        r: &ApiRequest,
-        out: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
+    fn request_row(&self, section: &str, depth: usize, r: &ApiRequest, cx: &mut Context<Self>) -> AnyElement {
         let method = div()
             .w(px(44.))
             .flex_none()
@@ -2045,137 +2018,156 @@ impl Workbench {
         let label = if r.name.trim().is_empty() { "Untitled request".to_string() } else { r.name.clone() };
         let target = Main::Request(r.id.clone());
         let actions = self.row_actions(section, target.clone(), None, None, cx).into_any_element();
-        out.push(
-            self.tree_row(section, depth, target, label.into_any_element(), method, actions, cx).into_any_element(),
-        );
+        self.tree_row(section, depth, target, label.into_any_element(), method, actions, cx).into_any_element()
     }
 
-    fn folder_rows(
-        &self,
-        depth: usize,
-        collection: &str,
-        parent: Option<&str>,
-        out: &mut Vec<AnyElement>,
-        cx: &mut Context<Self>,
-    ) {
-        let folders: Vec<Folder> = self
-            .data
-            .folders
-            .iter()
-            .filter(|f| f.collection_id == collection && f.parent_folder_id.as_deref() == parent)
-            .cloned()
-            .collect();
-        for f in folders {
-            let open = !self.collapsed.contains(&f.id);
-            let icon = if open { IconName::FolderOpen } else { IconName::FolderClosed };
-            let target = Main::Folder(f.id.clone());
-            let actions = self
-                .row_actions(
-                    "",
-                    target.clone(),
-                    Some((Some(collection.to_owned()), Some(f.id.clone()))),
-                    Some((collection.to_owned(), Some(f.id.clone()))),
-                    cx,
-                )
-                .into_any_element();
-            let leading = div().text_color(cx.theme().muted_foreground).child(icon).into_any_element();
-            out.push(
-                self.tree_row("", depth, target, f.name.clone().into_any_element(), leading, actions, cx)
-                    .into_any_element(),
-            );
-            if open {
-                self.folder_rows(depth + 1, collection, Some(&f.id), out, cx);
-                self.request_rows(depth + 1, Some(collection), Some(&f.id), out, cx);
-            }
-        }
+    fn folder_row(&self, depth: usize, f: &Folder, cx: &mut Context<Self>) -> AnyElement {
+        let collection = &f.collection_id;
+        let open = !self.collapsed.contains(&f.id);
+        let icon = if open { IconName::FolderOpen } else { IconName::FolderClosed };
+        let target = Main::Folder(f.id.clone());
+        let actions = self
+            .row_actions(
+                "",
+                target.clone(),
+                Some((Some(collection.to_owned()), Some(f.id.clone()))),
+                Some((collection.to_owned(), Some(f.id.clone()))),
+                cx,
+            )
+            .into_any_element();
+        let leading = div().text_color(cx.theme().muted_foreground).child(icon).into_any_element();
+        self.tree_row("", depth, target, f.name.clone().into_any_element(), leading, actions, cx).into_any_element()
     }
 
-    fn render_tree(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn collection_row(&self, c: &Collection, cx: &mut Context<Self>) -> AnyElement {
+        let open = !self.collapsed.contains(&c.id);
+        let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
+        let target = Main::Collection(c.id.clone());
+        let actions = self
+            .row_actions("", target.clone(), Some((Some(c.id.clone()), None)), Some((c.id.clone(), None)), cx)
+            .into_any_element();
+        let leading = div().text_color(cx.theme().muted_foreground).child(chevron).into_any_element();
+        let label = div().font_weight(FontWeight::MEDIUM).child(c.name.clone()).into_any_element();
+        self.tree_row("", 0, target, label, leading, actions, cx).into_any_element()
+    }
+
+    /// The sidebar's rows, in order, without building them: only the rows on
+    /// screen become elements, so a collection of thousands stays quick.
+    fn tree_items(&self, cx: &App) -> Vec<TreeItem> {
         let mut out = Vec::new();
+        let requests = &self.data.requests;
         let query = self.search.read(cx).value().trim().to_lowercase();
         if !query.is_empty() {
-            let found: Vec<ApiRequest> = self
-                .data
-                .requests
-                .iter()
-                .filter(|r| r.name.to_lowercase().contains(&query) || r.url.to_lowercase().contains(&query))
-                .cloned()
+            let found: Vec<usize> = (0..requests.len())
+                .filter(|&i| {
+                    requests[i].name.to_lowercase().contains(&query) || requests[i].url.to_lowercase().contains(&query)
+                })
                 .collect();
-            let muted = cx.theme().muted_foreground;
-            let heading = match found.len() {
-                0 => "No requests match.".to_string(),
-                1 => "1 request".to_string(),
-                n => format!("{n} requests"),
-            };
-            out.push(div().px_2().pb_1().text_xs().text_color(muted).child(heading).into_any_element());
-            for r in &found {
-                self.request_row("found-", 0, r, &mut out, cx);
-            }
+            out.push(TreeItem::Heading(match found.len() {
+                0 => "No requests match.".into(),
+                1 => "1 request".into(),
+                n => format!("{n} requests").into(),
+            }));
+            out.extend(found.into_iter().map(|index| TreeItem::Request { section: "found-", depth: 0, index }));
             return out;
         }
-        let favorites: Vec<ApiRequest> =
-            self.data.requests.iter().filter(|r| r.favorite == Some(true)).cloned().collect();
+        let favorites: Vec<usize> = (0..requests.len()).filter(|&i| requests[i].favorite == Some(true)).collect();
         if !favorites.is_empty() {
-            out.push(
-                div()
-                    .px_2()
-                    .pb_1()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(format!("Favorites {}", favorites.len()))
-                    .into_any_element(),
-            );
-            for r in &favorites {
-                self.request_row("fav-", 0, r, &mut out, cx);
-            }
-            out.push(div().h_2().into_any_element());
+            out.push(TreeItem::Heading(format!("Favorites {}", favorites.len()).into()));
+            out.extend(favorites.into_iter().map(|index| TreeItem::Request { section: "fav-", depth: 0, index }));
         }
-        for c in self.data.collections.clone() {
-            let open = !self.collapsed.contains(&c.id);
-            let chevron = if open { IconName::ChevronDown } else { IconName::ChevronRight };
-            let target = Main::Collection(c.id.clone());
-            let actions = self
-                .row_actions("", target.clone(), Some((Some(c.id.clone()), None)), Some((c.id.clone(), None)), cx)
-                .into_any_element();
-            let leading = div().text_color(cx.theme().muted_foreground).child(chevron).into_any_element();
-            let label = div().font_weight(FontWeight::MEDIUM).child(c.name.clone()).into_any_element();
-            out.push(self.tree_row("", 0, target, label, leading, actions, cx).into_any_element());
-            if open {
-                self.folder_rows(1, &c.id, None, &mut out, cx);
-                self.request_rows(1, Some(&c.id), None, &mut out, cx);
+        // Group once, keeping the stored order inside each group.
+        let mut groups = TreeGroups::default();
+        for (i, f) in self.data.folders.iter().enumerate() {
+            groups.folders.entry((f.collection_id.as_str(), f.parent_folder_id.as_deref())).or_default().push(i);
+        }
+        for (i, r) in requests.iter().enumerate() {
+            groups.requests.entry((r.collection_id.as_deref(), r.folder_id.as_deref())).or_default().push(i);
+        }
+        for (index, c) in self.data.collections.iter().enumerate() {
+            out.push(TreeItem::Collection { index });
+            if !self.collapsed.contains(&c.id) {
+                self.walk(&groups, 1, &c.id, None, &mut out);
             }
         }
-        if self.data.requests.iter().any(|r| r.collection_id.is_none()) {
-            let drop_bg = cx.theme().drop_target;
-            out.push(
-                div()
+        if requests.iter().any(|r| r.collection_id.is_none()) {
+            out.push(TreeItem::Drafts);
+            groups.push_requests(&mut out, 0, None, None);
+        }
+        out
+    }
+
+    /// Folders under `parent`, each followed by what is open inside it, then
+    /// the requests directly under `parent`.
+    fn walk<'a>(
+        &'a self,
+        groups: &TreeGroups<'a>,
+        depth: usize,
+        collection: &'a str,
+        parent: Option<&'a str>,
+        out: &mut Vec<TreeItem>,
+    ) {
+        for &index in groups.folders.get(&(collection, parent)).into_iter().flatten() {
+            out.push(TreeItem::Folder { depth, index });
+            let f = &self.data.folders[index];
+            if !self.collapsed.contains(&f.id) {
+                self.walk(groups, depth + 1, collection, Some(&f.id), out);
+            }
+        }
+        groups.push_requests(out, depth, Some(collection), parent);
+    }
+
+    fn tree_item(&self, item: &TreeItem, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let heading = |text: SharedString| {
+            div().size_full().flex().items_end().px_2().pb_1().text_xs().text_color(muted).child(text)
+        };
+        match *item {
+            TreeItem::Heading(ref text) => heading(text.clone()).into_any_element(),
+            TreeItem::Request { section, depth, index } => match self.data.requests.get(index) {
+                Some(r) => self.request_row(section, depth, r, cx),
+                None => div().into_any_element(),
+            },
+            TreeItem::Folder { depth, index } => match self.data.folders.get(index) {
+                Some(f) => self.folder_row(depth, f, cx),
+                None => div().into_any_element(),
+            },
+            TreeItem::Collection { index } => match self.data.collections.get(index) {
+                Some(c) => self.collection_row(c, cx),
+                None => div().into_any_element(),
+            },
+            TreeItem::Drafts => {
+                let drop_bg = cx.theme().drop_target;
+                heading("Drafts".into())
                     .id("tree-drafts")
-                    .px_2()
-                    .pt_3()
-                    .pb_1()
                     .rounded_md()
-                    .text_xs()
-                    .text_color(cx.theme().muted_foreground)
-                    .child("Drafts")
                     .drag_over::<TreeDrag>(move |style, _, _, _| style.bg(drop_bg))
                     .on_drop(
                         cx.listener(|this, d: &TreeDrag, window, cx| {
                             this.drop_on(&d.item, &DropOn::Drafts, window, cx)
                         }),
                     )
-                    .into_any_element(),
-            );
-            self.request_rows(0, None, None, &mut out, cx);
+                    .into_any_element()
+            }
         }
-        out
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let env_id = self.active_env.clone();
-        let tree = self.render_tree(cx);
-        let empty = tree.is_empty();
+        let items = Rc::new(self.tree_items(cx));
+        let empty = items.is_empty();
+        let tree = uniform_list(
+            "tree",
+            items.len(),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                range.map(|i| div().h(px(TREE_ROW)).pb_px().child(this.tree_item(&items[i], cx))).collect::<Vec<_>>()
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .p_2();
         let onboarding = self.render_onboarding(cx);
         let theme = cx.theme();
         v_flex()
@@ -2275,18 +2267,17 @@ impl Workbench {
                 ),
             )
             .children(onboarding)
-            .child(v_flex().id("tree").flex_1().min_h_0().overflow_y_scroll().p_2().gap_px().children(tree).when(
-                empty,
-                |el| {
-                    el.child(
-                        div()
-                            .p_3()
-                            .text_sm()
-                            .text_color(muted)
-                            .child("No requests yet. Create one, or import a collection."),
-                    )
-                },
-            ))
+            .child(if empty {
+                div()
+                    .flex_1()
+                    .p_5()
+                    .text_sm()
+                    .text_color(muted)
+                    .child("No requests yet. Create one, or import a collection.")
+                    .into_any_element()
+            } else {
+                tree.into_any_element()
+            })
             .child(
                 h_flex()
                     .border_t_1()
@@ -2652,6 +2643,34 @@ fn history_entry(
         error_message: response.error.clone(),
         ..HistoryEntry::default()
     }
+}
+
+/// Every sidebar row is this tall, with a pixel between rows, so the tree can
+/// be a uniform list.
+const TREE_ROW: f32 = 29.;
+
+/// Folder and request indices by where they sit: (collection, parent folder).
+#[derive(Default)]
+struct TreeGroups<'a> {
+    folders: HashMap<(&'a str, Option<&'a str>), Vec<usize>>,
+    requests: HashMap<(Option<&'a str>, Option<&'a str>), Vec<usize>>,
+}
+
+impl TreeGroups<'_> {
+    fn push_requests(&self, out: &mut Vec<TreeItem>, depth: usize, collection: Option<&str>, folder: Option<&str>) {
+        for &index in self.requests.get(&(collection, folder)).into_iter().flatten() {
+            out.push(TreeItem::Request { section: "", depth, index });
+        }
+    }
+}
+
+/// A sidebar row before it is built; see `Workbench::tree_items`.
+enum TreeItem {
+    Heading(SharedString),
+    Collection { index: usize },
+    Folder { depth: usize, index: usize },
+    Request { section: &'static str, depth: usize, index: usize },
+    Drafts,
 }
 
 impl Render for Workbench {
