@@ -320,8 +320,10 @@ impl Render for AssertionEditor {
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     )
                     .child(div().text_xs().text_color(muted).child(match summary {
-                        Some((p, t)) if p == t => format!("All {t} passed on the last response."),
-                        Some((p, t)) => format!("{p} of {t} passed on the last response."),
+                        Some((1, 1)) => "The assertion passed on the last response.".into(),
+                        Some((0, 1)) => "The assertion failed on the last response.".into(),
+                        Some((p, t)) if p == t => format!("All {t} assertions passed on the last response."),
+                        Some((p, t)) => format!("{p} of {t} assertions passed on the last response."),
                         None if self.rows.is_empty() => String::new(),
                         None => "Send the request to check them.".into(),
                     })),
