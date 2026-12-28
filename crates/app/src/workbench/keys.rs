@@ -4,6 +4,7 @@
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, kbd::Kbd, v_flex};
 use gpui_kit::{prelude::*, *};
 
+use super::settings::Appearance;
 use super::{Main, Workbench};
 
 pub const CONTEXT: &str = "Workbench";
@@ -27,6 +28,11 @@ actions!(
         OpenGlobals,
         OpenSettings,
         FindInResponse,
+        DuplicateItem,
+        RenameItem,
+        DeleteItem,
+        ShowCode,
+        ToggleTheme,
     ]
 );
 
@@ -41,6 +47,10 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&NewRequest, "New request"),
             (&SendRequest, "Send the open request"),
             (&FindInResponse, "Find in the response"),
+            (&ShowCode, "Show the request as code"),
+            (&DuplicateItem, "Duplicate the open item"),
+            (&RenameItem, "Rename the open item"),
+            (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
             (&PreviousTab, "Previous tab"),
@@ -53,6 +63,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&OpenHistory, "History"),
             (&NewEnvironment, "New environment"),
             (&OpenSettings, "Settings"),
+            (&ToggleTheme, "Switch light and dark"),
         ],
     ),
     (
@@ -105,6 +116,11 @@ pub fn init(cx: &mut App) {
         bind!("secondary-f", FindInResponse),
         bind!("secondary-,", OpenSettings),
         bind!("secondary-p", OpenPalette),
+        bind!("secondary-d", DuplicateItem),
+        bind!("secondary-shift-r", RenameItem),
+        bind!("secondary-backspace", DeleteItem),
+        bind!("secondary-shift-c", ShowCode),
+        bind!("secondary-alt-t", ToggleTheme),
     ];
     cx.bind_keys(bindings);
 }
@@ -141,6 +157,30 @@ impl Workbench {
             }))
             .on_action(cx.listener(|this, _: &OpenSettings, window, cx| this.show_settings(window, cx)))
             .on_action(cx.listener(|this, _: &OpenGlobals, window, cx| this.open(Main::Globals, window, cx)))
+            .on_action(cx.listener(|this, _: &DuplicateItem, window, cx| {
+                if matches!(this.main, Main::Request(_) | Main::Collection(_) | Main::Environment(_)) {
+                    this.duplicate(this.main.clone(), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RenameItem, window, cx| {
+                if this.main.is_item() {
+                    this.rename(this.main.clone(), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &DeleteItem, window, cx| {
+                if this.main.is_item() {
+                    this.delete(this.main.clone(), window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ShowCode, window, cx| {
+                if matches!(this.main, Main::Request(_)) {
+                    this.show_code(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &ToggleTheme, window, cx| {
+                let next = if cx.theme().is_dark() { Appearance::Light } else { Appearance::Dark };
+                this.set_appearance(next, window, cx);
+            }))
     }
 
     /// Moves to the tab `by` places along, wrapping around; from anything

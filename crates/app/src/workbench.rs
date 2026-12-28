@@ -63,6 +63,13 @@ enum Main {
     Runner,
 }
 
+impl Main {
+    /// A request, collection, folder or environment: something with a name.
+    fn is_item(&self) -> bool {
+        matches!(self, Main::Request(_) | Main::Collection(_) | Main::Folder(_) | Main::Environment(_))
+    }
+}
+
 pub struct Workbench {
     store: Store,
     data: WorkspaceData,
@@ -1205,7 +1212,7 @@ impl Workbench {
         cx.notify();
     }
 
-    fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let request = self.editor.update(cx, |e, cx| e.collect(cx));
         let ancestors = self.ancestors_of(&request);
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
@@ -1300,6 +1307,11 @@ impl Workbench {
             return;
         }
         self.confirm_delete = None;
+        // Where the open request's tab was, to show a neighbour if it goes.
+        let tab_ix = match &self.main {
+            Main::Request(id) => self.tabs.iter().position(|t| t == id),
+            _ => None,
+        };
         let result = match &target {
             Main::Request(id) => self.store.delete::<ApiRequest>(id),
             Main::Collection(id) => self.store.delete_collection(&self.data, id),
@@ -1323,7 +1335,11 @@ impl Workbench {
             _ => true,
         };
         if !still_open {
-            self.main = Main::Empty;
+            let neighbour = tab_ix.and_then(|ix| self.tabs.get(ix.saturating_sub(1)).or(self.tabs.first()).cloned());
+            match neighbour {
+                Some(id) => self.open(Main::Request(id), window, cx),
+                None => self.main = Main::Empty,
+            }
         }
         cx.notify();
     }
