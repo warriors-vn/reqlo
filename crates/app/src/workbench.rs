@@ -2226,6 +2226,37 @@ impl Workbench {
                             cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
                         ))
                     })
+                    .when_some(
+                        match &target {
+                            Main::Environment(id) => Some(id.clone()),
+                            _ => None,
+                        },
+                        |el, id| {
+                            let active = self.active_env.as_deref() == Some(id.as_str());
+                            el.child(
+                                div()
+                                    .px_2()
+                                    .py_0p5()
+                                    .rounded_full()
+                                    .text_xs()
+                                    .when(active, |d| d.bg(theme.success.opacity(0.12)).text_color(theme.success))
+                                    .when(!active, |d| d.bg(theme.muted).text_color(muted))
+                                    .child(if active { "Active" } else { "Inactive" }),
+                            )
+                            .when(!active, |el| {
+                                el.child(
+                                    Button::new("settings-set-active")
+                                        .small()
+                                        .icon(IconName::Check)
+                                        .label("Set active")
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.set_active_env(Some(id.clone()), cx);
+                                            this.refresh_env_select(window, cx);
+                                        })),
+                                )
+                            })
+                        },
+                    )
                     .when(matches!(target, Main::Collection(_) | Main::Environment(_)), |el| {
                         let target = target.clone();
                         el.child(
