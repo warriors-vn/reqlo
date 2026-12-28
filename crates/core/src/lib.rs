@@ -10,6 +10,7 @@ pub mod file;
 pub mod history;
 pub mod import;
 pub mod inherit;
+pub mod json_text;
 pub mod kv_text;
 pub mod model;
 pub mod oauth2;

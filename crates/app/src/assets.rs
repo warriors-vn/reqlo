@@ -17,6 +17,9 @@ macro_rules! icons {
 }
 
 icons! {
+    "arrow-u-down-left",
+    "broom",
+    "sparkle",
     "a-large-small",
     "arrow-down",
     "arrow-left",
@@ -147,6 +150,9 @@ pub enum Ph {
     Braces,
     Rows,
     TextAlignLeft,
+    Sparkle,
+    Broom,
+    Wrap,
 }
 
 impl IconNamed for Ph {
@@ -162,6 +168,9 @@ impl IconNamed for Ph {
             Ph::Braces => "icons/braces.svg",
             Ph::Rows => "icons/rows.svg",
             Ph::TextAlignLeft => "icons/text-align-left.svg",
+            Ph::Sparkle => "icons/sparkle.svg",
+            Ph::Broom => "icons/broom.svg",
+            Ph::Wrap => "icons/arrow-u-down-left.svg",
         }
         .into()
     }

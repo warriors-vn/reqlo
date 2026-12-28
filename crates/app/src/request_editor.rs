@@ -3,7 +3,7 @@
 //! Message.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Sizable as _, WindowExt as _,
+    ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -91,6 +91,9 @@ pub struct RequestEditor {
     body_type: Entity<Choice>,
     body_text: Entity<EditorState>,
     graphql_vars: Entity<EditorState>,
+    operation_name: Entity<InputState>,
+    /// Whether the body editors wrap long lines.
+    wrap: bool,
     url_encoded: Entity<KvEditor>,
     form_data: Entity<FormEditor>,
     auth: Entity<AuthEditor>,
@@ -140,6 +143,85 @@ fn code_editor(window: &mut Window, cx: &mut Context<RequestEditor>) -> Entity<E
     cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Success,
+    Neutral,
+    Danger,
+}
+
+/// A badge saying whether `editor` holds JSON, and why not.
+fn json_check(
+    editor: &Entity<EditorState>,
+    ok: &'static str,
+    bad: &'static str,
+    cx: &App,
+) -> (Tone, &'static str, Option<String>) {
+    let text = editor.read(cx).value();
+    if text.trim().is_empty() {
+        return (Tone::Neutral, "Empty", None);
+    }
+    match reqlo_core::json_text::problem(&text) {
+        None => (Tone::Success, ok, None),
+        Some(why) => (Tone::Danger, bad, Some(why)),
+    }
+}
+
+/// A code editor under a bar naming its language, with its check and
+/// buttons.
+fn code_pane(
+    lang: &'static str,
+    check: Option<(Tone, &'static str, Option<String>)>,
+    action: Option<AnyElement>,
+    wrap: Option<AnyElement>,
+    editor: &Entity<EditorState>,
+    cx: &App,
+) -> Div {
+    let theme = cx.theme();
+    let badge = check.map(|(tone, label, detail)| {
+        let color = match tone {
+            Tone::Success => theme.success,
+            Tone::Danger => theme.danger,
+            Tone::Neutral => theme.muted_foreground,
+        };
+        h_flex()
+            .gap_2()
+            .min_w_0()
+            .child(div().px_2().rounded_full().text_xs().bg(color.opacity(0.12)).text_color(color).child(label))
+            .children(detail.map(|d| div().text_xs().text_color(theme.muted_foreground).truncate().child(d)))
+    });
+    v_flex()
+        .min_h_0()
+        .rounded(theme.radius)
+        .border_1()
+        .border_color(theme.border)
+        .overflow_hidden()
+        .child(
+            h_flex()
+                .gap_2()
+                .px_2()
+                .py_1()
+                .border_b_1()
+                .border_color(theme.border)
+                .bg(theme.muted.opacity(0.4))
+                .child(
+                    div()
+                        .px_1p5()
+                        .rounded(theme.radius)
+                        .border_1()
+                        .border_color(theme.border)
+                        .text_xs()
+                        .text_color(theme.muted_foreground)
+                        .child(lang.to_uppercase()),
+                )
+                .children(badge)
+                .child(div().flex_1())
+                .children(action)
+                .children(wrap),
+        )
+        .child(div().flex_1().min_h_0().child(Editor::new(editor).appearance(false).h_full()))
+}
+
 fn script_editor(placeholder: &str, window: &mut Window, cx: &mut Context<RequestEditor>) -> Entity<EditorState> {
     let placeholder = placeholder.to_owned();
     cx.new(|cx| {
@@ -175,6 +257,7 @@ impl RequestEditor {
         let form_data = cx.new(|cx| FormEditor::new(window, cx));
         let body_text = code_editor(window, cx);
         let graphql_vars = code_editor(window, cx);
+        let operation_name = cx.new(|cx| InputState::new(window, cx).placeholder("Operation name"));
         let auth = cx.new(|cx| AuthEditor::new(true, window, cx));
         let extracts = cx.new(|cx| {
             KvEditor::new("extracts", &[], "data.token", "TOKEN", window, cx).columns("JSON path", "Variable")
@@ -232,7 +315,7 @@ impl RequestEditor {
                 }
             }),
         ];
-        for input in [&subprotocols, &mock_status, &mock_content_type, &mock_delay, &timeout] {
+        for input in [&subprotocols, &mock_status, &mock_content_type, &mock_delay, &timeout, &operation_name] {
             subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -275,6 +358,8 @@ impl RequestEditor {
             body_type,
             body_text,
             graphql_vars,
+            operation_name,
+            wrap: true,
             url_encoded,
             form_data,
             auth,
@@ -327,6 +412,8 @@ impl RequestEditor {
         self.form_data.update(cx, |s, cx| s.set_items(&request.body_drafts.form_data, window, cx));
         let vars = request.body_drafts.graphql.variables.clone();
         self.graphql_vars.update(cx, |s, cx| s.set_value(vars, window, cx));
+        let operation = request.body_drafts.graphql.operation_name.clone();
+        self.operation_name.update(cx, |s, cx| s.set_value(operation, window, cx));
         self.load_body_text(window, cx);
         self.auth.update(cx, |s, cx| s.set_auth(&request.auth, auth_from, window, cx));
         let extracts: Vec<Kv> = request
@@ -518,6 +605,7 @@ impl RequestEditor {
         r.headers = self.headers.read(cx).items(cx);
         r.body_drafts.url_encoded = self.url_encoded.read(cx).items(cx);
         r.body_drafts.graphql.variables = self.graphql_vars.read(cx).value().to_string();
+        r.body_drafts.graphql.operation_name = self.operation_name.read(cx).value().to_string();
         r.body_drafts.form_data = self.form_data.read(cx).items(cx);
         r.extracts = self
             .extracts
@@ -653,6 +741,49 @@ impl RequestEditor {
                 window.push_notification(Notification::error(format!("Couldn't attach {}: {e}", path.display())), cx)
             }
         }
+    }
+
+    /// Indents the JSON in `editor`, if it is JSON.
+    fn format_button(&self, id: &'static str, editor: &Entity<EditorState>, cx: &mut Context<Self>) -> AnyElement {
+        let editor = editor.clone();
+        let text = editor.read(cx).value();
+        let formatted = reqlo_core::json_text::format(&text).filter(|f| *f != text.as_ref());
+        Button::new(id)
+            .ghost()
+            .xsmall()
+            .icon(Ph::Sparkle)
+            .label("Format")
+            .disabled(formatted.is_none())
+            .tooltip("Indent the JSON")
+            .on_click(cx.listener(move |_, _, window, cx| {
+                let text = editor.read(cx).value();
+                if let Some(formatted) = reqlo_core::json_text::format(&text) {
+                    editor.update(cx, |s, cx| s.set_value(formatted, window, cx));
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// Wraps or unwraps long lines in the body editors.
+    fn wrap_button(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        Some(
+            Button::new("wrap-body")
+                .ghost()
+                .xsmall()
+                .icon(Ph::Wrap)
+                .label("Wrap")
+                .selected(self.wrap)
+                .tooltip(if self.wrap { "Don't wrap long lines" } else { "Wrap long lines" })
+                .on_click(cx.listener(|this, _, window, cx| {
+                    this.wrap = !this.wrap;
+                    let wrap = this.wrap;
+                    for editor in [&this.body_text, &this.graphql_vars] {
+                        editor.update(cx, |s, cx| s.set_soft_wrap(wrap, window, cx));
+                    }
+                    cx.notify();
+                }))
+                .into_any_element(),
+        )
     }
 
     fn render_binary(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -1017,15 +1148,63 @@ impl RequestEditor {
         let note = |text: &'static str| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
         let body = match self.request.body_type {
             BodyType::None => note("This request has no body."),
-            BodyType::Json | BodyType::Xml | BodyType::Raw => Editor::new(&self.body_text).h_full().into_any_element(),
-            BodyType::Graphql => v_flex()
-                .size_full()
-                .gap_2()
-                .child(div().text_xs().text_color(muted).child("Query"))
-                .child(div().flex_1().min_h(px(120.)).child(Editor::new(&self.body_text).h_full()))
-                .child(div().text_xs().text_color(muted).child("Variables (JSON)"))
-                .child(div().h(px(120.)).child(Editor::new(&self.graphql_vars).h_full()))
-                .into_any_element(),
+            BodyType::Json | BodyType::Xml | BodyType::Raw => {
+                let (lang, check) = match self.request.body_type {
+                    BodyType::Json => ("JSON", Some(json_check(&self.body_text, "Valid JSON", "Invalid JSON", cx))),
+                    BodyType::Xml => ("XML", None),
+                    _ => ("Text", None),
+                };
+                let format = (self.request.body_type == BodyType::Json)
+                    .then(|| self.format_button("format-body", &self.body_text, cx));
+                code_pane(lang, check, format, self.wrap_button(cx), &self.body_text, cx).size_full().into_any_element()
+            }
+            BodyType::Graphql => {
+                let clean = Button::new("clean-query")
+                    .ghost()
+                    .xsmall()
+                    .icon(Ph::Broom)
+                    .label("Clean")
+                    .tooltip("Trim blank space around the query")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        let text = this.body_text.read(cx).value().to_string();
+                        if text.trim() != text {
+                            let text = text.trim().to_owned();
+                            this.body_text.update(cx, |s, cx| s.set_value(text, window, cx));
+                        }
+                    }));
+                let check = json_check(&self.graphql_vars, "Variables ready", "Variables JSON invalid", cx);
+                let check = (check.0 != Tone::Success).then_some(check);
+                h_flex()
+                    .size_full()
+                    .gap_3()
+                    .items_start()
+                    .child(
+                        code_pane(
+                            "GraphQL",
+                            None,
+                            Some(clean.into_any_element()),
+                            self.wrap_button(cx),
+                            &self.body_text,
+                            cx,
+                        )
+                        .flex_1()
+                        .h_full(),
+                    )
+                    .child(
+                        v_flex().w(px(320.)).h_full().gap_2().child(Input::new(&self.operation_name).small()).child(
+                            code_pane(
+                                "Variables",
+                                check,
+                                Some(self.format_button("format-vars", &self.graphql_vars, cx)),
+                                None,
+                                &self.graphql_vars,
+                                cx,
+                            )
+                            .flex_1(),
+                        ),
+                    )
+                    .into_any_element()
+            }
             BodyType::UrlEncoded => self.url_encoded.clone().into_any_element(),
             BodyType::FormData => self.form_data.clone().into_any_element(),
             BodyType::Binary => self.render_binary(cx),
