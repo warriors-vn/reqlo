@@ -276,7 +276,8 @@ impl Net {
 
     /// Opens a WebSocket; its events arrive on the connection's receiver
     /// until `Closed`.
-    pub fn connect_ws(&self, target: WsTarget) -> WsConnection {
+    pub fn connect_ws(&self, mut target: WsTarget) -> WsConnection {
+        target.proxy = self.proxy.clone();
         let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
         let (event_tx, events) = futures_channel::mpsc::unbounded();
         let task = self.runtime.spawn(reqlo_http::ws::run(target, command_rx, move |event| {

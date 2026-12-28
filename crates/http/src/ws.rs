@@ -12,7 +12,9 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderName, HeaderValue};
 use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
-use tokio_tungstenite::{Connector, connect_async_tls_with_config};
+use tokio_tungstenite::{Connector, client_async_tls_with_config, connect_async_tls_with_config};
+
+use crate::{ProxySettings, tunnel};
 
 /// How long the TCP, TLS and upgrade handshakes may take together.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
@@ -25,6 +27,8 @@ pub struct WsTarget {
     pub headers: Vec<(String, String)>,
     /// Sent as `Sec-WebSocket-Protocol`; the server picks one.
     pub protocols: Vec<String>,
+    /// The app's proxy choice, which the handshake goes through too.
+    pub proxy: ProxySettings,
 }
 
 /// What the app tells an open connection to do.
@@ -138,11 +142,22 @@ async fn connect(target: &WsTarget) -> Result<(Socket, Option<String>), String> 
         headers.insert("sec-websocket-protocol", value);
     }
     let connector = if target.url.starts_with("wss:") { Some(Connector::Rustls(tls_config()?)) } else { None };
-    let handshake = connect_async_tls_with_config(request, None, true, connector);
+    let uri = request.uri();
+    let (scheme, host) = (uri.scheme_str().unwrap_or("ws").to_owned(), uri.host().unwrap_or("").to_owned());
+    let port = uri.port_u16().unwrap_or(if scheme == "wss" { 443 } else { 80 });
+    let proxy = tunnel::proxy_for(&target.proxy, &scheme, &host)?;
+    let handshake = async {
+        match proxy {
+            Some(proxy) => {
+                let stream = tunnel::open(&proxy, &host, port).await?;
+                client_async_tls_with_config(request, stream, None, connector).await.map_err(|e| describe(&e))
+            }
+            None => connect_async_tls_with_config(request, None, true, connector).await.map_err(|e| describe(&e)),
+        }
+    };
     let (socket, response) = tokio::time::timeout(CONNECT_TIMEOUT, handshake)
         .await
-        .map_err(|_| format!("The server didn't finish the handshake within {}s.", CONNECT_TIMEOUT.as_secs()))?
-        .map_err(|e| describe(&e))?;
+        .map_err(|_| format!("The server didn't finish the handshake within {}s.", CONNECT_TIMEOUT.as_secs()))??;
     let protocol = response.headers().get("sec-websocket-protocol").and_then(|v| v.to_str().ok()).map(str::to_owned);
     Ok((socket, protocol))
 }
@@ -178,6 +193,7 @@ fn describe(error: &WsError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::net::SocketAddr;
     use tokio::net::TcpListener;
     use tokio::sync::mpsc::unbounded_channel;
     use tokio_tungstenite::tungstenite::handshake::server::{Request, Response};
@@ -220,6 +236,7 @@ mod tests {
             url,
             headers: vec![("Authorization".into(), "Bearer t".into())],
             protocols: vec!["json".into(), "chat".into()],
+            ..WsTarget::default()
         };
         let task = tokio::spawn(run(target, rx, move |e| etx.send(e).unwrap()));
         assert_eq!(erx.recv().await, Some(WsEvent::Open { protocol: Some("json".into()) }));
@@ -240,6 +257,111 @@ mod tests {
         run(WsTarget { url: format!("ws://{addr}"), ..WsTarget::default() }, rx, |e| events.push(e)).await;
         assert!(matches!(&events[0], WsEvent::Error(m) if m.starts_with("Couldn't connect")), "{events:?}");
         assert_eq!(events[1], WsEvent::Closed { code: None, reason: String::new() });
+    }
+
+    /// A proxy that tunnels every connection to `to`: `CONNECT` when
+    /// `socks` is false, SOCKS5 (no login, any address) when true. Returns
+    /// its address and what each client asked for.
+    async fn proxy(to: SocketAddr, socks: bool) -> (SocketAddr, Arc<std::sync::Mutex<Vec<String>>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let log = asked.clone();
+        tokio::spawn(async move {
+            loop {
+                let (mut client, _) = listener.accept().await.unwrap();
+                let log = log.clone();
+                tokio::spawn(async move {
+                    if socks {
+                        let mut hello = [0u8; 3];
+                        client.read_exact(&mut hello).await.unwrap();
+                        client.write_all(&[5, 0]).await.unwrap();
+                        let mut head = [0u8; 4];
+                        client.read_exact(&mut head).await.unwrap();
+                        let target = match head[3] {
+                            3 => {
+                                let mut name = vec![0u8; client.read_u8().await.unwrap() as usize];
+                                client.read_exact(&mut name).await.unwrap();
+                                String::from_utf8(name).unwrap()
+                            }
+                            _ => {
+                                let mut ip = [0u8; 4];
+                                client.read_exact(&mut ip).await.unwrap();
+                                std::net::Ipv4Addr::from(ip).to_string()
+                            }
+                        };
+                        let port = client.read_u16().await.unwrap();
+                        log.lock().unwrap().push(format!("{target}:{port}"));
+                        client.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
+                    } else {
+                        let mut head = Vec::new();
+                        while !head.ends_with(b"\r\n\r\n") {
+                            head.push(client.read_u8().await.unwrap());
+                        }
+                        let head = String::from_utf8(head).unwrap();
+                        let login = head.contains("\r\nProxy-Authorization: Basic YW5uOnMzY3JldA==\r\n");
+                        log.lock().unwrap().push(format!("{} login={login}", head.lines().next().unwrap()));
+                        client.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n").await.unwrap();
+                    }
+                    let mut server = tokio::net::TcpStream::connect(to).await.unwrap();
+                    let _ = tokio::io::copy_bidirectional(&mut client, &mut server).await;
+                });
+            }
+        });
+        (addr, asked)
+    }
+
+    async fn open_and_echo(url: String, proxy: ProxySettings) -> Vec<WsEvent> {
+        let (tx, rx) = unbounded_channel();
+        let (etx, mut erx) = unbounded_channel();
+        let task = tokio::spawn(run(WsTarget { url, proxy, ..WsTarget::default() }, rx, move |e| etx.send(e).unwrap()));
+        let mut events = vec![erx.recv().await.unwrap()];
+        if matches!(events[0], WsEvent::Open { .. }) {
+            tx.send(WsCommand::Text("hi".into())).unwrap();
+            events.push(erx.recv().await.unwrap());
+        }
+        drop(tx);
+        task.abort();
+        events
+    }
+
+    #[tokio::test]
+    async fn the_handshake_goes_through_a_connect_or_socks_proxy() {
+        let url = server().await;
+        let server_addr: SocketAddr = url.trim_start_matches("ws://").trim_end_matches("/socket").parse().unwrap();
+        let (http_proxy, asked) = proxy(server_addr, false).await;
+        let manual = |url: String| ProxySettings { mode: crate::ProxyMode::Manual, url, bypass: String::new() };
+        let events =
+            open_and_echo("ws://chat.example.invalid/socket".into(), manual(format!("http://ann:s3cret@{http_proxy}")))
+                .await;
+        assert_eq!(events, [WsEvent::Open { protocol: None }, WsEvent::Text("|hi".into())]);
+        assert_eq!(*asked.lock().unwrap(), ["CONNECT chat.example.invalid:80 HTTP/1.1 login=true"]);
+
+        let url = server().await;
+        let server_addr: SocketAddr = url.trim_start_matches("ws://").trim_end_matches("/socket").parse().unwrap();
+        let (socks, asked) = proxy(server_addr, true).await;
+        let events =
+            open_and_echo("ws://chat.example.invalid:9000/socket".into(), manual(format!("socks5h://{socks}"))).await;
+        assert_eq!(events, [WsEvent::Open { protocol: None }, WsEvent::Text("|hi".into())]);
+        assert_eq!(*asked.lock().unwrap(), ["chat.example.invalid:9000"]);
+    }
+
+    #[tokio::test]
+    async fn a_proxy_that_wants_a_login_says_so() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let refusing = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut client, _) = listener.accept().await.unwrap();
+            let mut buf = [0u8; 1024];
+            let _ = client.read(&mut buf).await;
+            client.write_all(b"HTTP/1.1 407 Proxy Authentication Required\r\n\r\n").await.unwrap();
+        });
+        let manual =
+            ProxySettings { mode: crate::ProxyMode::Manual, url: format!("http://{refusing}"), bypass: String::new() };
+        let events = open_and_echo("ws://chat.example.invalid/socket".into(), manual).await;
+        assert!(matches!(&events[0], WsEvent::Error(m) if m.contains("wants a login")), "{events:?}");
     }
 
     #[tokio::test]

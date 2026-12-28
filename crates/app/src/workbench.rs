@@ -932,6 +932,7 @@ impl Workbench {
             url: prepared.url.clone(),
             headers: prepared.headers,
             protocols: prepared.protocols,
+            ..Default::default()
         };
         let connection = self.net.connect_ws(target);
         self.ws_console.update(cx, |c, cx| c.attach(&request.id, prepared.url, connection, window, cx));
