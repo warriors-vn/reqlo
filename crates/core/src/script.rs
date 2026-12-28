@@ -252,7 +252,12 @@ fn harness(source: &str) -> String {
     Object.defineProperty(response, "json", {{
       enumerable: false,
       value: function () {{
-        if (!done) {{ parsed = JSON.parse(response.body); done = true; }}
+        if (!done) {{
+          if (String(response.body ?? "").trim() === "") throw new Error("response.json(): the response body is empty");
+          try {{ parsed = JSON.parse(response.body); }}
+          catch (e) {{ throw new Error("response.json(): the response body isn't JSON"); }}
+          done = true;
+        }}
         return parsed;
       }},
     }});
@@ -417,6 +422,14 @@ mod tests {
         assert_eq!(tests, [("status", true, ""), ("count", false, "expected 4 but got 3"), ("async", true, "")]);
         // A throw drops variables: the script didn't finish.
         assert!(out.environment.is_empty());
+    }
+
+    #[test]
+    fn says_when_the_body_isnt_json() {
+        let out = run_post("response.json();", &request(), &response("<html>"));
+        assert_eq!(out.error.as_deref(), Some("response.json(): the response body isn't JSON"));
+        let out = run_post("response.json();", &request(), &response(""));
+        assert_eq!(out.error.as_deref(), Some("response.json(): the response body is empty"));
     }
 
     #[test]

@@ -348,13 +348,11 @@ impl HistoryView {
                     .children(rows)
                     .when_some(empty, |el, text| el.child(div().p_3().text_sm().text_color(muted).child(text))),
             )
-            .child(div().px_3().py_1().border_t_1().border_color(theme.border).text_xs().text_color(muted).child(
-                if shown == self.entries.len() {
-                    format!("{} executions", self.entries.len())
-                } else {
-                    format!("{shown} of {} executions", self.entries.len())
-                },
-            ))
+            .child(div().px_3().py_1().border_t_1().border_color(theme.border).text_xs().text_color(muted).child({
+                let total = self.entries.len();
+                let noun = if total == 1 { "execution" } else { "executions" };
+                if shown == total { format!("{total} {noun}") } else { format!("{shown} of {total} {noun}") }
+            }))
             .into_any_element()
     }
 
