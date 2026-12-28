@@ -8,6 +8,7 @@ pub mod duplicate;
 pub mod export;
 pub mod file;
 pub mod har;
+pub mod har_export;
 pub mod history;
 pub mod import;
 pub mod inherit;

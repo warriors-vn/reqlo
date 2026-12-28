@@ -30,6 +30,8 @@ pub enum HistoryEvent {
     TogglePin(String),
     Delete(String),
     Clear,
+    /// Save the whole history as a HAR file.
+    ExportHar,
 }
 
 impl EventEmitter<HistoryEvent> for HistoryView {}
@@ -308,6 +310,16 @@ impl HistoryView {
                             })
                             .when(!self.entries.is_empty(), |el| {
                                 el.child(
+                                    Button::new("history-export-har")
+                                        .xsmall()
+                                        .ghost()
+                                        .label("Export HAR")
+                                        .tooltip(
+                                            "Save this history as a HAR file, for browser devtools and HAR viewers",
+                                        )
+                                        .on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::ExportHar))),
+                                )
+                                .child(
                                     Button::new("history-clear")
                                         .xsmall()
                                         .map(|b| if confirming { b.danger() } else { b.ghost() })

@@ -1456,11 +1456,35 @@ impl Workbench {
             },
             HistoryEvent::Delete(id) => self.store.delete::<HistoryEntry>(id),
             HistoryEvent::Clear => self.store.clear_history(&self.data.workspace.id),
+            HistoryEvent::ExportHar => return self.export_history_har(window, cx),
         };
         if let Err(e) = result {
             self.notify_error(format!("Couldn't update the history: {e}"), window, cx);
         }
         self.refresh_history(window, cx);
+    }
+
+    /// Every kept execution as HAR, with secrets left out as other exports do.
+    fn export_history_har(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let mut entries = match self.store.history(&self.data.workspace.id, HISTORY_LIMIT) {
+            Ok(entries) => entries,
+            Err(e) => return self.notify_error(format!("Couldn't load the history: {e}"), window, cx),
+        };
+        if entries.is_empty() {
+            return window.push_notification(Notification::info("No history to export yet."), cx);
+        }
+        let mut redactor = redact::Redactor::default();
+        entries.iter_mut().for_each(|h| redactor.history(h));
+        let log = reqlo_core::har_export::build(&entries, env!("CARGO_PKG_VERSION"));
+        let day = reqlo_core::har_export::iso_time(reqlo_core::model::now_ms());
+        let name = format!("reqlo-history-{}.har", &day[..10]);
+        self.save_export(
+            name,
+            serde_json::to_string_pretty(&log).map_err(|e| e.to_string()),
+            redact::summary(redactor.left_out),
+            window,
+            cx,
+        );
     }
 
     /// A new draft with the request exactly as the entry sent it.
