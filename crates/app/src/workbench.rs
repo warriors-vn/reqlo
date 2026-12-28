@@ -116,6 +116,12 @@ pub struct Workbench {
     /// loop that ticks while it is not zero.
     tree_autoscroll: Pixels,
     tree_autoscroll_task: Option<Task<()>>,
+    /// The tree takes the arrow keys when focused; the cursor is the row they
+    /// move, by its section and what it opens. `tree_focused` is noted at
+    /// render, for the rows to draw the cursor only while keys reach it.
+    tree_focus: FocusHandle,
+    tree_cursor: Option<(&'static str, Main)>,
+    tree_focused: bool,
     // The settings page shared by collections, folders, environments and
     // globals: a name, variables, and for containers headers and auth.
     title: Entity<InputState>,
@@ -190,10 +196,11 @@ impl Workbench {
                     this.save_settings(window, cx);
                 }
             }),
-            cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
-                if let InputEvent::Change = e {
-                    cx.notify();
-                }
+            cx.subscribe_in(&search, window, |this, _, e: &InputEvent, window, cx| match e {
+                InputEvent::Change => cx.notify(),
+                // Enter takes the keys from the search to its first result.
+                InputEvent::PressEnter { .. } => this.focus_tree(window, cx),
+                _ => {}
             }),
             cx.subscribe_in(&variables, window, |this, _, _: &KvEvent, window, cx| this.save_settings(window, cx)),
             cx.subscribe_in(&default_headers, window, |this, _, _: &KvEvent, window, cx| {
@@ -231,6 +238,9 @@ impl Workbench {
             tree_scroll: UniformListScrollHandle::new(),
             tree_autoscroll: px(0.),
             tree_autoscroll_task: None,
+            tree_focus: cx.focus_handle(),
+            tree_cursor: None,
+            tree_focused: false,
             title,
             search,
             variables,
@@ -1960,6 +1970,8 @@ impl Workbench {
     ) -> impl IntoElement {
         let key = target_key(&target);
         let selected = self.main == target;
+        let cursor = self.tree_focused && self.tree_cursor.as_ref().is_some_and(|(s, m)| *s == section && *m == target);
+        let ring = cx.theme().ring;
         // Rows outside the tree (favorites) neither move nor take drops.
         let in_tree = section.is_empty();
         let drag = self.tree_drag(&target).filter(|_| in_tree);
@@ -1984,6 +1996,8 @@ impl Workbench {
             .when(!selected, |el| el.hover(|s| s.bg(row_hover)))
             .border_t_2()
             .border_color(gpui_kit::transparent_black())
+            // Drawn over the row, so the cursor moves nothing in it.
+            .when(cursor, |el| el.child(div().absolute().inset_0().rounded_md().border_1().border_color(ring)))
             .child(leading)
             .child(div().flex_1().min_w_0().truncate().child(label))
             .child(actions)
@@ -1998,7 +2012,12 @@ impl Workbench {
             })
             .on_click(cx.listener({
                 let target = target.clone();
+                let section = tree::section(section);
                 move |this, _, window, cx| {
+                    // A click puts the keys' cursor on the row, and the keys
+                    // in the tree, so the arrows carry on from it.
+                    this.tree_cursor = Some((section, target.clone()));
+                    this.tree_focus.focus(window, cx);
                     if let Main::Collection(id) | Main::Folder(id) = &target {
                         // Clicking an open container folds it; any other click opens it.
                         if this.main == target {
@@ -2206,6 +2225,13 @@ impl Workbench {
             }),
         )
         .track_scroll(&self.tree_scroll)
+        .track_focus(&self.tree_focus)
+        .key_context(keys::TREE_CONTEXT)
+        .on_action(cx.listener(|this, _: &keys::TreeDown, _, cx| this.step_tree_cursor(1, cx)))
+        .on_action(cx.listener(|this, _: &keys::TreeUp, _, cx| this.step_tree_cursor(-1, cx)))
+        .on_action(cx.listener(|this, _: &keys::TreeExpand, _, cx| this.expand_tree_cursor(cx)))
+        .on_action(cx.listener(|this, _: &keys::TreeCollapse, _, cx| this.collapse_tree_cursor(cx)))
+        .on_action(cx.listener(|this, _: &keys::TreeOpen, window, cx| this.open_tree_cursor(window, cx)))
         .on_drag_move::<TreeDrag>(cx.listener(|this, e: &DragMoveEvent<TreeDrag>, _, cx| {
             this.tree_autoscroll = edge_scroll(e.event.position, e.bounds);
             this.autoscroll_tree(cx);
@@ -2753,6 +2779,7 @@ impl Render for Workbench {
                 window.dispatch_event(PlatformInput::MouseMove(event), cx);
             });
         }
+        self.tree_focused = self.tree_focus.is_focused(window);
         let sidebar = self.render_sidebar(cx);
         let theme = cx.theme();
         let main: AnyElement = match &self.main {

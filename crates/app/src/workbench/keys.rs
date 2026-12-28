@@ -8,6 +8,11 @@ use super::settings::Appearance;
 use super::{Main, Workbench};
 
 pub const CONTEXT: &str = "Workbench";
+/// The sidebar tree, while it has the keys.
+pub const TREE_CONTEXT: &str = "Tree";
+
+// The sidebar tree's keys: move the cursor, fold and unfold, open.
+actions!(reqlo, [TreeUp, TreeDown, TreeExpand, TreeCollapse, TreeOpen]);
 
 actions!(
     reqlo,
@@ -147,6 +152,19 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-e", SwitchEnvironment),
     ];
     cx.bind_keys(bindings);
+    let tree = KeyBindingContextPredicate::parse(TREE_CONTEXT).ok().map(std::rc::Rc::new);
+    let in_tree = |keys: &str, action: Box<dyn Action>, cx: &mut App| {
+        KeyBinding::load(keys, action, tree.clone(), false, None, cx).expect("a valid key binding")
+    };
+    let tree_bindings = [
+        in_tree("up", Box::new(TreeUp), cx),
+        in_tree("down", Box::new(TreeDown), cx),
+        in_tree("right", Box::new(TreeExpand), cx),
+        in_tree("left", Box::new(TreeCollapse), cx),
+        in_tree("enter", Box::new(TreeOpen), cx),
+        in_tree("space", Box::new(TreeOpen), cx),
+    ];
+    cx.bind_keys(tree_bindings);
     // A focused dropdown (the method, the body type) binds the same keys to
     // its own confirm, and the deeper binding wins: send from there too.
     let in_select = KeyBindingContextPredicate::parse(&format!("{CONTEXT} > Select")).ok().map(std::rc::Rc::new);

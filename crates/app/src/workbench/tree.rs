@@ -6,7 +6,7 @@ use reqlo_core::duplicate;
 use reqlo_core::model::{ApiRequest, Collection, Folder};
 use reqlo_core::tree::{self, Dragged, DropOn};
 
-use super::{Main, Workbench};
+use super::{Main, TreeItem, Workbench};
 
 /// A sidebar row on the move; also draws itself under the pointer.
 #[derive(Clone)]
@@ -140,5 +140,146 @@ impl Workbench {
             self.refresh_env_select(window, cx);
         }
         self.open(opened, window, cx);
+    }
+}
+
+/// The sidebar's sections, as `'static` names: the tree, favorites, and
+/// search results. A request can show in more than one.
+pub(super) fn section(name: &str) -> &'static str {
+    match name {
+        "fav-" => "fav-",
+        "found-" => "found-",
+        _ => "",
+    }
+}
+
+// The tree's keys. The cursor is a row, not the open item: the arrows move it
+// without opening anything, and Enter opens it.
+impl Workbench {
+    /// What a row is, as the cursor names it; headings are no row.
+    fn cursor_of(&self, item: &TreeItem) -> Option<(&'static str, Main)> {
+        match *item {
+            TreeItem::Request { section, index, .. } => {
+                self.data.requests.get(index).map(|r| (section, Main::Request(r.id.clone())))
+            }
+            TreeItem::Folder { index, .. } => self.data.folders.get(index).map(|f| ("", Main::Folder(f.id.clone()))),
+            TreeItem::Collection { index } => {
+                self.data.collections.get(index).map(|c| ("", Main::Collection(c.id.clone())))
+            }
+            TreeItem::Heading(_) | TreeItem::Drafts => None,
+        }
+    }
+
+    /// The rows as the cursor names them, with their place in the list.
+    fn cursor_rows(&self, cx: &App) -> Vec<(usize, (&'static str, Main))> {
+        let items = self.tree_items(cx);
+        items.iter().enumerate().filter_map(|(ix, item)| self.cursor_of(item).map(|c| (ix, c))).collect()
+    }
+
+    /// Where the cursor is among `rows`; with none, the open item's row.
+    fn cursor_at(&self, rows: &[(usize, (&'static str, Main))]) -> Option<usize> {
+        let at = |want: &dyn Fn(&(&'static str, Main)) -> bool| rows.iter().position(|(_, c)| want(c));
+        self.tree_cursor
+            .as_ref()
+            .and_then(|cursor| at(&|c| c == cursor))
+            .or_else(|| at(&|c| c.0.is_empty() && c.1 == self.main))
+            .or_else(|| at(&|c| c.1 == self.main))
+    }
+
+    fn place_cursor(&mut self, row: (usize, (&'static str, Main)), cx: &mut Context<Self>) {
+        self.tree_scroll.scroll_to_item(row.0, ScrollStrategy::Nearest);
+        self.tree_cursor = Some(row.1);
+        cx.notify();
+    }
+
+    /// Takes the keys into the tree, the cursor on the first row unless it
+    /// already sits on one.
+    pub(super) fn focus_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.cursor_rows(cx);
+        let keep = self.tree_cursor.as_ref().is_some_and(|cursor| rows.iter().any(|(_, c)| c == cursor));
+        if !keep && let Some(first) = rows.into_iter().next() {
+            self.place_cursor(first, cx);
+        }
+        self.tree_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(super) fn step_tree_cursor(&mut self, by: isize, cx: &mut Context<Self>) {
+        let rows = self.cursor_rows(cx);
+        if rows.is_empty() {
+            return;
+        }
+        let next = match self.cursor_at(&rows) {
+            Some(at) => at.saturating_add_signed(by).min(rows.len() - 1),
+            None if by < 0 => rows.len() - 1,
+            None => 0,
+        };
+        let row = rows[next].clone();
+        self.place_cursor(row, cx);
+    }
+
+    /// Right: unfolds a folded container; on an open one, moves to its first row.
+    pub(super) fn expand_tree_cursor(&mut self, cx: &mut Context<Self>) {
+        let rows = self.cursor_rows(cx);
+        let Some(at) = self.cursor_at(&rows) else { return };
+        let (_, (_, target)) = &rows[at];
+        let (Main::Collection(id) | Main::Folder(id)) = target else { return };
+        if self.collapsed.remove(id) {
+            self.tree_cursor = Some(rows[at].1.clone());
+            cx.notify();
+        } else if let Some(child) =
+            rows.get(at + 1).filter(|(_, (_, next))| self.parent_of(next).as_ref() == Some(target))
+        {
+            let child = child.clone();
+            self.place_cursor(child, cx);
+        }
+    }
+
+    /// Left: folds an open container; otherwise moves to the row's parent.
+    pub(super) fn collapse_tree_cursor(&mut self, cx: &mut Context<Self>) {
+        let rows = self.cursor_rows(cx);
+        let Some(at) = self.cursor_at(&rows) else { return };
+        let (section, target) = rows[at].1.clone();
+        if let Main::Collection(id) | Main::Folder(id) = &target
+            && self.collapsed.insert(id.clone())
+        {
+            self.tree_cursor = Some((section, target));
+            cx.notify();
+            return;
+        }
+        if !section.is_empty() {
+            return;
+        }
+        let Some(parent) = self.parent_of(&target) else { return };
+        if let Some(row) = rows.iter().find(|(_, c)| c.0.is_empty() && c.1 == parent) {
+            let row = row.clone();
+            self.place_cursor(row, cx);
+        }
+    }
+
+    pub(super) fn open_tree_cursor(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rows = self.cursor_rows(cx);
+        let Some(at) = self.cursor_at(&rows) else { return };
+        let row = rows[at].clone();
+        self.tree_cursor = Some(row.1.clone());
+        self.open(row.1.1, window, cx);
+        // Opening a request may hand the keys to its editor: keep them here.
+        self.tree_focus.focus(window, cx);
+    }
+
+    /// The folder or collection a row sits in, in the tree.
+    fn parent_of(&self, target: &Main) -> Option<Main> {
+        let (collection, folder) = match target {
+            Main::Request(id) => {
+                let r = self.data.requests.iter().find(|r| &r.id == id)?;
+                (r.collection_id.clone()?, r.folder_id.clone())
+            }
+            Main::Folder(id) => {
+                let f = self.data.folders.iter().find(|f| &f.id == id)?;
+                (f.collection_id.clone(), f.parent_folder_id.clone())
+            }
+            _ => return None,
+        };
+        Some(folder.map_or(Main::Collection(collection), Main::Folder))
     }
 }
