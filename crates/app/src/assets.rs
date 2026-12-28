@@ -96,6 +96,7 @@ icons! {
     "panel-right-open",
     "panel-right",
     "pause",
+    "pencil",
     "play",
     "plus",
     "redo-2",
@@ -137,6 +138,7 @@ pub enum Ph {
     Route,
     Download,
     Circle,
+    Pencil,
 }
 
 impl IconNamed for Ph {
@@ -146,6 +148,7 @@ impl IconNamed for Ph {
             Ph::Route => "icons/route.svg",
             Ph::Download => "icons/download.svg",
             Ph::Circle => "icons/circle.svg",
+            Ph::Pencil => "icons/pencil.svg",
         }
         .into()
     }

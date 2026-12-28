@@ -484,6 +484,11 @@ impl RequestEditor {
         self.request.position = position;
     }
 
+    /// The request's name field.
+    pub fn name_input(&self) -> Entity<InputState> {
+        self.name.clone()
+    }
+
     /// The request as currently edited.
     pub fn collect(&mut self, cx: &App) -> ApiRequest {
         self.sync_body_from_fields(cx);

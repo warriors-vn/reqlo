@@ -2,6 +2,7 @@
 //! response on the right.
 
 pub mod keys;
+mod menu;
 mod onboarding;
 mod palette;
 mod preview;
@@ -18,6 +19,7 @@ use gpui_kit::component::{
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::ContextMenuExt as _,
     notification::Notification,
     resizable::{h_resizable, resizable_panel, v_resizable},
     select::{SearchableVec, Select, SelectEvent, SelectState},
@@ -1274,7 +1276,8 @@ impl Workbench {
         self.persist(&folder, window, cx);
         let id = folder.id.clone();
         self.data.folders.push(folder);
-        self.open(Main::Folder(id), window, cx);
+        // Opened with "New folder" selected, to be typed over.
+        self.rename(Main::Folder(id), window, cx);
     }
 
     fn delete(&mut self, target: Main, window: &mut Window, cx: &mut Context<Self>) {
@@ -1701,6 +1704,7 @@ impl Workbench {
         let theme = cx.theme();
         let (drop_bg, drop_edge) = (theme.drop_target, theme.primary);
         let before = matches!(drop_on, Some(DropOn::Request(_)));
+        let this = cx.entity().downgrade();
         h_flex()
             .id(SharedString::from(format!("tree-{key}")))
             .group(SharedString::from(format!("row-{key}")))
@@ -1727,20 +1731,24 @@ impl Workbench {
                 )
                 .on_drop(cx.listener(move |this, d: &TreeDrag, window, cx| this.drop_on(&d.item, &on, window, cx)))
             })
-            .on_click(cx.listener(move |this, _, window, cx| {
-                if let Main::Collection(id) | Main::Folder(id) = &target {
-                    // Clicking an open container folds it; any other click opens it.
-                    if this.main == target {
-                        if !this.collapsed.remove(id) {
-                            this.collapsed.insert(id.clone());
+            .on_click(cx.listener({
+                let target = target.clone();
+                move |this, _, window, cx| {
+                    if let Main::Collection(id) | Main::Folder(id) = &target {
+                        // Clicking an open container folds it; any other click opens it.
+                        if this.main == target {
+                            if !this.collapsed.remove(id) {
+                                this.collapsed.insert(id.clone());
+                            }
+                            cx.notify();
+                            return;
                         }
-                        cx.notify();
-                        return;
+                        this.collapsed.remove(id);
                     }
-                    this.collapsed.remove(id);
+                    this.open(target.clone(), window, cx)
                 }
-                this.open(target.clone(), window, cx)
             }))
+            .context_menu(move |menu, _, cx| Self::row_menu(this.clone(), &target, menu, cx))
     }
 
     fn request_rows(
