@@ -7,6 +7,7 @@ mod code_view;
 mod curl_import;
 mod files;
 mod form_editor;
+mod gql_complete;
 mod history_view;
 mod kv_editor;
 mod net;

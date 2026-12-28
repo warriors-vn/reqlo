@@ -6269,11 +6269,13 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 name = "reqlo"
 version = "1.6.0"
 dependencies = [
+ "anyhow",
  "bytes",
  "futures-channel",
  "futures-util",
  "gpui-kit",
  "jiff 1.1.1",
+ "lsp-types",
  "reqlo-core",
  "reqlo-http",
  "reqlo-store",

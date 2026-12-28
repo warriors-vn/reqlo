@@ -19,6 +19,7 @@ macro_rules! icons {
 icons! {
     "arrow-u-down-left",
     "broom",
+    "tree-structure",
     "sparkle",
     "a-large-small",
     "arrow-down",
@@ -152,6 +153,7 @@ pub enum Ph {
     TextAlignLeft,
     Sparkle,
     Broom,
+    TreeStructure,
     Wrap,
 }
 
@@ -170,6 +172,7 @@ impl IconNamed for Ph {
             Ph::TextAlignLeft => "icons/text-align-left.svg",
             Ph::Sparkle => "icons/sparkle.svg",
             Ph::Broom => "icons/broom.svg",
+            Ph::TreeStructure => "icons/tree-structure.svg",
             Ph::Wrap => "icons/arrow-u-down-left.svg",
         }
         .into()

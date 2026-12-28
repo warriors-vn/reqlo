@@ -14,7 +14,11 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
     v_flex,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
+
+use crate::gql_complete::{GqlCompletions, SharedSchema};
+use reqlo_core::graphql_schema::Schema;
 
 use crate::assets::Ph;
 
@@ -119,6 +123,10 @@ pub struct RequestEditor {
     inherited_headers: Vec<Kv>,
     inherited_params: Vec<Kv>,
     sending: bool,
+    /// Fetched GraphQL schemas by request id.
+    schemas: HashMap<String, SchemaState>,
+    /// The open request's schema, which the query editor completes from.
+    gql_schema: SharedSchema,
     /// Suppresses change events while fields are being loaded.
     loading: bool,
     _subscriptions: Vec<Subscription>,
@@ -135,6 +143,16 @@ pub enum RequestEvent {
     ShowCode,
     /// Fold the tab content away, or bring it back.
     Collapse(bool),
+    /// Ask the endpoint for its GraphQL schema, for completion.
+    FetchSchema,
+}
+
+/// Where a request's GraphQL schema stands; kept for the session only.
+#[derive(Clone)]
+pub enum SchemaState {
+    Loading,
+    Ready(Rc<Schema>),
+    Failed(String),
 }
 
 impl EventEmitter<RequestEvent> for RequestEditor {}
@@ -256,6 +274,9 @@ impl RequestEditor {
         let url_encoded = cx.new(|cx| KvEditor::new("urlencoded", &[], "Field", "Value", window, cx));
         let form_data = cx.new(|cx| FormEditor::new(window, cx));
         let body_text = code_editor(window, cx);
+        let gql_schema = SharedSchema::default();
+        let provider = GqlCompletions { schema: gql_schema.clone() };
+        body_text.update(cx, |s, _| s.lsp_mut().completion_provider = Some(Rc::new(provider)));
         let graphql_vars = code_editor(window, cx);
         let operation_name = cx.new(|cx| InputState::new(window, cx).placeholder("Operation name"));
         let auth = cx.new(|cx| AuthEditor::new(true, window, cx));
@@ -304,6 +325,7 @@ impl RequestEditor {
                     if let Some(b) = BodyType::ALL.into_iter().find(|b| b.label() == label.as_ref()) {
                         this.sync_body_from_fields(cx);
                         this.request.body_type = b;
+                        this.sync_schema();
                         this.load_body_text(window, cx);
                         this.changed(cx);
                     }
@@ -380,9 +402,40 @@ impl RequestEditor {
             inherited_headers: Vec::new(),
             inherited_params: Vec::new(),
             sending: false,
+            schemas: HashMap::new(),
+            gql_schema,
             loading: false,
             _subscriptions: subs,
         }
+    }
+
+    /// Gives the query editor the open request's schema, when its body is
+    /// GraphQL.
+    fn sync_schema(&self) {
+        let schema = match self.schemas.get(&self.request.id) {
+            Some(SchemaState::Ready(s)) if self.request.body_type == BodyType::Graphql => Some(s.clone()),
+            _ => None,
+        };
+        *self.gql_schema.borrow_mut() = schema;
+    }
+
+    pub fn set_schema(&mut self, request_id: &str, state: SchemaState, cx: &mut Context<Self>) {
+        self.schemas.insert(request_id.to_owned(), state);
+        self.sync_schema();
+        cx.notify();
+    }
+
+    fn schema_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let button = Button::new("fetch-schema").ghost().xsmall().icon(Ph::TreeStructure);
+        let button = match self.schemas.get(&self.request.id) {
+            None => button.label("Fetch schema").tooltip("Ask the endpoint for its schema, to complete fields"),
+            Some(SchemaState::Loading) => button.label("Fetching…").loading(true).disabled(true),
+            Some(SchemaState::Ready(s)) => {
+                button.label("Schema loaded").tooltip(format!("{} types. Click to fetch again.", s.user_type_count()))
+            }
+            Some(SchemaState::Failed(why)) => button.label("Retry fetch").tooltip(why.clone()),
+        };
+        button.on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::FetchSchema))).into_any_element()
     }
 
     pub fn load(
@@ -414,6 +467,7 @@ impl RequestEditor {
         self.graphql_vars.update(cx, |s, cx| s.set_value(vars, window, cx));
         let operation = request.body_drafts.graphql.operation_name.clone();
         self.operation_name.update(cx, |s, cx| s.set_value(operation, window, cx));
+        self.sync_schema();
         self.load_body_text(window, cx);
         self.auth.update(cx, |s, cx| s.set_auth(&request.auth, auth_from, window, cx));
         let extracts: Vec<Kv> = request
@@ -1182,7 +1236,7 @@ impl RequestEditor {
                         code_pane(
                             "GraphQL",
                             None,
-                            Some(clean.into_any_element()),
+                            Some(h_flex().gap_1().child(self.schema_button(cx)).child(clean).into_any_element()),
                             self.wrap_button(cx),
                             &self.body_text,
                             cx,

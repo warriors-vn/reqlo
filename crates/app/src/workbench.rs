@@ -511,6 +511,7 @@ impl Workbench {
             }
             RequestEvent::PasteCurl(text) => self.apply_curl(text, window, cx),
             RequestEvent::ShowCode => self.show_code(window, cx),
+            RequestEvent::FetchSchema => self.fetch_schema(window, cx),
             RequestEvent::Collapse(on) => self.collapse_request(*on, cx),
             RequestEvent::Cancel => {
                 if let Some((id, flight)) = self.in_flight.take() {
@@ -566,6 +567,62 @@ impl Workbench {
             });
         })
         .detach();
+    }
+
+    /// Asks the open request's endpoint for its GraphQL schema, with the
+    /// request's own URL, headers and auth, and hands it to the query editor.
+    fn fetch_schema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        use crate::request_editor::SchemaState;
+        use reqlo_core::graphql_schema::{INTROSPECTION_QUERY, Schema};
+        let mut request = self.editor.update(cx, |e, cx| e.collect(cx));
+        let id = request.id.clone();
+        if request.url.trim().is_empty() {
+            return self.schema_failed(&id, "This request has no URL to introspect.".into(), window, cx);
+        }
+        request.method = reqlo_core::model::HttpMethod::Post;
+        request.body_type = reqlo_core::model::BodyType::Graphql;
+        request.body_drafts.graphql.query = INTROSPECTION_QUERY.into();
+        request.body_drafts.graphql.variables = "{}".into();
+        request.body_drafts.graphql.operation_name = "IntrospectionQuery".into();
+        request.body = INTROSPECTION_QUERY.into();
+        request.mock.enabled = false;
+        let ancestors = self.ancestors_of(&request);
+        let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        let prepared = match self.prepare_send(&request, &ancestors, &vars, Vec::new()) {
+            Ok(p) => p,
+            Err(e) => return self.schema_failed(&id, e, window, cx),
+        };
+        self.editor.update(cx, |e, cx| e.set_schema(&id, SchemaState::Loading, cx));
+        let (flight, rx) = self.net.send(prepared);
+        cx.spawn_in(window, async move |this, cx| {
+            let response = rx.await;
+            drop(flight);
+            let _ = this.update_in(cx, |this, window, cx| {
+                let result = match response {
+                    Err(_) => Err("The request was cancelled.".to_owned()),
+                    Ok(r) => match &r.error {
+                        Some(e) => Err(e.clone()),
+                        None if !r.is_ok() => Err(format!("The server responded with {} {}.", r.status, r.status_text)),
+                        None => Schema::from_response(&String::from_utf8_lossy(&r.body)),
+                    },
+                };
+                match result {
+                    Ok(schema) => {
+                        let note = format!("Schema loaded: {} types.", schema.user_type_count());
+                        this.editor.update(cx, |e, cx| e.set_schema(&id, SchemaState::Ready(Rc::new(schema)), cx));
+                        window.push_notification(Notification::success(note), cx);
+                    }
+                    Err(why) => this.schema_failed(&id, why, window, cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn schema_failed(&mut self, id: &str, why: String, window: &mut Window, cx: &mut Context<Self>) {
+        let state = crate::request_editor::SchemaState::Failed(why.clone());
+        self.editor.update(cx, |e, cx| e.set_schema(id, state, cx));
+        self.notify_error(why, window, cx);
     }
 
     /// The request as it goes out, with the headers a pre-request script set.
