@@ -24,6 +24,9 @@ pub struct Prepared {
     /// `false` accepts any server certificate.
     pub verify_tls: bool,
     pub timeout_ms: u64,
+    /// The username and password for HTTP Digest, answered once the server
+    /// sends its challenge.
+    pub digest: Option<(String, String)>,
     /// Variables referenced but not defined anywhere; each became "".
     pub unresolved: Vec<String>,
     /// The unresolved ones that left the URL without a host.
@@ -106,6 +109,7 @@ pub fn prepare_with(
         follow_redirects: parts.follow_redirects,
         verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
+        digest: parts.digest,
         unresolved: parts.unresolved,
         missing_host: parts.missing_host,
     })
@@ -126,6 +130,7 @@ pub struct Parts {
     pub follow_redirects: bool,
     pub verify_tls: bool,
     pub timeout_ms: u64,
+    pub digest: Option<(String, String)>,
     pub unresolved: Vec<String>,
     pub missing_host: Vec<String>,
 }
@@ -140,6 +145,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
     }
 
     let auth = &request.auth;
+    let mut digest = None;
     let field = |v: &Option<String>, misses: &mut BTreeSet<String>| resolve(v.as_deref().unwrap_or(""), vars, misses);
     match auth.kind {
         AuthType::Basic => {
@@ -147,6 +153,13 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
             let pass = field(&auth.password, &mut misses);
             if !user.is_empty() || !pass.is_empty() {
                 set_header(&mut headers, "Authorization", format!("Basic {}", B64.encode(format!("{user}:{pass}"))));
+            }
+        }
+        AuthType::Digest => {
+            let user = field(&auth.username, &mut misses);
+            let pass = field(&auth.password, &mut misses);
+            if !user.is_empty() || !pass.is_empty() {
+                digest = Some((user, pass));
             }
         }
         AuthType::Bearer => {
@@ -201,6 +214,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
         follow_redirects: request.follows_redirects(),
         verify_tls: request.verifies_tls(),
         timeout_ms: request.timeout_ms,
+        digest,
         unresolved: misses.into_iter().collect(),
         missing_host,
     }

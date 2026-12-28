@@ -229,16 +229,20 @@ pub enum AuthType {
     Bearer,
     ApiKey,
     Oauth2,
+    /// HTTP Digest: the username and password answer the server's challenge.
+    Digest,
 }
 
 impl AuthType {
-    pub const ALL: [AuthType; 6] = [Self::Inherit, Self::None, Self::Basic, Self::Bearer, Self::ApiKey, Self::Oauth2];
+    pub const ALL: [AuthType; 7] =
+        [Self::Inherit, Self::None, Self::Basic, Self::Digest, Self::Bearer, Self::ApiKey, Self::Oauth2];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Inherit => "Inherit",
             Self::None => "No auth",
             Self::Basic => "Basic",
+            Self::Digest => "Digest",
             Self::Bearer => "Bearer token",
             Self::ApiKey => "API key",
             Self::Oauth2 => "OAuth 2.0",

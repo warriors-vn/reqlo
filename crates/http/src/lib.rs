@@ -12,7 +12,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use bytes::Bytes;
 use futures_util::StreamExt;
-use reqwest::header::{ACCEPT, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue, WWW_AUTHENTICATE};
 use reqwest::{Method, Url, redirect};
 use serde::{Deserialize, Serialize};
 
@@ -42,6 +42,11 @@ pub struct OutgoingRequest {
     /// another host.
     #[serde(default = "default_true")]
     pub verify_tls: bool,
+    /// A login for HTTP Digest auth, sent only in answer to the server's
+    /// challenge: the request goes once without it, and again with the
+    /// answer if the server replies 401 with a Digest challenge.
+    #[serde(skip)]
+    pub digest: Option<(String, String)>,
 }
 
 fn default_true() -> bool {
@@ -395,12 +400,47 @@ impl HttpClient {
         }
 
         let client = self.client(&url, request.follow_redirects, request.verify_tls)?;
-        let mut builder = client.request(method, url.clone()).headers(headers);
+        // Kept for a second go only when one may be needed.
+        let again = request.digest.as_ref().map(|_| (headers.clone(), request.body.clone()));
+        let mut builder = client.request(method.clone(), url.clone()).headers(headers);
         if let Some(body) = request.body {
             builder = builder.body(body);
         }
+        let mut response = builder.send().await.map_err(|e| describe(&e, &url))?;
 
-        let response = builder.send().await.map_err(|e| describe(&e, &url))?;
+        if let (Some((user, password)), Some((mut headers, body))) = (&request.digest, again)
+            && response.status() == reqwest::StatusCode::UNAUTHORIZED
+        {
+            let offered: Vec<String> = response
+                .headers()
+                .get_all(WWW_AUTHENTICATE)
+                .iter()
+                .map(|v| String::from_utf8_lossy(v.as_bytes()).into_owned())
+                .collect();
+            if let Some(challenge) = digest::pick(&offered.iter().map(String::as_str).collect::<Vec<_>>()) {
+                let uri = match url.query() {
+                    Some(q) => format!("{}?{q}", url.path()),
+                    None => url.path().to_owned(),
+                };
+                let answer = digest::authorization(
+                    &challenge,
+                    user,
+                    password,
+                    method.as_str(),
+                    &uri,
+                    body.as_deref().unwrap_or_default(),
+                    &digest::cnonce(),
+                );
+                let value =
+                    HeaderValue::from_str(&answer).map_err(|_| SendError::InvalidHeader("Authorization".into()))?;
+                headers.insert(AUTHORIZATION, value);
+                let mut builder = client.request(method, url.clone()).headers(headers);
+                if let Some(body) = body {
+                    builder = builder.body(body);
+                }
+                response = builder.send().await.map_err(|e| describe(&e, &url))?;
+            }
+        }
 
         let mut head_headers = Vec::with_capacity(response.headers().len());
         for (name, value) in response.headers() {
@@ -499,6 +539,7 @@ fn describe(error: &reqwest::Error, url: &Url) -> SendError {
     SendError::Other(text)
 }
 
+pub mod digest;
 pub mod loopback;
 pub mod tunnel;
 pub mod ws;

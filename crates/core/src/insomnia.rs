@@ -313,6 +313,7 @@ fn convert_auth(auth: Option<&Value>, warnings: &mut Vec<String>, label: &str) -
     match str_at(auth, "type") {
         "" | "none" => Auth::of(AuthType::None),
         "basic" => Auth { username: field("username"), password: field("password"), ..Auth::of(AuthType::Basic) },
+        "digest" => Auth { username: field("username"), password: field("password"), ..Auth::of(AuthType::Digest) },
         "bearer" => Auth { token: field("token"), ..Auth::of(AuthType::Bearer) },
         "apikey" => Auth {
             key: field("key"),

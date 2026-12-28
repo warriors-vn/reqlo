@@ -46,6 +46,8 @@ const SWITCHES: &[&str] = &[
     "--ipv6",
     "--raw",
     "--path-as-is",
+    "--digest",
+    "--basic",
 ];
 
 /// Short switches that can be bundled, as in `-sSL`.
@@ -68,6 +70,7 @@ pub fn parse(input: &str) -> ApiRequest {
     let mut data_file: Option<String> = None;
     let mut get = false;
     let mut insecure = false;
+    let mut digest = false;
 
     let mut it = tokens.into_iter().peekable();
     if it.peek().is_some_and(|t| t.eq_ignore_ascii_case("curl")) {
@@ -156,6 +159,8 @@ pub fn parse(input: &str) -> ApiRequest {
             "-A" | "--user-agent" => push_header(&mut headers, "User-Agent", &value()),
             "-e" | "--referer" => push_header(&mut headers, "Referer", &value()),
             "-G" | "--get" => get = true,
+            "--digest" => digest = true,
+            "--basic" => digest = false,
             "--url" => url = value(),
             flag if flag.starts_with('-') && flag.len() > 1 => {
                 let bundle = !flag.starts_with("--") && flag[1..].chars().all(|c| SHORT_SWITCHES.contains(c));
@@ -250,6 +255,9 @@ pub fn parse(input: &str) -> ApiRequest {
         },
     };
 
+    if digest && auth.kind == AuthType::Basic {
+        auth.kind = AuthType::Digest;
+    }
     ApiRequest {
         name: if url.is_empty() { "Imported cURL".into() } else { path_of(&url) },
         method,
@@ -433,6 +441,18 @@ mod tests {
 
     fn headers(r: &ApiRequest) -> Vec<(&str, &str)> {
         r.headers.iter().map(|h| (h.key.as_str(), h.value.as_str())).collect()
+    }
+
+    #[test]
+    fn digest_takes_the_user_option_as_a_digest_login() {
+        let r = parse("curl --digest -u 'alice:se:cret' https://x.io/a");
+        assert_eq!(
+            (r.auth.kind, r.auth.username.as_deref(), r.auth.password.as_deref()),
+            (AuthType::Digest, Some("alice"), Some("se:cret"))
+        );
+        assert_eq!(r.url, "https://x.io/a");
+        assert_eq!(parse("curl -u a:b https://x.io --digest").auth.kind, AuthType::Digest);
+        assert_eq!(parse("curl --digest -u a:b --basic https://x.io").auth.kind, AuthType::Basic);
     }
 
     #[test]

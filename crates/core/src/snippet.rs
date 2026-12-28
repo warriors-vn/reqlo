@@ -103,6 +103,7 @@ struct Request {
     follow_redirects: bool,
     verify_tls: bool,
     timeout_ms: u64,
+    digest: Option<(String, String)>,
 }
 
 fn request(parts: &Parts) -> Request {
@@ -179,12 +180,13 @@ fn request(parts: &Parts) -> Request {
         follow_redirects: parts.follow_redirects,
         verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
+        digest: parts.digest.clone(),
     }
 }
 
 pub fn generate(lang: Lang, parts: &Parts) -> String {
     let request = request(parts);
-    match lang {
+    let code = match lang {
         Lang::Curl => curl(&request),
         Lang::Fetch => fetch(&request),
         Lang::Axios => axios(&request),
@@ -194,6 +196,15 @@ pub fn generate(lang: Lang, parts: &Parts) -> String {
         Lang::Java => java(&request),
         Lang::CSharp => csharp(&request),
         Lang::Php => php(&request),
+    };
+    match lang {
+        Lang::Curl | Lang::Python | Lang::Php => code,
+        // No built-in Digest support to write out.
+        _ if request.digest.is_some() => format!(
+            "// This request uses Digest auth, which this snippet leaves out: answer the server's\n\
+             // 401 challenge with a Digest library for this language.\n{code}"
+        ),
+        _ => code,
     }
 }
 
@@ -220,6 +231,9 @@ fn curl(r: &Request) -> String {
     }
     if r.timeout_ms > 0 {
         args.push(format!("--max-time {}", seconds(r.timeout_ms)));
+    }
+    if let Some((user, password)) = &r.digest {
+        args.push(format!("--digest -u {}", sh(&format!("{user}:{password}"))));
     }
     for (k, v) in &r.headers {
         args.push(format!("-H {}", sh(&format!("{k}: {v}"))));
@@ -373,7 +387,12 @@ fn python(r: &Request) -> String {
     if !r.verify_tls {
         args.push("verify=False".into());
     }
-    let mut out = format!("import requests\n\nresponse = requests.{}(\n", r.method.as_str().to_lowercase());
+    let mut imports = "import requests\n".to_owned();
+    if let Some((user, password)) = &r.digest {
+        imports.push_str("from requests.auth import HTTPDigestAuth\n");
+        args.push(format!("auth=HTTPDigestAuth({}, {})", lit(user), lit(password)));
+    }
+    let mut out = format!("{imports}\nresponse = requests.{}(\n", r.method.as_str().to_lowercase());
     for arg in args {
         out.push_str(&format!("    {arg},\n"));
     }
@@ -777,6 +796,10 @@ fn php(r: &Request) -> String {
     if r.timeout_ms > 0 {
         options.push(format!("CURLOPT_TIMEOUT_MS => {}", r.timeout_ms));
     }
+    if let Some((user, password)) = &r.digest {
+        options.push("CURLOPT_HTTPAUTH => CURLAUTH_DIGEST".into());
+        options.push(format!("CURLOPT_USERPWD => {}", php_lit(&format!("{user}:{password}"))));
+    }
     if !r.headers.is_empty() {
         let lines: Vec<_> =
             r.headers.iter().map(|(k, v)| format!("        {},", php_lit(&format!("{k}: {v}")))).collect();
@@ -842,6 +865,33 @@ mod tests {
         };
         request.body_drafts.json = r#"{"name": "Ann"}"#.into();
         request
+    }
+
+    #[test]
+    fn digest_auth_is_written_out_where_the_tool_has_it() {
+        let request = ApiRequest {
+            url: "https://{{host}}/me".into(),
+            auth: Auth {
+                kind: AuthType::Digest,
+                username: Some("ann".into()),
+                password: Some("p'w".into()),
+                ..Auth::default()
+            },
+            ..ApiRequest::default()
+        };
+        let p = parts(&request);
+        assert!(p.headers.iter().all(|(k, _)| !k.eq_ignore_ascii_case("authorization")));
+        assert!(generate(Lang::Curl, &p).contains(r"--digest -u 'ann:p'\''w'"));
+        let py = generate(Lang::Python, &p);
+        assert!(
+            py.contains("from requests.auth import HTTPDigestAuth")
+                && py.contains(r#"auth=HTTPDigestAuth("ann", "p'w")"#),
+            "{py}"
+        );
+        let php = generate(Lang::Php, &p);
+        assert!(php.contains("CURLAUTH_DIGEST") && php.contains("CURLOPT_USERPWD"), "{php}");
+        assert!(generate(Lang::Go, &p).starts_with("// This request uses Digest auth"));
+        assert!(!generate(Lang::Go, &parts(&json_post())).starts_with("//"));
     }
 
     #[test]

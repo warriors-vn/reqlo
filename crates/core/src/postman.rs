@@ -343,6 +343,9 @@ fn convert_auth(auth: Option<&Value>, warnings: &mut Vec<String>, label: &str) -
         "basic" => {
             Auth { username: Some(field("username")), password: Some(field("password")), ..Auth::of(AuthType::Basic) }
         }
+        "digest" => {
+            Auth { username: Some(field("username")), password: Some(field("password")), ..Auth::of(AuthType::Digest) }
+        }
         "bearer" => Auth { token: Some(field("token")), ..Auth::of(AuthType::Bearer) },
         "apikey" => Auth {
             key: Some(field("key")),

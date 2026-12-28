@@ -53,8 +53,8 @@ fn summary(r: &ApiRequest) -> String {
         BodyType::UrlEncoded => parts.push(plural(r.body_drafts.url_encoded.len(), "url-encoded field")),
         other => parts.push(format!("{} body, {} bytes", other.label(), r.body.len())),
     }
-    if r.auth.kind == reqlo_core::AuthType::Basic {
-        parts.push("Basic auth".into());
+    if matches!(r.auth.kind, reqlo_core::AuthType::Basic | reqlo_core::AuthType::Digest) {
+        parts.push(format!("{} auth", r.auth.kind.label()));
     }
     parts.join(" · ")
 }

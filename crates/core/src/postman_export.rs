@@ -222,6 +222,10 @@ fn auth(a: &Auth) -> Option<Value> {
             { "key": "username", "value": s(&a.username) },
             { "key": "password", "value": s(&a.password) },
         ]}),
+        AuthType::Digest => json!({ "type": "digest", "digest": [
+            { "key": "username", "value": s(&a.username) },
+            { "key": "password", "value": s(&a.password) },
+        ]}),
         AuthType::Bearer => json!({ "type": "bearer", "bearer": [{ "key": "token", "value": s(&a.token) }] }),
         AuthType::ApiKey => json!({ "type": "apikey", "apikey": [
             { "key": "key", "value": s(&a.key) },

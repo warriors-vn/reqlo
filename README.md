@@ -24,7 +24,7 @@ Features
 * **Collection Runner**: run every request in a collection or folder in order and see pass/fail, timing and checks for each step.
 * **Scripting, before and after**: a pre-request and a post-response script run in a sandboxed QuickJS engine. A post-response script gets the `response`, can write environment variables, and can declare checks with `test(name, fn)` and `expect()`.
 * **Assertions**: declarative pass/fail checks on status or JSON body, counted together with script tests.
-* **Auth**: Basic, Bearer, API key (header or query), and OAuth 2.0 (authorization code with PKCE, or client credentials), with expired tokens renewed before a send.
+* **Auth**: Basic, Digest (MD5 or SHA-256, answered after the server's challenge), Bearer, API key (header or query), and OAuth 2.0 (authorization code with PKCE, or client credentials), with expired tokens renewed before a send.
 * **GraphQL**: introspect a schema and get completion while writing a query.
 * **Local mock responses**: switch a request to mock mode and get a saved response back instantly, with zero network calls; any response can be saved as the mock.
 * **Cookie jar**: cookies servers set, redirects included, are kept per workspace and sent back to the same site; look through and delete them in the Cookies dialog. A Cookie header you write yourself wins.

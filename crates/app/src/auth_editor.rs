@@ -281,7 +281,7 @@ impl Render for AuthEditor {
                 })
                 .into_any_element(),
                 AuthType::None => note("No Authorization header is sent.".into()).into_any_element(),
-                AuthType::Basic => v_flex()
+                AuthType::Basic | AuthType::Digest => v_flex()
                     .gap_2()
                     .child(self.field("Username", &self.username, false, cx))
                     .child(self.field("Password", &self.password, true, cx))

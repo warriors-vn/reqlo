@@ -101,6 +101,7 @@ fn request(url: &str) -> OutgoingRequest {
         body: None,
         follow_redirects: true,
         verify_tls: true,
+        digest: None,
     }
 }
 
@@ -489,4 +490,74 @@ fn a_client_certificate_matches_by_host_and_port() {
     assert!(!cert("").matches(&url("https://example.com/")));
     assert!(cert("[::1]:8443").matches(&url("https://[::1]:8443/")));
     assert!(cert("::1").matches(&url("https://[::1]:8443/")));
+}
+
+/// A server that wants Digest auth: a 401 and a challenge, then a check of
+/// the answer, worked out here from the cnonce the client chose.
+async fn serve_digest(qop: &'static str) -> (String, Arc<Mutex<Vec<Seen>>>) {
+    serve(move |seen, _| {
+        let challenge =
+            format!(r#"Digest realm="reqlo", nonce="abc123", opaque="xyz", algorithm=SHA-256, qop="{qop}""#);
+        let Some(answer) = seen.header("authorization").into_iter().next() else {
+            return reply(
+                "401 Unauthorized",
+                &[("www-authenticate", "Basic realm=\"other\""), ("www-authenticate", &challenge)],
+                "who are you?",
+            );
+        };
+        let param = |name: &str| {
+            answer
+                .trim_start_matches("Digest ")
+                .split(", ")
+                .find_map(|p| p.strip_prefix(&format!("{name}=")))
+                .unwrap_or("")
+                .trim_matches('"')
+                .to_owned()
+        };
+        let target = seen.head.split(' ').nth(1).unwrap_or("").to_owned();
+        let method = seen.head.split(' ').next().unwrap_or("").to_owned();
+        let c = digest::pick(&[&challenge]).unwrap();
+        let expected = digest::authorization(&c, "ann", "s3cret", &method, &target, &seen.body, &param("cnonce"));
+        if param("uri") == target && answer == expected {
+            reply("200 OK", &[], &format!("welcome {}", param("username")))
+        } else {
+            reply("401 Unauthorized", &[("www-authenticate", &challenge)], "wrong answer")
+        }
+    })
+    .await
+}
+
+#[tokio::test]
+async fn a_digest_login_answers_the_servers_challenge() {
+    let (base, seen) = serve_digest("auth").await;
+    let login = |user: &str, pass: &str| Some((user.to_owned(), pass.to_owned()));
+    let (head, body, _) =
+        run(OutgoingRequest { digest: login("ann", "s3cret"), ..request(&format!("{base}/me?x=1")) }).await.unwrap();
+    assert_eq!((head.status, String::from_utf8(body).unwrap().as_str()), (200, "welcome ann"));
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.len(), 2);
+    assert!(seen[0].header("authorization").is_empty(), "the first go carries no login");
+
+    // A wrong password gets the server's second 401 back, not a loop.
+    let (head, body, _) = run(OutgoingRequest { digest: login("ann", "nope"), ..request(&base) }).await.unwrap();
+    assert_eq!((head.status, String::from_utf8(body).unwrap().as_str()), (401, "wrong answer"));
+    // Without a login the 401 comes straight back.
+    let (head, _, _) = run(request(&base)).await.unwrap();
+    assert_eq!(head.status, 401);
+}
+
+#[tokio::test]
+async fn a_digest_login_sends_the_body_again_and_hashes_it_for_auth_int() {
+    let (base, seen) = serve_digest("auth-int").await;
+    let req = OutgoingRequest {
+        method: "POST".into(),
+        body: Some(b"{\"a\":1}".to_vec()),
+        digest: Some(("ann".into(), "s3cret".into())),
+        ..request(&format!("{base}/items"))
+    };
+    let (head, _, _) = run(req).await.unwrap();
+    assert_eq!(head.status, 200);
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(seen.iter().map(|s| s.body.as_slice()).collect::<Vec<_>>(), [b"{\"a\":1}".as_slice(); 2]);
+    assert!(seen[1].header("authorization")[0].contains("qop=auth-int"));
 }
