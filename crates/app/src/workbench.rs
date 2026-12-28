@@ -1843,7 +1843,7 @@ impl Workbench {
                 )
             })
             .when(confirming, |el| el.group_hover(group.clone(), |s| s.bg(hover)))
-            .when(!confirming, |el| el.invisible().group_hover(group.clone(), |s| s.visible().bg(hover)))
+            .when(!confirming, |el| el.opacity(0.).group_hover(group.clone(), |s| s.opacity(1.).bg(hover)))
             .when_some(add, |el, (collection, folder)| {
                 el.child(
                     Button::new(SharedString::from(format!("add-{key}")))
