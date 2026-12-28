@@ -1527,7 +1527,7 @@ impl Workbench {
         self.save_export(name, json, redact::summary(redactor.left_out), window, cx);
     }
 
-    fn open_collection_export(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn open_collection_export(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
         let Some(name) = self.data.collections.iter().find(|c| c.id == id).map(|c| c.name.clone()) else { return };
         let this = cx.entity().downgrade();
         window.open_dialog(cx, move |dialog, _, cx| {

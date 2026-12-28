@@ -36,6 +36,8 @@ actions!(
         ToggleFavorite,
         SearchRequests,
         ToggleSidebar,
+        RestoreWorkspace,
+        ExportCollection,
     ]
 );
 
@@ -56,6 +58,8 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&ToggleFavorite, "Star or unstar the open request"),
             (&SearchRequests, "Search the sidebar's requests"),
             (&ToggleSidebar, "Show or hide the sidebar"),
+            (&RestoreWorkspace, "Restore a workspace backup"),
+            (&ExportCollection, "Export the open item's collection"),
             (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
@@ -130,6 +134,8 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-s", ToggleFavorite),
         bind!("secondary-shift-f", SearchRequests),
         bind!("secondary-b", ToggleSidebar),
+        bind!("secondary-alt-shift-o", RestoreWorkspace),
+        bind!("secondary-alt-shift-e", ExportCollection),
     ];
     cx.bind_keys(bindings);
 }
@@ -184,6 +190,18 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ShowCode, window, cx| {
                 if matches!(this.main, Main::Request(_)) {
                     this.show_code(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &RestoreWorkspace, window, cx| this.confirm_restore(window, cx)))
+            .on_action(cx.listener(|this, _: &ExportCollection, window, cx| {
+                let open = match &this.main {
+                    Main::Collection(id) => Some(id.clone()),
+                    Main::Folder(id) => this.data.folders.iter().find(|f| &f.id == id).map(|f| f.collection_id.clone()),
+                    Main::Request(id) => this.request(id).and_then(|r| r.collection_id.clone()),
+                    _ => None,
+                };
+                if let Some(id) = open.or_else(|| this.data.collections.first().map(|c| c.id.clone())) {
+                    this.open_collection_export(id, window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleSidebar, _, cx| {

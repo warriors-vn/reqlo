@@ -87,7 +87,7 @@ impl Workbench {
         Some((kept.to_owned(), restored.to_owned()))
     }
 
-    fn confirm_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn confirm_restore(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         window.close_dialog(cx);
         window.open_alert_dialog(cx, move |alert, _, _| {
