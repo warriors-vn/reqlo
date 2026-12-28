@@ -9,6 +9,9 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
     v_flex,
 };
+use std::cell::Cell;
+use std::rc::Rc;
+
 use gpui_kit::{prelude::*, *};
 use reqlo_core::resolve::Parts;
 use reqlo_core::snippet::{self, Lang};
@@ -16,20 +19,25 @@ use reqlo_core::snippet::{self, Lang};
 pub struct CodeView {
     parts: Parts,
     lang: Lang,
+    /// The language last picked, shared with the workbench so the dialog
+    /// reopens on it and the copy shortcut uses it.
+    remembered: Rc<Cell<Lang>>,
     code: Entity<EditorState>,
     copied: bool,
 }
 
 impl CodeView {
-    pub fn new(parts: Parts, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(parts: Parts, remembered: Rc<Cell<Lang>>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let code = cx.new(|cx| EditorState::new(window, cx).line_number(true).soft_wrap(true));
-        let mut view = Self { parts, lang: Lang::Curl, code, copied: false };
-        view.show(Lang::Curl, window, cx);
+        let lang = remembered.get();
+        let mut view = Self { parts, lang, remembered, code, copied: false };
+        view.show(lang, window, cx);
         view
     }
 
     fn show(&mut self, lang: Lang, window: &mut Window, cx: &mut Context<Self>) {
         self.lang = lang;
+        self.remembered.set(lang);
         self.copied = false;
         let text = snippet::generate(lang, &self.parts);
         self.code.update(cx, |s, cx| {

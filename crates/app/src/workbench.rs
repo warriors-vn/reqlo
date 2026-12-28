@@ -118,6 +118,7 @@ pub struct Workbench {
     loading_settings: bool,
     sidebar_hidden: bool,
     request_collapsed: bool,
+    code_lang: std::rc::Rc<std::cell::Cell<reqlo_core::snippet::Lang>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -222,6 +223,7 @@ impl Workbench {
             loading_settings: false,
             sidebar_hidden: false,
             request_collapsed: false,
+            code_lang: Default::default(),
             _subscriptions: subs,
         };
         let request_auth = this.editor.read(cx).auth_editor();
@@ -1245,12 +1247,26 @@ impl Workbench {
         cx.notify();
     }
 
-    pub(super) fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn code_parts(&mut self, cx: &mut Context<Self>) -> resolve::Parts {
         let request = self.editor.update(cx, |e, cx| e.collect(cx));
         let ancestors = self.ancestors_of(&request);
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
-        let parts = resolve::resolve_parts(&request, &ancestors, &vars, reqlo_core::now_ms());
-        let view = cx.new(|cx| CodeView::new(parts, window, cx));
+        resolve::resolve_parts(&request, &ancestors, &vars, reqlo_core::now_ms())
+    }
+
+    /// Copies the open request as code, in the language last picked in the
+    /// Code dialog.
+    pub(super) fn copy_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let lang = self.code_lang.get();
+        let text = reqlo_core::snippet::generate(lang, &self.code_parts(cx));
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        window.push_notification(Notification::info(format!("Copied as {}.", lang.label())), cx);
+    }
+
+    pub(super) fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let parts = self.code_parts(cx);
+        let remembered = self.code_lang.clone();
+        let view = cx.new(|cx| CodeView::new(parts, remembered, window, cx));
         window.open_dialog(cx, move |dialog, _, _| dialog.title("Code").w(px(760.)).child(view.clone()));
     }
 

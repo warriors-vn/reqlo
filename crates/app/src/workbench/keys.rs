@@ -39,6 +39,7 @@ actions!(
         RestoreWorkspace,
         ExportCollection,
         ToggleRequestPanel,
+        CopyCode,
     ]
 );
 
@@ -62,6 +63,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&RestoreWorkspace, "Restore a workspace backup"),
             (&ExportCollection, "Export the open item's collection"),
             (&ToggleRequestPanel, "Fold the request panel away, or bring it back"),
+            (&CopyCode, "Copy the open request as code"),
             (&DeleteItem, "Delete the open item (press twice)"),
             (&CloseTab, "Close the tab"),
             (&NextTab, "Next tab"),
@@ -139,6 +141,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-alt-shift-o", RestoreWorkspace),
         bind!("secondary-alt-shift-e", ExportCollection),
         bind!("secondary-shift-d", ToggleRequestPanel),
+        bind!("secondary-shift-y", CopyCode),
     ];
     cx.bind_keys(bindings);
 }
@@ -193,6 +196,11 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &ShowCode, window, cx| {
                 if matches!(this.main, Main::Request(_)) {
                     this.show_code(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|this, _: &CopyCode, window, cx| {
+                if matches!(this.main, Main::Request(_)) {
+                    this.copy_code(window, cx);
                 }
             }))
             .on_action(cx.listener(|this, _: &ToggleRequestPanel, _, cx| {

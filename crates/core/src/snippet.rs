@@ -5,8 +5,9 @@
 use crate::model::{BodyType, FormDataKind, HttpMethod, StoredFile};
 use crate::resolve::{Parts, graphql_payload};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Lang {
+    #[default]
     Curl,
     Fetch,
     Python,
