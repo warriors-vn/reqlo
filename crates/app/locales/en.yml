@@ -277,6 +277,18 @@ export:
   done: Exported to %{path}.
   files_done: Exported %{n} files to %{path}.
 history:
+  all: "All"
+  success: "Success"
+  errors: "Errors"
+  shown: "%{shown} of %{all}"
+  compare_title: "Execution compare"
+  same: "These two executions match."
+  count:
+    one: "1 execution"
+    other: "%{n} executions"
+  differences:
+    one: "1 difference between these two executions."
+    other: "%{n} differences between these two executions."
   search: "Search history"
   compare_hint: "Pick two executions to see what changed"
   export_har: "Export HAR"
@@ -522,3 +534,20 @@ workbench:
 kvtext:
   disabled: "disabled"
   hint: "One per line as %{key}: %{value}. A leading # turns a line off."
+time:
+  just_now: "Just now"
+  minutes: "%{n}m ago"
+  hours: "%{n}h ago"
+  days: "%{n}d ago"
+  pinned: "Pinned"
+  today: "Today"
+  yesterday: "Yesterday"
+  week: "Last 7 days"
+  older: "Older"
+runner2:
+  newly_failing: "newly failing"
+  fixed_badge: "fixed"
+  data_on: "each row runs every request, its columns as variables"
+  data_off: "optional: one run per row, its columns as variables"
+  checks: "%{passed}/%{total} checks"
+  past: "%{passed} passed, %{failed} failed"

@@ -282,7 +282,7 @@ impl HistoryView {
                     .items_end()
                     .text_xs()
                     .child(status.font_weight(FontWeight::SEMIBOLD))
-                    .child(div().text_color(muted).child(history::relative_time(entry.executed_at, now))),
+                    .child(div().text_color(muted).child(crate::i18n::ago(entry.executed_at, now))),
             )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.list_focus.focus(window, cx);
@@ -324,7 +324,7 @@ impl HistoryView {
                                 .pb_1()
                                 .text_xs()
                                 .text_color(cx.theme().muted_foreground)
-                                .child(label)
+                                .child(crate::i18n::day_group(label))
                                 .into_any_element(),
                             ListItem::Entry(ix) => match this.entries.get(ix) {
                                 Some(e) => this.row(e, now, cx),
@@ -372,7 +372,13 @@ impl HistoryView {
                                     .segmented()
                                     .xsmall()
                                     .selected_index(filter_ix)
-                                    .children(StatusFilter::ALL.iter().map(|s| Tab::new().label(s.label())))
+                                    .children(StatusFilter::ALL.iter().map(|s| {
+                                        Tab::new().label(match s {
+                                            StatusFilter::All => t!("history.all").into_owned(),
+                                            StatusFilter::Success => t!("history.success").into_owned(),
+                                            StatusFilter::Error => t!("history.errors").into_owned(),
+                                        })
+                                    }))
                                     .on_click(cx.listener(|this, ix: &usize, window, cx| {
                                         this.status = StatusFilter::ALL[*ix];
                                         this.list_scroll.scroll_to_item(0, ScrollStrategy::Top);
@@ -431,8 +437,8 @@ impl HistoryView {
             }))
             .child(div().px_3().py_1().border_t_1().border_color(theme.border).text_xs().text_color(muted).child({
                 let total = self.entries.len();
-                let noun = if total == 1 { "execution" } else { "executions" };
-                if shown == total { format!("{total} {noun}") } else { format!("{shown} of {total} {noun}") }
+                let all = crate::i18n::plural("history.count", total);
+                if shown == total { all } else { t!("history.shown", shown = shown, all = all).into_owned() }
             }))
             .into_any_element()
     }

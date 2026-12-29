@@ -4,6 +4,7 @@ use gpui_kit::component::{ActiveTheme as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use reqlo_core::compare::{self, Body, Section};
 use reqlo_core::model::HistoryEntry;
+use rust_i18n::t;
 
 use super::local_time;
 
@@ -30,11 +31,11 @@ pub(super) fn render(left: &HistoryEntry, right: &HistoryEntry, cx: &App) -> Any
         .child(
             v_flex()
                 .gap_1()
-                .child(div().font_weight(FontWeight::SEMIBOLD).child("Execution compare"))
+                .child(div().font_weight(FontWeight::SEMIBOLD).child(t!("history.compare_title").into_owned()))
                 .child(div().text_xs().text_color(theme.muted_foreground).child(if changed == 0 {
-                    "These two executions match.".to_string()
+                    t!("history.same").into_owned()
                 } else {
-                    format!("{changed} difference{} between these two executions.", if changed == 1 { "" } else { "s" })
+                    crate::i18n::plural("history.differences", changed)
                 }))
                 .child(
                     h_flex()

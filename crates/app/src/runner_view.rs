@@ -363,7 +363,7 @@ impl RunnerView {
                 }
                 let (passed, total) = result.checks();
                 if total > 0 {
-                    parts.push(format!("{passed}/{total} checks"));
+                    parts.push(t!("runner2.checks", passed = passed, total = total).into_owned());
                 }
                 (parts.join(" · "), result.problem())
             }
@@ -401,8 +401,8 @@ impl RunnerView {
                     .child(div().flex_1().text_sm().truncate().child(name))
                     .when_some(self.changes.get(ix).copied().flatten(), |el, change| {
                         let (text, color) = match change {
-                            runner::Change::Broke => ("newly failing", theme.danger),
-                            runner::Change::Fixed => ("fixed", theme.success),
+                            runner::Change::Broke => (t!("runner2.newly_failing").into_owned(), theme.danger),
+                            runner::Change::Fixed => (t!("runner2.fixed_badge").into_owned(), theme.success),
                         };
                         el.child(
                             div()
@@ -433,7 +433,7 @@ impl RunnerView {
         let danger = cx.theme().danger;
         let label = match &self.data {
             Some((name, rows)) => {
-                format!("{name} · {} iteration{}", rows.len(), if rows.len() == 1 { "" } else { "s" })
+                format!("{name} · {}", plural("runner.iteration_count", rows.len()))
             }
             None => t!("runner.choose_data").into_owned(),
         };
@@ -463,9 +463,9 @@ impl RunnerView {
                 )
             })
             .child(div().text_color(muted).child(if self.data.is_some() {
-                "each row runs every request, its columns as variables"
+                t!("runner2.data_on").into_owned()
             } else {
-                "optional: one run per row, its columns as variables"
+                t!("runner2.data_off").into_owned()
             }))
             .when_some(self.data_error.clone(), |el, e| el.child(div().text_color(danger).truncate().child(e)))
     }
@@ -558,11 +558,10 @@ impl Render for RunnerView {
                                                 let view = view.clone();
                                                 let id = run.id.clone();
                                                 let label = format!(
-                                                    "{} · {} passed, {} failed · {}",
+                                                    "{} · {} · {}",
                                                     run.label,
-                                                    run.passed,
-                                                    run.failed,
-                                                    reqlo_core::history::relative_time(run.finished_at, now)
+                                                    t!("runner2.past", passed = run.passed, failed = run.failed),
+                                                    crate::i18n::ago(run.finished_at, now)
                                                 );
                                                 menu =
                                                     menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
@@ -651,7 +650,7 @@ impl Render for RunnerView {
                             .when_some(self.compared_with, |el, at| {
                                 let broke = self.changes.iter().filter(|c| **c == Some(runner::Change::Broke)).count();
                                 let fixed = self.changes.iter().filter(|c| **c == Some(runner::Change::Fixed)).count();
-                                let when = reqlo_core::history::relative_time(at, reqlo_core::model::now_ms());
+                                let when = crate::i18n::ago(at, reqlo_core::model::now_ms());
                                 let mut parts = Vec::new();
                                 if broke > 0 {
                                     parts.push(t!("runner.broke", n = broke).into_owned());

@@ -112,20 +112,38 @@ pub fn group<'a>(
     groups.into_iter().filter(|(_, items)| !items.is_empty()).collect()
 }
 
-/// "Just now", "5m ago", "3h ago", "2d ago".
-pub fn relative_time(at: Millis, now: Millis) -> String {
+/// How long ago something happened, rounded to the largest unit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Ago {
+    JustNow,
+    Minutes(i64),
+    Hours(i64),
+    Days(i64),
+}
+
+pub fn ago(at: Millis, now: Millis) -> Ago {
     let minutes = ((now - at) as f64 / 60_000.0).round() as i64;
     if minutes < 1 {
-        return "Just now".into();
+        return Ago::JustNow;
     }
     if minutes < 60 {
-        return format!("{minutes}m ago");
+        return Ago::Minutes(minutes);
     }
     let hours = (minutes as f64 / 60.0).round() as i64;
     if hours < 24 {
-        return format!("{hours}h ago");
+        return Ago::Hours(hours);
     }
-    format!("{}d ago", (hours as f64 / 24.0).round() as i64)
+    Ago::Days((hours as f64 / 24.0).round() as i64)
+}
+
+/// "Just now", "5m ago", "3h ago", "2d ago".
+pub fn relative_time(at: Millis, now: Millis) -> String {
+    match ago(at, now) {
+        Ago::JustNow => "Just now".into(),
+        Ago::Minutes(n) => format!("{n}m ago"),
+        Ago::Hours(n) => format!("{n}h ago"),
+        Ago::Days(n) => format!("{n}d ago"),
+    }
 }
 
 #[cfg(test)]

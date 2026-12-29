@@ -7,6 +7,7 @@
 //! translate the values, and add the code and its own name to `LANGUAGES`.
 
 use reqlo_store::Store;
+use rust_i18n::t;
 
 /// The languages there is a file for, by code, each named in itself.
 pub const LANGUAGES: &[(&str, &str)] = &[("en", "English"), ("vi", "Tiếng Việt")];
@@ -52,6 +53,29 @@ pub fn plural(key: &str, n: usize) -> String {
     let form = if n == 1 { "one" } else { "other" };
     let text = crate::_rust_i18n_translate(&rust_i18n::locale(), &format!("{key}.{form}")).into_owned();
     text.replace("%{n}", &n.to_string())
+}
+
+/// "Just now", "5m ago" and so on, in the picked language.
+pub fn ago(at: reqlo_core::model::Millis, now: reqlo_core::model::Millis) -> String {
+    use reqlo_core::history::Ago;
+    match reqlo_core::history::ago(at, now) {
+        Ago::JustNow => t!("time.just_now").into_owned(),
+        Ago::Minutes(n) => t!("time.minutes", n = n).into_owned(),
+        Ago::Hours(n) => t!("time.hours", n = n).into_owned(),
+        Ago::Days(n) => t!("time.days", n = n).into_owned(),
+    }
+}
+
+/// The history list's day headings, which core names in English.
+pub fn day_group(label: &str) -> String {
+    match label {
+        "Pinned" => t!("time.pinned").into_owned(),
+        "Today" => t!("time.today").into_owned(),
+        "Yesterday" => t!("time.yesterday").into_owned(),
+        "Last 7 days" => t!("time.week").into_owned(),
+        "Older" => t!("time.older").into_owned(),
+        other => other.to_owned(),
+    }
 }
 
 #[cfg(test)]
