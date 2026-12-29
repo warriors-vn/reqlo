@@ -26,6 +26,15 @@ fn is_name_char(c: char) -> bool {
     c.is_alphanumeric() || c == '_' || c == '.' || c == '-'
 }
 
+/// Letters, digits, `_`, `.` and `-`, after an optional `$` that marks a
+/// variable Reqlo fills in itself, such as `$iteration`.
+fn is_name(text: &str) -> bool {
+    text.strip_prefix('$').unwrap_or(text).chars().all(is_name_char)
+}
+
+/// The run's pass, counted from 1: 1 outside the Runner.
+pub const ITERATION: &str = "$iteration";
+
 /// Finds each `{{ name }}` in `input`: (start, end, name).
 fn placeholders(input: &str) -> Vec<(usize, usize, &str)> {
     let mut found = Vec::new();
@@ -33,7 +42,7 @@ fn placeholders(input: &str) -> Vec<(usize, usize, &str)> {
     while let Some(open) = input[from..].find("{{").map(|i| i + from) {
         let Some(close) = input[open + 2..].find("}}").map(|i| i + open + 2) else { break };
         let name = input[open + 2..close].trim();
-        if !name.is_empty() && name.chars().all(is_name_char) {
+        if !name.is_empty() && name != "$" && is_name(name) {
             found.push((open, close + 2, name));
             from = close + 2;
         } else {
@@ -53,7 +62,7 @@ pub fn partial_name_at(input: &str, cursor: usize) -> Option<(usize, &str)> {
         return None;
     }
     let partial = &before[open + 2..];
-    partial.chars().all(is_name_char).then_some((open + 2, partial))
+    is_name(partial).then_some((open + 2, partial))
 }
 
 /// Every variable name referenced in `input`.
@@ -132,6 +141,15 @@ pub fn missing_host_variables(template_url: &str, resolved_url: &str, unresolved
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn dollar_names_are_reqlos_own() {
+        let vars: VarMap = [(ITERATION.to_string(), "3".to_string())].into();
+        let mut misses = BTreeSet::new();
+        assert_eq!(resolve("user-{{$iteration}} {{$}} {{a$b}}", &vars, &mut misses), "user-3 {{$}} {{a$b}}");
+        assert!(misses.is_empty());
+        assert_eq!(partial_name_at("x {{$it", 7), Some((4, "$it")));
+    }
+
     use super::*;
 
     fn vars(pairs: &[(&str, &str)]) -> VarMap {

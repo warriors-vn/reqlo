@@ -59,7 +59,9 @@ pub fn variables(workspace: Option<&Workspace>, ancestors: &Ancestors, environme
     let inherited = ancestors.variables();
     let globals = workspace.map(|w| w.globals.as_slice()).unwrap_or_default();
     let env = environment.map(|e| e.variables.as_slice()).unwrap_or_default();
-    var_map([globals, inherited.as_slice(), env])
+    let mut vars = var_map([globals, inherited.as_slice(), env]);
+    vars.insert(crate::template::ITERATION.to_string(), "1".to_string());
+    vars
 }
 
 /// Sets a header, replacing any with the same name in another case.

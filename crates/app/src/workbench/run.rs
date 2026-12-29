@@ -101,9 +101,9 @@ impl Workbench {
             None => vec![(None, Vec::new())],
         };
         let mut rows: Vec<Row> = Vec::new();
-        let mut steps: Vec<(String, std::rc::Rc<runner::Iteration>)> = Vec::new();
+        let mut steps: Vec<(String, std::rc::Rc<(usize, runner::Iteration)>)> = Vec::new();
         for (iteration, values) in passes {
-            let values = std::rc::Rc::new(values);
+            let values = std::rc::Rc::new((iteration.unwrap_or(1), values));
             for r in &requests {
                 let (label, color) = request_badge(r, cx);
                 rows.push(Row {
@@ -197,7 +197,7 @@ impl Workbench {
     fn run_context(
         &self,
         id: &str,
-        values: &runner::Iteration,
+        (pass, values): &(usize, runner::Iteration),
     ) -> Result<(ApiRequest, Ancestors, reqlo_core::template::VarMap), String> {
         let request = self.request(id).cloned().ok_or("This request was deleted.")?;
         if request.url.trim().is_empty() && !request.mock.enabled {
@@ -205,6 +205,7 @@ impl Workbench {
         }
         let ancestors = self.ancestors_of(&request);
         let mut vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        vars.insert(reqlo_core::template::ITERATION.to_string(), pass.to_string());
         vars.extend(values.iter().cloned());
         Ok((request, ancestors, vars))
     }
@@ -216,7 +217,7 @@ async fn run_one(
     this: &WeakEntity<Workbench>,
     generation: u64,
     id: &str,
-    values: &runner::Iteration,
+    values: &(usize, runner::Iteration),
     cx: &mut AsyncWindowContext,
 ) -> Result<(runner::Result, Vec<reqlo_core::model::AssertionRule>), Halt> {
     // Each step runs on the workbench, and finds the run stopped, or the
