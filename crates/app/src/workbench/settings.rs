@@ -1,7 +1,11 @@
 //! The settings dialog: appearance, what the workspace holds, where it is
 //! kept, backup and restore, and erasing everything.
 
+use std::borrow::Cow;
 use std::path::Path;
+
+use crate::i18n::plural;
+use rust_i18n::t;
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
@@ -38,12 +42,14 @@ impl Appearance {
         }
     }
 
-    fn label(self) -> &'static str {
+    fn label(self) -> SharedString {
         match self {
-            Self::Light => "Light",
-            Self::Dark => "Dark",
-            Self::System => "System",
+            Self::Light => t!("settings.light"),
+            Self::Dark => t!("settings.dark"),
+            Self::System => t!("settings.system"),
         }
+        .into_owned()
+        .into()
     }
 
     fn parse(s: &str) -> Option<Self> {
@@ -73,6 +79,12 @@ impl Workbench {
         cx.notify();
     }
 
+    pub(super) fn set_language(&mut self, code: Option<&str>, window: &mut Window, cx: &mut Context<Self>) {
+        crate::i18n::pick(&self.store, code);
+        window.refresh();
+        cx.notify();
+    }
+
     /// Follows the system's light or dark when the choice is System.
     pub(super) fn on_system_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.appearance == Appearance::System {
@@ -94,11 +106,9 @@ impl Workbench {
             let this = this.clone();
             alert
                 .confirm()
-                .title("Restore a workspace backup?")
-                .description(
-                    "The workspace in the backup file replaces this one. This one is kept, so the restore can be undone.",
-                )
-                .ok_text("Choose backup file")
+                .title(t!("restore.confirm_title").into_owned())
+                .description(t!("restore.confirm_text").into_owned())
+                .ok_text(t!("restore.choose_file").into_owned())
                 .on_ok(move |_, window, cx| {
                     let _ = this.update(cx, |wb, cx| wb.pick_backup(window, cx));
                     true
@@ -116,25 +126,23 @@ impl Workbench {
     }
 
     pub(super) fn restore_from(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        let failed = |why: String| format!("Restore failed: {why} Nothing was changed.");
+        let failed = |why: String| t!("restore.failed", why = why).into_owned();
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
-            Err(e) => return self.notify_error(failed(format!("couldn't read the file ({e}).")), window, cx),
+            Err(e) => return self.notify_error(failed(t!("restore.unreadable", error = e).into_owned()), window, cx),
         };
         let backup = match export::parse(&text) {
             Ok(Export::Workspace(w)) => w,
             Ok(Export::Collection(_)) => {
-                let why = "this is a collection, not a workspace backup. Import adds it to this workspace instead.";
-                return self.notify_error(failed(why.into()), window, cx);
+                return self.notify_error(failed(t!("restore.not_a_backup").into_owned()), window, cx);
             }
             Err(e) => return self.notify_error(failed(e.to_string()), window, cx),
         };
-        let title = format!("Restored “{}”", backup.workspace.name);
-        let count = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+        let title = t!("restore.done", name = backup.workspace.name).into_owned();
         let counts = [
-            count(backup.requests.len(), "request", "requests"),
-            count(backup.environments.len(), "environment", "environments"),
-            count(backup.history.len(), "history entry", "history entries"),
+            plural("restore.requests", backup.requests.len()),
+            plural("restore.environments", backup.environments.len()),
+            plural("restore.history", backup.history.len()),
         ]
         .join(" · ");
         let kept = self.data.workspace.id.clone();
@@ -153,10 +161,12 @@ impl Workbench {
         let wb = cx.entity().downgrade();
         let note = Notification::success(counts).title(title).action(move |_, _, cx| {
             let (wb, note) = (wb.clone(), cx.entity().downgrade());
-            Button::new("undo-restore").small().outline().label("Undo").on_click(move |_, window, cx| {
-                let _ = wb.update(cx, |wb, cx| wb.undo_restore(window, cx));
-                let _ = note.update(cx, |n, cx| n.dismiss(window, cx));
-            })
+            Button::new("undo-restore").small().outline().label(t!("common.undo").into_owned()).on_click(
+                move |_, window, cx| {
+                    let _ = wb.update(cx, |wb, cx| wb.undo_restore(window, cx));
+                    let _ = note.update(cx, |n, cx| n.dismiss(window, cx));
+                },
+            )
         });
         window.push_notification(note, cx);
     }
@@ -166,13 +176,13 @@ impl Workbench {
         let Some((kept, restored)) = self.restore_undo() else { return };
         let _ = self.store.set_setting(UNDO_RESTORE, None);
         if !matches!(self.store.get::<Workspace>(&kept), Ok(Some(_))) {
-            return self.notify_error("The workspace kept before the restore is gone.", window, cx);
+            return self.notify_error(t!("restore.kept_gone").into_owned(), window, cx);
         }
         self.switch_workspace(&kept, window, cx);
         if let Err(e) = self.store.delete_workspace(&restored) {
-            self.notify_error(format!("Couldn't remove the restored workspace: {e}"), window, cx);
+            self.notify_error(t!("restore.remove_failed", error = e).into_owned(), window, cx);
         }
-        window.push_notification(Notification::info("Restore undone."), cx);
+        window.push_notification(Notification::info(t!("restore.undone").into_owned()), cx);
     }
 
     fn confirm_reset(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -182,11 +192,9 @@ impl Workbench {
             let this = this.clone();
             alert
                 .confirm()
-                .title("Erase all local data?")
-                .description(
-                    "Every collection, request, environment and history entry on this device is deleted. This cannot be undone.",
-                )
-                .ok_text("Erase everything")
+                .title(t!("erase.confirm_title").into_owned())
+                .description(t!("erase.confirm_text").into_owned())
+                .ok_text(t!("erase.confirm").into_owned())
                 .ok_variant(ButtonVariant::Danger)
                 .on_ok(move |_, window, cx| {
                     let _ = this.update(cx, |wb, cx| wb.reset_data(window, cx));
@@ -196,14 +204,15 @@ impl Workbench {
     }
 
     fn reset_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let fresh = self.store.reset(&[THEME_SETTING]).and_then(|_| self.store.ensure_workspace());
+        let fresh =
+            self.store.reset(&[THEME_SETTING, crate::i18n::SETTING]).and_then(|_| self.store.ensure_workspace());
         match fresh {
             Ok(ws) => {
                 self.onboarding = super::onboarding::Onboarding::load(&self.store, &ws.id);
                 self.switch_workspace(&ws.id, window, cx);
-                window.push_notification(Notification::info("Local data erased. This is a fresh workspace."), cx);
+                window.push_notification(Notification::info(t!("erase.done").into_owned()), cx);
             }
-            Err(e) => self.notify_error(format!("Couldn't erase local data: {e}"), window, cx),
+            Err(e) => self.notify_error(t!("erase.failed", error = e).into_owned(), window, cx),
         }
     }
 
@@ -212,6 +221,7 @@ impl Workbench {
         let storage = Store::default_path().display().to_string();
         window.open_dialog(cx, move |dialog, _, cx| {
             let Some(wb) = this.upgrade() else { return dialog };
+            let language = crate::i18n::picked(&wb.read(cx).store);
             let (appearance, can_undo, name, collections, requests, environments, proxy, certs) = {
                 let wb = wb.read(cx);
                 (
@@ -227,8 +237,9 @@ impl Workbench {
             };
             let muted = cx.theme().muted_foreground;
             let border = cx.theme().border;
-            let section = |label: &'static str| v_flex().gap_1().child(div().text_xs().text_color(muted).child(label));
-            let row = |k: &'static str, v: String| {
+            let section =
+                |label: Cow<'static, str>| v_flex().gap_1().child(div().text_xs().text_color(muted).child(label));
+            let row = |k: Cow<'static, str>, v: String| {
                 h_flex()
                     .justify_between()
                     .gap_4()
@@ -246,7 +257,10 @@ impl Workbench {
                 }
             };
             // A setting with a button that opens its own dialog.
-            let opens = |label: &'static str, value: String, id: &'static str, f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| {
+            let opens = |label: Cow<'static, str>,
+                         value: String,
+                         id: &'static str,
+                         f: fn(&mut Workbench, &mut Window, &mut Context<Workbench>)| {
                 h_flex()
                     .justify_between()
                     .gap_4()
@@ -255,13 +269,9 @@ impl Workbench {
                     .border_color(border)
                     .text_sm()
                     .child(div().flex_none().text_color(muted).child(label))
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .gap_2()
-                            .child(div().min_w_0().truncate().child(value))
-                            .child(Button::new(id).outline().xsmall().label("Change").on_click(on_wb(f))),
-                    )
+                    .child(h_flex().min_w_0().gap_2().child(div().min_w_0().truncate().child(value)).child(
+                        Button::new(id).outline().xsmall().label(t!("common.change").into_owned()).on_click(on_wb(f)),
+                    ))
             };
             let modifier = if cfg!(target_os = "macos") { "⌘ Command" } else { "Ctrl" };
 
@@ -281,31 +291,62 @@ impl Workbench {
                     }
                 });
 
-            dialog.title("Settings").w(px(480.)).child(
+            let languages = ButtonGroup::new("language")
+                .outline()
+                .small()
+                .child(
+                    Button::new("language-system")
+                        .label(t!("settings.language_system").into_owned())
+                        .flex_1()
+                        .selected(language.is_none()),
+                )
+                .children(crate::i18n::LANGUAGES.iter().map(|(code, name)| {
+                    Button::new(*code).label(*name).flex_1().selected(language.as_deref() == Some(*code))
+                }))
+                .on_click({
+                    let wb = wb.downgrade();
+                    move |picked: &Vec<usize>, window, cx| {
+                        let Some(&ix) = picked.first() else { return };
+                        let code = ix.checked_sub(1).map(|i| crate::i18n::LANGUAGES[i].0);
+                        let _ = wb.update(cx, |wb, cx| wb.set_language(code, window, cx));
+                    }
+                });
+
+            dialog.title(t!("settings.title").into_owned()).w(px(480.)).child(
                 v_flex()
                     .gap_5()
-                    .child(section("Appearance").child(picker.w_full()))
+                    .child(section(t!("settings.appearance")).child(picker.w_full()))
                     .child(
-                        section("Workspace")
-                            .child(row("Name", name))
-                            .child(row("Collections", collections.to_string()))
-                            .child(row("Requests", requests.to_string()))
-                            .child(row("Environments", environments.to_string())),
+                        section(t!("settings.language"))
+                            .child(languages.w_full())
+                            .child(div().text_xs().text_color(muted).child(t!("settings.language_hint").into_owned())),
                     )
                     .child(
-                        section("Network")
-                            .child(opens("Proxy", proxy, "settings-proxy", |wb, window, cx| wb.show_proxy(window, cx)))
-                            .child(opens("Client certificates", certs, "settings-certs", |wb, window, cx| {
-                                wb.show_certs(window, cx)
-                            })),
+                        section(t!("settings.workspace"))
+                            .child(row(t!("settings.name"), name))
+                            .child(row(t!("settings.collections"), collections.to_string()))
+                            .child(row(t!("settings.requests"), requests.to_string()))
+                            .child(row(t!("settings.environments"), environments.to_string())),
                     )
                     .child(
-                        section("Platform")
-                            .child(row("Storage", storage.clone()))
-                            .child(row("OS modifier", modifier.into())),
+                        section(t!("settings.network"))
+                            .child(opens(t!("settings.proxy"), proxy, "settings-proxy", |wb, window, cx| {
+                                wb.show_proxy(window, cx)
+                            }))
+                            .child(opens(
+                                t!("settings.client_certificates"),
+                                certs,
+                                "settings-certs",
+                                |wb, window, cx| wb.show_certs(window, cx),
+                            )),
                     )
                     .child(
-                        section("Backup and restore")
+                        section(t!("settings.platform"))
+                            .child(row(t!("settings.storage"), storage.clone()))
+                            .child(row(t!("settings.os_modifier"), modifier.into())),
+                    )
+                    .child(
+                        section(t!("settings.backup"))
                             .child(
                                 h_flex()
                                     .gap_2()
@@ -313,14 +354,14 @@ impl Workbench {
                                         Button::new("settings-export")
                                             .outline()
                                             .small()
-                                            .label("Export workspace backup")
+                                            .label(t!("settings.export_backup").into_owned())
                                             .on_click(on_wb(|wb, window, cx| wb.export(window, cx))),
                                     )
                                     .child(
                                         Button::new("settings-restore")
                                             .outline()
                                             .small()
-                                            .label("Restore workspace backup")
+                                            .label(t!("settings.restore_backup").into_owned())
                                             .on_click(on_wb(|wb, window, cx| wb.confirm_restore(window, cx))),
                                     )
                                     .when(can_undo, |el| {
@@ -328,23 +369,20 @@ impl Workbench {
                                             Button::new("settings-undo-restore")
                                                 .ghost()
                                                 .small()
-                                                .label("Undo last restore")
+                                                .label(t!("settings.undo_restore").into_owned())
                                                 .on_click(on_wb(|wb, window, cx| wb.undo_restore(window, cx))),
                                         )
                                     }),
                             )
-                            .child(div().text_xs().text_color(muted).child(
-                                "Export saves a backup file, leaving out tokens, passwords and keys typed into requests. \
-                                 Restore replaces this workspace, history included, and keeps it so you can undo.",
-                            )),
+                            .child(div().text_xs().text_color(muted).child(t!("settings.backup_hint").into_owned())),
                     )
                     .child(
-                        section("Danger zone").child(
+                        section(t!("settings.danger_zone")).child(
                             h_flex().child(
                                 Button::new("settings-reset")
                                     .danger()
                                     .small()
-                                    .label("Erase all local data")
+                                    .label(t!("settings.erase").into_owned())
                                     .on_click(on_wb(|wb, window, cx| wb.confirm_reset(window, cx))),
                             ),
                         ),

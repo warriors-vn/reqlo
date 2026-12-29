@@ -20,6 +20,7 @@ Features
 * **Collection & folder defaults**: set auth, headers, query params and variables once on a collection or folder and let everything under it inherit them. A request set to **Inherit** takes the nearest ancestor that defines one.
 * **Docs**: write notes in Markdown on a request, folder or collection and read them rendered. Descriptions come in from Postman, Insomnia and OpenAPI, and go back out to Postman and OpenAPI.
 * **Environments & globals**: swap `{{VARIABLE}}` values per environment without touching the request, with suggestions as you type, a preview of what a request resolves to, and dynamic values made fresh at each use: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
+* **Languages**: English and Vietnamese, following the system or picked in Settings. More are one file away (see [Contributing](#contributing)).
 * **Compare environments**: see which variables one environment (or the globals) lacks or holds another value for, secrets masked, and copy the missing ones over.
 * **Environment files**: Import a `.env.staging` file or a Postman environment to get an environment of that name (a Postman globals file goes into the globals), or use Import on an environment to add a file's variables to it. Export an environment as a Postman environment or a `.env` file; secret values are left out. Variables that look like credentials are masked when imported.
 * **Import from cURL, Postman, Insomnia, OpenAPI, HAR or a Reqlo export**: anything that can't translate 1:1 is reported as a warning instead of dropped in silence.
@@ -132,6 +133,7 @@ Bug reports, ideas and pull requests are welcome.
   4. Before you push, run the three checks under [Testing](#testing). CI runs the same ones and fails on any warning.
   5. For a UI change, check it in the app, or with `script/drive-headless`. Add a screenshot to the pull request.
 * **Commit messages** follow [Conventional Commits](https://www.conventionalcommits.org), for example `feat(runner): stop at the first failure` or `fix(auth): renew an expired token before sending`. Release notes are generated from them with [git-cliff](https://git-cliff.org), so `feat`, `fix`, `perf`, `refactor` and `docs` commits show up in the changelog.
+* **Translations**: text the app shows lives in `crates/app/locales/<code>.yml`, one file per language, with `en.yml` as the source. Code asks for it with `t!("section.key")`. To add a language, copy `en.yml` to `<code>.yml`, translate the values (keep `%{name}` placeholders as they are), and add the code to `LANGUAGES` in `crates/app/src/i18n.rs`. A key a file doesn't have yet shows in English, and `cargo test` fails on a key the code uses that `en.yml` lacks.
 * **Code style**: `cargo fmt` with the repo's `rustfmt.toml` (120 columns). Comments say why, not what.
 * **Privacy**: Reqlo is local-first. A change must not send data anywhere the user didn't ask for, and must not need an account.
 

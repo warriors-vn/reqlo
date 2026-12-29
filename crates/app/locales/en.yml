@@ -1,0 +1,60 @@
+# Reqlo's English text, which every other language follows: a key missing
+# from another file shows this. See src/i18n.rs to add a language.
+_version: 1
+common:
+  undo: Undo
+  close: Close
+  change: Change
+settings:
+  title: Settings
+  appearance: Appearance
+  light: Light
+  dark: Dark
+  system: System
+  language: Language
+  language_system: System
+  language_hint: Some text switches the next time it is opened.
+  workspace: Workspace
+  name: Name
+  collections: Collections
+  requests: Requests
+  environments: Environments
+  network: Network
+  proxy: Proxy
+  client_certificates: Client certificates
+  platform: Platform
+  storage: Storage
+  os_modifier: OS modifier
+  backup: Backup and restore
+  export_backup: Export workspace backup
+  restore_backup: Restore workspace backup
+  undo_restore: Undo last restore
+  backup_hint: Export saves a backup file, leaving out tokens, passwords and keys typed into requests. Restore replaces this workspace, history included, and keeps it so you can undo.
+  danger_zone: Danger zone
+  erase: Erase all local data
+restore:
+  confirm_title: Restore a workspace backup?
+  confirm_text: The workspace in the backup file replaces this one. This one is kept, so the restore can be undone.
+  choose_file: Choose backup file
+  failed: "Restore failed: %{why} Nothing was changed."
+  unreadable: "couldn't read the file (%{error})."
+  not_a_backup: this is a collection, not a workspace backup. Import adds it to this workspace instead.
+  done: Restored “%{name}”
+  requests:
+    one: 1 request
+    other: "%{n} requests"
+  environments:
+    one: 1 environment
+    other: "%{n} environments"
+  history:
+    one: 1 history entry
+    other: "%{n} history entries"
+  kept_gone: The workspace kept before the restore is gone.
+  remove_failed: "Couldn't remove the restored workspace: %{error}"
+  undone: Restore undone.
+erase:
+  confirm_title: Erase all local data?
+  confirm_text: Every collection, request, environment and history entry on this device is deleted. This cannot be undone.
+  confirm: Erase everything
+  done: Local data erased. This is a fresh workspace.
+  failed: "Couldn't erase local data: %{error}"

@@ -1,0 +1,59 @@
+# Tiếng Việt. Key nào chưa có ở đây sẽ hiện bản tiếng Anh trong en.yml.
+_version: 1
+common:
+  undo: Hoàn tác
+  close: Đóng
+  change: Đổi
+settings:
+  title: Cài đặt
+  appearance: Giao diện
+  light: Sáng
+  dark: Tối
+  system: Theo hệ thống
+  language: Ngôn ngữ
+  language_system: Theo hệ thống
+  language_hint: Một số chữ sẽ đổi vào lần mở tiếp theo.
+  workspace: Workspace
+  name: Tên
+  collections: Collection
+  requests: Request
+  environments: Environment
+  network: Mạng
+  proxy: Proxy
+  client_certificates: Chứng chỉ client
+  platform: Hệ thống
+  storage: Nơi lưu dữ liệu
+  os_modifier: Phím bổ trợ
+  backup: Sao lưu và khôi phục
+  export_backup: Xuất bản sao lưu workspace
+  restore_backup: Khôi phục từ bản sao lưu
+  undo_restore: Hoàn tác lần khôi phục trước
+  backup_hint: Xuất ra một file sao lưu, bỏ qua token, mật khẩu và key đã gõ trong request. Khôi phục sẽ thay workspace này, kể cả lịch sử, và giữ lại bản cũ để hoàn tác được.
+  danger_zone: Vùng nguy hiểm
+  erase: Xoá toàn bộ dữ liệu trên máy
+restore:
+  confirm_title: Khôi phục từ bản sao lưu?
+  confirm_text: Workspace trong file sao lưu sẽ thay workspace này. Bản hiện tại được giữ lại nên có thể hoàn tác.
+  choose_file: Chọn file sao lưu
+  failed: "Khôi phục không được: %{why} Chưa có gì thay đổi."
+  unreadable: "không đọc được file (%{error})."
+  not_a_backup: đây là một collection, không phải bản sao lưu workspace. Dùng Import để thêm nó vào workspace này.
+  done: Đã khôi phục “%{name}”
+  requests:
+    one: 1 request
+    other: "%{n} request"
+  environments:
+    one: 1 environment
+    other: "%{n} environment"
+  history:
+    one: 1 mục lịch sử
+    other: "%{n} mục lịch sử"
+  kept_gone: Không còn workspace được giữ lại trước khi khôi phục.
+  remove_failed: "Không xoá được workspace đã khôi phục: %{error}"
+  undone: Đã hoàn tác lần khôi phục.
+erase:
+  confirm_title: Xoá toàn bộ dữ liệu trên máy?
+  confirm_text: Mọi collection, request, environment và lịch sử trên máy này sẽ bị xoá. Không thể hoàn tác.
+  confirm: Xoá hết
+  done: Đã xoá dữ liệu. Đây là một workspace mới.
+  failed: "Không xoá được dữ liệu: %{error}"

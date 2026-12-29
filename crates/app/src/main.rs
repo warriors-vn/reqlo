@@ -11,6 +11,7 @@ mod files;
 mod form_editor;
 mod gql_complete;
 mod history_view;
+mod i18n;
 mod kv_editor;
 mod net;
 mod request_editor;
@@ -24,6 +25,8 @@ mod ws_console;
 use gpui_kit::component::{TitleBar, WindowExt as _, notification::Notification};
 use gpui_kit::*;
 use reqlo_store::Store;
+
+rust_i18n::i18n!("locales", fallback = "en");
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -44,6 +47,8 @@ fn main() {
             std::process::exit(1);
         }
     };
+
+    i18n::init(&store);
 
     // Each copy of the app keeps the workspace in memory and saves over the
     // other's changes, so a second one warns. The lock goes with the process.
