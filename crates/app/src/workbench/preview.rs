@@ -41,7 +41,7 @@ impl Workbench {
                 .child(text)
         };
         let Some(request) = self.last_request.as_deref().and_then(|id| self.request(id)) else {
-            return note(t!("preview.open_one").into_owned().into()).into_any_element();
+            return note(t!("preview.open_one").into_owned()).into_any_element();
         };
         let (environment, alone) = match &self.main {
             Main::Environment(id) => (self.data.environments.iter().find(|e| &e.id == id), false),
