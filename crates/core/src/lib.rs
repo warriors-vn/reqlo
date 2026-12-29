@@ -29,6 +29,7 @@ pub mod postman;
 pub mod postman_env;
 pub mod postman_export;
 pub mod redact;
+pub mod replace;
 pub mod resolve;
 pub mod runner;
 pub mod script;

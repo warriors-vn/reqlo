@@ -11,6 +11,7 @@ mod palette;
 mod picks;
 mod preview;
 pub(crate) mod proxy;
+mod replace;
 mod run;
 mod settings;
 mod tabs;
@@ -2507,6 +2508,19 @@ impl Workbench {
                         el.child(Button::new("settings-run").small().icon(IconName::Play).label("Run").on_click(
                             cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
                         ))
+                    })
+                    .when(container, |el| {
+                        let target = target.clone();
+                        el.child(
+                            Button::new("settings-replace")
+                                .small()
+                                .icon(IconName::Search)
+                                .label("Replace")
+                                .tooltip("Find and replace text in every request here")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.show_replace(target.clone(), window, cx)
+                                })),
+                        )
                     })
                     .when_some(
                         match &target {
