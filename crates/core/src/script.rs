@@ -39,7 +39,7 @@ pub struct ResponseContext {
     pub body: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TestResult {
     pub name: String,
     pub passed: bool,

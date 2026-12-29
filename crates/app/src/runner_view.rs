@@ -21,6 +21,8 @@ pub enum RunnerEvent {
     Open(String),
     /// Save the run's results as a report.
     Export(Report),
+    /// Show this kept run.
+    ShowPast(String),
 }
 
 #[derive(Clone, Copy)]
@@ -64,6 +66,10 @@ pub struct RunnerView {
     data_error: Option<String>,
     /// Iterations in the run going on or last run; 0 for a single plain pass.
     iterations: usize,
+    /// When the run shown ended, for one brought back from the kept runs.
+    finished_at: Option<reqlo_core::model::Millis>,
+    /// The kept runs, newest first.
+    past: Vec<reqlo_store::RunSummary>,
 }
 
 impl EventEmitter<RunnerEvent> for RunnerView {}
@@ -84,7 +90,83 @@ impl RunnerView {
             data: None,
             data_error: None,
             iterations: 0,
+            finished_at: None,
+            past: Vec::new(),
         }
+    }
+
+    pub fn set_past(&mut self, past: Vec<reqlo_store::RunSummary>, cx: &mut Context<Self>) {
+        self.past = past;
+        cx.notify();
+    }
+
+    /// The run shown, to keep: None while it runs or when nothing finished.
+    pub fn record(&self, workspace_id: &str, target_id: &str) -> Option<runner::Record> {
+        if self.running || !self.rows.iter().any(|r| matches!(r.state, RowState::Done { .. })) {
+            return None;
+        }
+        Some(runner::Record {
+            id: reqlo_core::model::new_id(),
+            workspace_id: workspace_id.to_string(),
+            kind: self.kind.to_string(),
+            target_id: target_id.to_string(),
+            label: self.label.clone(),
+            finished_at: reqlo_core::model::now_ms(),
+            iterations: self.iterations,
+            skipped: self.skipped,
+            stopped: self.stopped.clone(),
+            rows: self
+                .rows
+                .iter()
+                .map(|row| {
+                    let (result, passed) = match &row.state {
+                        RowState::Done { result, passed } => (Some(result.clone()), *passed),
+                        _ => (None, false),
+                    };
+                    runner::RecordRow {
+                        request_id: row.id.clone(),
+                        name: row.name.clone(),
+                        method: row.badge.0.to_string(),
+                        iteration: row.iteration,
+                        result,
+                        passed,
+                    }
+                })
+                .collect(),
+        })
+    }
+
+    /// Shows a kept run as it ended.
+    pub fn show_record(&mut self, record: runner::Record, cx: &mut Context<Self>) {
+        self.kind = if record.kind == "Folder" { "Folder" } else { "Collection" };
+        self.label = record.label;
+        self.iterations = record.iterations;
+        self.skipped = record.skipped;
+        self.stopped = record.stopped;
+        self.running = false;
+        self.finished_at = Some(record.finished_at);
+        self.rows = record
+            .rows
+            .into_iter()
+            .map(|row| {
+                let color = match reqlo_core::model::HttpMethod::parse(&row.method) {
+                    Some(method) => crate::theme::method_color(method, cx),
+                    None => cx.theme().cyan,
+                };
+                Row {
+                    id: row.request_id,
+                    iteration: row.iteration,
+                    name: row.name,
+                    badge: (row.method.into(), color),
+                    state: match row.result {
+                        Some(result) => RowState::Done { result, passed: row.passed },
+                        None => RowState::Pending,
+                    },
+                }
+            })
+            .collect();
+        self.list.reset(self.rows.len());
+        cx.notify();
     }
 
     /// The passes to make: the data file's rows when one is chosen, else
@@ -169,6 +251,7 @@ impl RunnerView {
         self.skipped = skipped;
         self.running = true;
         self.stopped = None;
+        self.finished_at = None;
         cx.notify();
     }
 
@@ -375,6 +458,8 @@ impl Render for RunnerView {
             why.clone()
         } else if total == 0 {
             String::new()
+        } else if let Some(at) = self.finished_at {
+            format!("Finished {}.", crate::history_view::local_time(at))
         } else {
             "Finished.".to_string()
         };
@@ -405,6 +490,38 @@ impl Render for RunnerView {
                                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.label.clone()))
                                     .child(div().text_sm().text_color(muted).child(count)),
                             )
+                            .when(!self.running && !self.past.is_empty(), |el| {
+                                let view = cx.entity().downgrade();
+                                let past = self.past.clone();
+                                el.child(
+                                    Button::new("run-past")
+                                        .small()
+                                        .ghost()
+                                        .icon(IconName::Inbox)
+                                        .label("Past runs")
+                                        .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                                            let now = reqlo_core::model::now_ms();
+                                            for run in &past {
+                                                let view = view.clone();
+                                                let id = run.id.clone();
+                                                let label = format!(
+                                                    "{} · {} passed, {} failed · {}",
+                                                    run.label,
+                                                    run.passed,
+                                                    run.failed,
+                                                    reqlo_core::history::relative_time(run.finished_at, now)
+                                                );
+                                                menu =
+                                                    menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                                        let _ = view.update(cx, |_, cx| {
+                                                            cx.emit(RunnerEvent::ShowPast(id.clone()))
+                                                        });
+                                                    }));
+                                            }
+                                            menu
+                                        }),
+                                )
+                            })
                             .when(!self.running && !done.is_empty(), |el| {
                                 let view = cx.entity().downgrade();
                                 el.child(

@@ -46,7 +46,8 @@ pub struct Observed<'a> {
     pub json: &'a JsonBody,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Outcome {
     pub rule_id: String,
     pub passed: bool,

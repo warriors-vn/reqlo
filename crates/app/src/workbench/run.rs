@@ -45,6 +45,13 @@ impl Workbench {
         let stop = parts.next() == Some("true");
         let repeat = runner::parse_iterations(parts.next().unwrap_or("1"));
         self.runner.update(cx, |r, cx| r.set_options((delay, stop, repeat), window, cx));
+        self.refresh_runs(cx);
+    }
+
+    /// Lists the workspace's kept runs in the Runner.
+    pub(super) fn refresh_runs(&self, cx: &mut Context<Self>) {
+        let past = self.store.runs(&self.data.workspace.id).unwrap_or_default();
+        self.runner.update(cx, |r, cx| r.set_past(past, cx));
     }
 
     pub(super) fn on_runner_event(
@@ -64,6 +71,23 @@ impl Workbench {
             RunnerEvent::Export(format) => {
                 let (name, contents) = self.runner.read(cx).report(*format);
                 self.save_export(name, Ok(contents), None, window, cx);
+            }
+            RunnerEvent::ShowPast(id) => {
+                if self.run.is_some() {
+                    return;
+                }
+                match self.store.get::<runner::Record>(id) {
+                    Ok(Some(record)) => {
+                        let target = match record.kind.as_str() {
+                            "Folder" => Main::Folder(record.target_id.clone()),
+                            _ => Main::Collection(record.target_id.clone()),
+                        };
+                        self.last_run_target = Some(target);
+                        self.runner.update(cx, |r, cx| r.show_record(record, cx));
+                    }
+                    Ok(None) => self.refresh_runs(cx),
+                    Err(e) => self.notify_error(format!("Couldn't load the run: {e}"), window, cx),
+                }
             }
             RunnerEvent::Open(id) => {
                 if self.request(id).is_some() {
@@ -182,13 +206,21 @@ impl Workbench {
 
     /// Ends the run going on, saying why when it ended early.
     pub(super) fn stop_run(&mut self, why: Option<String>, cx: &mut Context<Self>) {
-        if self.run.take().is_none() {
-            return;
-        }
+        let Some(run) = self.run.take() else { return };
         if let Some(flight) = self.run_flight.take() {
             flight.cancel();
         }
         self.runner.update(cx, |r, cx| r.finish(why, cx));
+        let target_id = match &run.target {
+            Main::Collection(id) | Main::Folder(id) => id.as_str(),
+            _ => "",
+        };
+        if let Some(record) = self.runner.read(cx).record(&self.data.workspace.id, target_id) {
+            if let Err(e) = self.store.add_run(&record) {
+                eprintln!("reqlo: couldn't keep the run: {e}");
+            }
+            self.refresh_runs(cx);
+        }
         cx.notify();
     }
 

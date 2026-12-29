@@ -1,9 +1,56 @@
 //! The collection runner's rules: which requests a run sends, in what
 //! order, and what counts as a request passing.
 
+use serde::{Deserialize, Serialize};
+
 use crate::check;
-use crate::model::{ApiRequest, AssertionRule, Folder, Protocol};
+use crate::model::{ApiRequest, AssertionRule, Folder, Millis, Protocol};
 use crate::script::TestResult;
+
+/// A finished run, kept so it can be looked at again.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Record {
+    pub id: String,
+    pub workspace_id: String,
+    /// "Collection" or "Folder".
+    pub kind: String,
+    /// The collection's or folder's id, to run it again.
+    pub target_id: String,
+    pub label: String,
+    pub finished_at: Millis,
+    /// 0 for a single plain pass.
+    pub iterations: usize,
+    pub skipped: usize,
+    /// Why it ended before its last request.
+    pub stopped: Option<String>,
+    pub rows: Vec<RecordRow>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct RecordRow {
+    pub request_id: String,
+    pub name: String,
+    /// The badge: a method, or WS.
+    pub method: String,
+    pub iteration: Option<usize>,
+    /// None when the run never got to it.
+    pub result: Option<Result>,
+    pub passed: bool,
+}
+
+impl Record {
+    /// Passed, failed.
+    pub fn counts(&self) -> (usize, usize) {
+        let done = self.rows.iter().filter(|r| r.result.is_some());
+        let passed = done.clone().filter(|r| r.passed).count();
+        (passed, done.count() - passed)
+    }
+}
+
+/// How many finished runs each workspace keeps.
+pub const RECORD_LIMIT: usize = 20;
 
 /// The longest pause allowed between two requests.
 pub const MAX_DELAY_MS: u64 = 60_000;
@@ -170,7 +217,8 @@ fn csv_records(text: &str) -> std::result::Result<Vec<Vec<String>>, String> {
 }
 
 /// What one request in a run came to.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Result {
     /// Why nothing (useful) came back: a send that failed, a pre-request
     /// script that threw, a token that couldn't be renewed.

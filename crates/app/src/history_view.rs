@@ -89,7 +89,7 @@ fn today_start() -> Millis {
 }
 
 /// "Thu 24 Dec 2026, 14:05" in local time.
-fn local_time(at: Millis) -> String {
+pub(crate) fn local_time(at: Millis) -> String {
     jiff::Timestamp::from_millisecond(at)
         .map(|t| t.to_zoned_datetime(jiff::tz::TimeZone::system()).strftime("%a %-d %b %Y, %H:%M").to_string())
         .unwrap_or_default()

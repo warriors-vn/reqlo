@@ -329,6 +329,7 @@ impl Workbench {
             self.active_env = None;
         }
         self.refresh_env_select(window, cx);
+        self.refresh_runs(cx);
         self.prune_tabs();
         self.check_onboarding(window, cx);
         cx.notify();

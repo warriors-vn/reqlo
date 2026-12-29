@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use reqlo_core::export::{CollectionExport, Export, SCHEMA_VERSION, WorkspaceExport};
 use reqlo_core::model::{ApiRequest, Collection, Environment, Folder, HistoryEntry, Workspace, new_id, now_ms};
+use reqlo_core::runner::{RECORD_LIMIT, Record};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -80,6 +81,17 @@ doc!(Folder, "folder", workspace_id, |f: &Folder| f.position);
 doc!(ApiRequest, "request", workspace_id, |r: &ApiRequest| r.position);
 doc!(Environment, "environment", workspace_id, |e: &Environment| e.created_at as f64);
 doc!(HistoryEntry, "history", workspace_id, |h: &HistoryEntry| -(h.executed_at as f64));
+doc!(Record, "run", workspace_id, |r: &Record| -(r.finished_at as f64));
+
+/// A kept run, as its list shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RunSummary {
+    pub id: String,
+    pub label: String,
+    pub finished_at: i64,
+    pub passed: usize,
+    pub failed: usize,
+}
 
 /// Everything the UI shows for one workspace.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -214,6 +226,39 @@ impl Store {
             params![entry.workspace_id, HISTORY_LIMIT as i64],
         )?;
         Ok(())
+    }
+
+    /// Keeps a finished run, dropping the oldest past [`RECORD_LIMIT`].
+    pub fn add_run(&self, record: &Record) -> Result<()> {
+        self.put(record)?;
+        self.conn.execute(
+            "DELETE FROM docs WHERE kind = 'run' AND workspace_id = ?1
+               AND id NOT IN (SELECT id FROM docs WHERE kind = 'run' AND workspace_id = ?1 ORDER BY sort LIMIT ?2)",
+            params![record.workspace_id, RECORD_LIMIT as i64],
+        )?;
+        Ok(())
+    }
+
+    /// The kept runs, newest first, without reading each one whole.
+    pub fn runs(&self, workspace_id: &str) -> Result<Vec<RunSummary>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT id, json_extract(body, '$.label'), json_extract(body, '$.finishedAt'),
+               (SELECT count(*) FROM json_each(body, '$.rows') WHERE json_extract(value, '$.result') IS NOT NULL
+                  AND json_extract(value, '$.passed')),
+               (SELECT count(*) FROM json_each(body, '$.rows') WHERE json_extract(value, '$.result') IS NOT NULL
+                  AND NOT json_extract(value, '$.passed'))
+             FROM docs WHERE kind = 'run' AND workspace_id = ?1 ORDER BY sort",
+        )?;
+        let rows = stmt.query_map([workspace_id], |r| {
+            Ok(RunSummary {
+                id: r.get(0)?,
+                label: r.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                finished_at: r.get::<_, Option<i64>>(2)?.unwrap_or_default(),
+                passed: r.get::<_, i64>(3)? as usize,
+                failed: r.get::<_, i64>(4)? as usize,
+            })
+        })?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     pub fn clear_history(&self, workspace_id: &str) -> Result<()> {
@@ -395,6 +440,40 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runs_are_kept_newest_first_up_to_the_limit() {
+        use reqlo_core::runner::{RecordRow, Result as RunResult};
+        let store = Store::open_in_memory().unwrap();
+        for n in 0..RECORD_LIMIT + 3 {
+            let row = |passed| RecordRow { result: Some(RunResult::default()), passed, ..RecordRow::default() };
+            let record = Record {
+                id: format!("r{n}"),
+                workspace_id: "w".into(),
+                label: format!("Run {n}"),
+                finished_at: n as i64,
+                rows: vec![row(true), row(true), row(false), RecordRow::default()],
+                ..Record::default()
+            };
+            store.add_run(&record).unwrap();
+        }
+        let runs = store.runs("w").unwrap();
+        assert_eq!(runs.len(), RECORD_LIMIT);
+        let last = RECORD_LIMIT + 2;
+        assert_eq!(
+            runs[0],
+            RunSummary {
+                id: format!("r{last}"),
+                label: format!("Run {last}"),
+                finished_at: last as i64,
+                passed: 2,
+                failed: 1
+            }
+        );
+        assert!(store.get::<Record>("r0").unwrap().is_none());
+        assert_eq!(store.get::<Record>(&format!("r{last}")).unwrap().unwrap().counts(), (2, 1));
+        assert!(store.runs("other").unwrap().is_empty());
+    }
 
     fn sample() -> (Workspace, Collection, Folder, ApiRequest) {
         let ws = Workspace { name: "Team".into(), ..Workspace::default() };
