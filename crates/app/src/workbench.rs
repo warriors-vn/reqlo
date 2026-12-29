@@ -3,6 +3,7 @@
 
 pub(crate) mod certs;
 pub(crate) mod cookies;
+mod env_files;
 pub mod keys;
 mod menu;
 mod onboarding;
@@ -1643,8 +1644,8 @@ impl Workbench {
             Err(e) => return self.notify_error(format!("Couldn't read {}: {e}", path.display()), window, cx),
         };
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        if reqlo_core::dotenv::is_env_file(&file_name) {
-            return self.import_dotenv(None, &file_name, &text, window, cx);
+        if let Some(incoming) = env_files::Incoming::read(&file_name, &text) {
+            return self.import_variables(None, &file_name, incoming, window, cx);
         }
         let imported = match import::parse(&text) {
             Ok(p) => p,
@@ -1677,66 +1678,6 @@ impl Workbench {
                 }
             }
             Err(e) => self.notify_error(format!("Import failed: {e}"), window, cx),
-        }
-    }
-
-    /// Asks for a `.env` file and writes its variables into the environment
-    /// `env_id`.
-    fn pick_dotenv(&mut self, env_id: String, window: &mut Window, cx: &mut Context<Self>) {
-        let paths = crate::files::pick(false, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(path) = paths.await.and_then(|p| p.into_iter().next()) else { return };
-            let _ = this.update_in(cx, |this, window, cx| match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                    this.import_dotenv(Some(env_id.clone()), &name, &text, window, cx)
-                }
-                Err(e) => this.notify_error(format!("Couldn't read {}: {e}", path.display()), window, cx),
-            });
-        })
-        .detach();
-    }
-
-    /// A `.env` file's variables, into the environment `env_id`, or into a
-    /// new one named after the file.
-    fn import_dotenv(
-        &mut self,
-        env_id: Option<String>,
-        file_name: &str,
-        text: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let parsed = reqlo_core::dotenv::parse(text);
-        if parsed.pairs.is_empty() {
-            let why = parsed.warnings.first().cloned().unwrap_or_else(|| "It has no KEY=value lines.".into());
-            return self.notify_error(format!("Nothing to import from {file_name}. {why}"), window, cx);
-        }
-        let existing = env_id.and_then(|id| self.data.environments.iter().find(|e| e.id == id).cloned());
-        let is_new = existing.is_none();
-        let mut env = existing.unwrap_or_else(|| Environment {
-            workspace_id: self.data.workspace.id.clone(),
-            name: reqlo_core::dotenv::environment_name(file_name),
-            ..Environment::default()
-        });
-        let (added, updated) = reqlo_core::dotenv::merge(&mut env.variables, &parsed.pairs);
-        self.persist(&env, window, cx);
-        let id = env.id.clone();
-        self.reload(window, cx);
-        if is_new {
-            self.refresh_env_select(window, cx);
-        }
-        self.open(Main::Environment(id), window, cx);
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
-        let message = match (is_new, updated) {
-            (true, _) => format!("Created the environment “{}” with {added} variable{}.", env.name, plural(added)),
-            (false, 0) if added == 0 => format!("{file_name} has nothing new for “{}”.", env.name),
-            (false, 0) => format!("Added {added} variable{} from {file_name}.", plural(added)),
-            (false, _) => format!("Added {added} variable{} and updated {updated} from {file_name}.", plural(added)),
-        };
-        window.push_notification(Notification::success(message), cx);
-        if !parsed.warnings.is_empty() {
-            notify_warnings(&parsed.warnings, window, cx);
         }
     }
 
@@ -2533,6 +2474,10 @@ impl Workbench {
     }
 
     fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
+        let mut env_files = match &self.main {
+            Main::Environment(id) => Some((self.env_import_button(id, cx), self.env_export_button(id, cx))),
+            _ => None,
+        };
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let (heading, hint, container) = match &self.main {
@@ -2580,19 +2525,7 @@ impl Workbench {
                                     .when(!active, |d| d.bg(theme.muted).text_color(muted))
                                     .child(if active { "Active" } else { "Inactive" }),
                             )
-                            .child({
-                                let id = id.clone();
-                                Button::new("settings-import-env")
-                                    .small()
-                                    .icon(IconName::ArrowDown)
-                                    .label("Import .env")
-                                    .tooltip("Add the variables of a .env file; ones already here get its values")
-                                    .on_click(
-                                        cx.listener(move |this, _, window, cx| {
-                                            this.pick_dotenv(id.clone(), window, cx)
-                                        }),
-                                    )
-                            })
+                            .when_some(env_files.take(), |el, (import, export)| el.child(import).child(export))
                             .when(!active, |el| {
                                 el.child(
                                     Button::new("settings-set-active")

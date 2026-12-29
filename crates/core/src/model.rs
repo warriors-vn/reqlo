@@ -135,6 +135,31 @@ impl Kv {
     }
 }
 
+/// Writes `incoming` into `variables` by key: one already there takes the
+/// new value and enabled state (and becomes secret if the new one is), a new
+/// one is added at the end. Returns how many were added and how many changed.
+pub fn merge_variables(variables: &mut Vec<Kv>, incoming: &[Kv]) -> (usize, usize) {
+    let (mut added, mut updated) = (0, 0);
+    for kv in incoming {
+        match variables.iter_mut().find(|v| v.key == kv.key) {
+            Some(existing) => {
+                let secret = existing.is_secret() || kv.is_secret();
+                if existing.value != kv.value || existing.enabled != kv.enabled || existing.is_secret() != secret {
+                    existing.value = kv.value.clone();
+                    existing.enabled = kv.enabled;
+                    existing.secret = secret.then_some(true);
+                    updated += 1;
+                }
+            }
+            None => {
+                variables.push(Kv { id: new_id(), ..kv.clone() });
+                added += 1;
+            }
+        }
+    }
+    (added, updated)
+}
+
 /// A file attached to a request body: its bytes carried inline (as exports
 /// carry them, in `blobData`) or a path to a file on disk.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

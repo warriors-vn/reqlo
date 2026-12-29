@@ -26,6 +26,7 @@ pub mod oauth2;
 pub mod openapi;
 pub mod openapi_export;
 pub mod postman;
+pub mod postman_env;
 pub mod postman_export;
 pub mod redact;
 pub mod resolve;

@@ -122,30 +122,19 @@ pub fn looks_secret(key: &str) -> bool {
         .any(|word| key.contains(word))
 }
 
-/// Writes `pairs` into `variables`: a key already there gets the new value,
-/// a new one is added at the end. Returns how many were added and updated.
-pub fn merge(variables: &mut Vec<Kv>, pairs: &[(String, String)]) -> (usize, usize) {
-    let (mut added, mut updated) = (0, 0);
-    for (key, value) in pairs {
-        match variables.iter_mut().find(|v| v.key == *key) {
-            Some(existing) => {
-                if existing.value != *value || !existing.enabled {
-                    existing.value = value.clone();
-                    existing.enabled = true;
-                    updated += 1;
-                }
+/// A file's pairs as variables; names that look like credentials are
+/// secret.
+pub fn variables(pairs: &[(String, String)]) -> Vec<Kv> {
+    pairs
+        .iter()
+        .map(|(key, value)| {
+            let mut kv = Kv::new(key, value);
+            if looks_secret(key) {
+                kv.secret = Some(true);
             }
-            None => {
-                let mut kv = Kv::new(key, value);
-                if looks_secret(key) {
-                    kv.secret = Some(true);
-                }
-                variables.push(kv);
-                added += 1;
-            }
-        }
-    }
-    (added, updated)
+            kv
+        })
+        .collect()
 }
 
 /// The environment name a file's name suggests: `.env.staging` is
@@ -167,9 +156,85 @@ pub fn is_env_file(file_name: &str) -> bool {
     name == ".env" || name.starts_with(".env.") || name.ends_with(".env")
 }
 
+/// Variables as a `.env` file that [`parse`] reads back the same. A
+/// disabled variable is written commented out; a key a `.env` file can't
+/// hold is left out and counted.
+pub fn write(title: &str, variables: &[Kv]) -> (String, usize) {
+    let mut out = format!("# {}, exported from Reqlo\n", title.replace('\n', " "));
+    let mut skipped = 0;
+    for v in variables.iter().filter(|v| !v.key.trim().is_empty()) {
+        let key = v.key.trim();
+        if !valid_key(key) {
+            skipped += 1;
+            continue;
+        }
+        if !v.enabled {
+            if v.value.contains('\n') {
+                skipped += 1;
+                continue;
+            }
+            out.push_str("# ");
+        }
+        out.push_str(key);
+        out.push('=');
+        out.push_str(&quote(&v.value));
+        out.push('\n');
+    }
+    (out, skipped)
+}
+
+/// A value as written after `=`: bare when that reads back the same,
+/// in double quotes otherwise.
+fn quote(value: &str) -> String {
+    let bare = value.chars().all(|c| !c.is_whitespace() && !matches!(c, '"' | '\'' | '\\' | '#'));
+    if bare {
+        return value.to_owned();
+    }
+    let mut out = String::with_capacity(value.len() + 2);
+    out.push('"');
+    for c in value.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            '\r' => out.push_str("\\r"),
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn writes_what_it_reads_back() {
+        let mut off = Kv::new("OFF", "1");
+        off.enabled = false;
+        let vars = [
+            Kv::new("PLAIN", "https://api.shop/x?a=1"),
+            Kv::new("EMPTY", ""),
+            Kv::new("SPACE", "two words"),
+            Kv::new("HASH", "a #b"),
+            Kv::new("QUOTES", "say \"hi\" it's"),
+            Kv::new("SLASH", "C:\\dir\\n"),
+            Kv::new("LINES", "one\ntwo\tend"),
+            Kv::new("DOLLAR", "${HOME}"),
+            Kv::new("BAD KEY", "x"),
+            off,
+        ];
+        let (text, skipped) = write("dev", &vars);
+        assert_eq!(skipped, 1);
+        assert!(text.starts_with("# dev, exported from Reqlo\n"));
+        assert!(text.contains("\n# OFF=1\n"));
+        let parsed = parse(&text);
+        assert!(parsed.warnings.is_empty(), "{:?}", parsed.warnings);
+        let want: Vec<(String, String)> = vars[..8].iter().map(|v| (v.key.clone(), v.value.clone())).collect();
+        assert_eq!(parsed.pairs, want);
+    }
 
     #[test]
     fn reads_the_common_forms() {
@@ -213,10 +278,10 @@ mod tests {
     fn merges_into_the_variables_there() {
         let mut vars = vec![Kv::new("baseUrl", "old"), Kv::new("keep", "1")];
         let pairs = [("baseUrl".to_owned(), "new".to_owned()), ("API_TOKEN".to_owned(), "t".to_owned())];
-        assert_eq!(merge(&mut vars, &pairs), (1, 1));
+        assert_eq!(crate::model::merge_variables(&mut vars, &variables(&pairs)), (1, 1));
         assert_eq!(vars[0].value, "new");
         assert_eq!((vars[2].key.as_str(), vars[2].secret), ("API_TOKEN", Some(true)));
-        assert_eq!(merge(&mut vars, &pairs), (0, 0));
+        assert_eq!(crate::model::merge_variables(&mut vars, &variables(&pairs)), (0, 0));
     }
 
     #[test]
