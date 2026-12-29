@@ -1,6 +1,7 @@
 # Tiếng Việt. Key nào chưa có ở đây sẽ hiện bản tiếng Anh trong en.yml.
 _version: 1
 common:
+  save: Lưu
   cancel: Huỷ
   import: Import
   export: Xuất
@@ -375,3 +376,45 @@ picks:
   unpick: "Bỏ chọn (Esc)"
   delete_again: "Bấm lần nữa để xoá"
   delete: "Xoá các request đã chọn"
+keys:
+  new_request: "Request mới"
+  send_request: "Gửi request đang mở"
+  find_in_response: "Tìm trong response"
+  show_code: "Xem request dạng code"
+  duplicate_item: "Nhân bản mục đang mở"
+  rename_item: "Đổi tên mục đang mở"
+  toggle_favorite: "Gắn hoặc bỏ sao request đang mở"
+  search_requests: "Tìm request ở sidebar"
+  toggle_sidebar: "Hiện hoặc ẩn sidebar"
+  restore_workspace: "Khôi phục từ bản sao lưu"
+  export_collection: "Xuất collection của mục đang mở"
+  toggle_request_panel: "Thu gọn hoặc mở lại khung request"
+  copy_code: "Copy request đang mở dạng code"
+  switch_environment: "Chọn environment đang dùng"
+  delete_item: "Xoá mục đang mở (bấm hai lần)"
+  close_tab: "Đóng tab"
+  next_tab: "Tab sau"
+  previous_tab: "Tab trước"
+  open_palette: "Bảng lệnh"
+  open_history: "Lịch sử"
+  new_environment: "Environment mới"
+  open_settings: "Cài đặt"
+  toggle_theme: "Đổi sáng và tối"
+  import_curl: "Import một lệnh cURL"
+  import_file: "Import một file"
+  export_workspace: "Xuất workspace"
+  show_shortcuts: "Phím tắt"
+  tree_up: "Dòng trước"
+  tree_down: "Dòng sau"
+  tree_expand: "Mở ra, hoặc đi vào trong"
+  tree_collapse: "Thu lại, hoặc đi ra ngoài"
+  tree_open: "Mở dòng này"
+  tree_clear_picks: "Bỏ chọn các request đã chọn"
+  new_collection: "Collection mới"
+  open_globals: "Globals"
+  open_cookies: "Cookie"
+  group_requests: "Request"
+  group_navigation: "Điều hướng"
+  group_import_export: "Import và xuất"
+  group_help: "Trợ giúp"
+  group_lists: "Danh sách ở sidebar và lịch sử"

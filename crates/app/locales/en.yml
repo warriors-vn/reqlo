@@ -2,6 +2,7 @@
 # from another file shows this. See src/i18n.rs to add a language.
 _version: 1
 common:
+  save: Save
   cancel: Cancel
   import: Import
   export: Export
@@ -376,3 +377,45 @@ picks:
   unpick: "Unpick (Esc)"
   delete_again: "Click again to delete them"
   delete: "Delete the picked requests"
+keys:
+  new_request: "New request"
+  send_request: "Send the open request"
+  find_in_response: "Find in the response"
+  show_code: "Show the request as code"
+  duplicate_item: "Duplicate the open item"
+  rename_item: "Rename the open item"
+  toggle_favorite: "Star or unstar the open request"
+  search_requests: "Search the sidebar's requests"
+  toggle_sidebar: "Show or hide the sidebar"
+  restore_workspace: "Restore a workspace backup"
+  export_collection: "Export the open item's collection"
+  toggle_request_panel: "Fold the request panel away, or bring it back"
+  copy_code: "Copy the open request as code"
+  switch_environment: "Pick the active environment"
+  delete_item: "Delete the open item (press twice)"
+  close_tab: "Close the tab"
+  next_tab: "Next tab"
+  previous_tab: "Previous tab"
+  open_palette: "Command palette"
+  open_history: "History"
+  new_environment: "New environment"
+  open_settings: "Settings"
+  toggle_theme: "Switch light and dark"
+  import_curl: "Import a cURL command"
+  import_file: "Import a file"
+  export_workspace: "Export the workspace"
+  show_shortcuts: "Keyboard shortcuts"
+  tree_up: "Previous row"
+  tree_down: "Next row"
+  tree_expand: "Unfold, or step into"
+  tree_collapse: "Fold, or step out"
+  tree_open: "Open the row"
+  tree_clear_picks: "Unpick the picked requests"
+  new_collection: "New collection"
+  open_globals: "Globals"
+  open_cookies: "Cookies"
+  group_requests: "Requests"
+  group_navigation: "Navigation"
+  group_import_export: "Import and export"
+  group_help: "Help"
+  group_lists: "Sidebar and history lists"

@@ -72,7 +72,7 @@ mod tests {
         text.match_indices("%{").filter_map(|(i, _)| text[i + 2..].split_once('}').map(|(name, _)| name)).collect()
     }
 
-    /// Every key the code asks for, with `t!("…")` or `plural("…")`.
+    /// Every key the code asks for, with `t!("…")`, `plural("…")` or as a `"keys.…"` name.
     fn keys_in_code() -> BTreeSet<String> {
         fn walk(dir: &std::path::Path, out: &mut BTreeSet<String>) {
             for entry in std::fs::read_dir(dir).unwrap().flatten() {
@@ -81,6 +81,15 @@ mod tests {
                     walk(&path, out);
                 } else if path.extension().is_some_and(|e| e == "rs") {
                     let text = std::fs::read_to_string(&path).unwrap();
+                    // The shortcut names are kept as keys and looked up where they show.
+                    for (i, _) in text.match_indices("\"keys.") {
+                        let Some((key, _)) = text[i + 1..].split_once('"') else { continue };
+                        if key.len() > "keys.".len()
+                            && key.chars().all(|c| c.is_ascii_lowercase() || c == '_' || c == '.')
+                        {
+                            out.insert(key.to_owned());
+                        }
+                    }
                     for (start, suffixes) in [("t!(\"", &[""][..]), ("plural(\"", &[".one", ".other"][..])] {
                         for (i, _) in text.match_indices(start) {
                             // `format!(` ends in `t!(` too.
@@ -107,7 +116,10 @@ mod tests {
     fn english_has_every_key_the_code_asks_for() {
         let en = messages("en");
         let asked = keys_in_code();
-        assert!(asked.contains("settings.title") && asked.contains("restore.requests.other"), "{asked:?}");
+        assert!(
+            ["settings.title", "restore.requests.other", "keys.new_request"].iter().all(|k| asked.contains(*k)),
+            "{asked:?}"
+        );
         let missing: Vec<String> = asked.into_iter().filter(|k| !en.contains_key(k)).collect();
         assert!(missing.is_empty(), "not in locales/en.yml: {missing:?}");
     }

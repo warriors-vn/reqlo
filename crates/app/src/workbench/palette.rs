@@ -31,10 +31,9 @@ impl Workbench {
         let mut command_picks = Vec::new();
         for (action, title) in keys::commands() {
             let binding = Kbd::binding_for_action(action.as_ref(), Some(CONTEXT), window);
-            commands =
-                commands.item(CommandItem::new().label(title).child(move |_, _| {
-                    h_flex().w_full().justify_between().gap_2().child(title).children(binding.clone())
-                }));
+            commands = commands.item(CommandItem::new().label(title.clone()).child(move |_, _| {
+                h_flex().w_full().justify_between().gap_2().child(title.clone()).children(binding.clone())
+            }));
             command_picks.push(Pick::Action(action));
         }
         groups.push(commands);

@@ -104,7 +104,11 @@ impl Workbench {
                         .child(
                             DialogClose::new().trigger(|b| b.outline().small().label(t!("common.cancel").into_owned())),
                         )
-                        .child(DialogAction::new().child(Button::new("save-proxy").primary().small().label("Save"))),
+                        .child(
+                            DialogAction::new().child(
+                                Button::new("save-proxy").primary().small().label(t!("common.save").into_owned()),
+                            ),
+                        ),
                 )
                 .on_ok(move |_, window, cx| {
                     let proxy = form.read(cx).settings(cx);

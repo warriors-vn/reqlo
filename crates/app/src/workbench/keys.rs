@@ -1,6 +1,9 @@
 //! Keyboard shortcuts: the workbench's actions, their bindings, and the
 //! dialog that lists them. `secondary` is Cmd on macOS and Ctrl elsewhere.
 
+use rust_i18n::t;
+
+use crate::_rust_i18n_translate;
 use gpui_kit::component::{ActiveTheme as _, WindowExt as _, h_flex, input::SelectAll, kbd::Kbd, v_flex};
 use gpui_kit::{prelude::*, *};
 
@@ -57,71 +60,75 @@ type Entry = (&'static dyn Action, &'static str);
 /// What the shortcuts dialog lists, in groups.
 const GROUPS: &[(&str, &[Entry])] = &[
     (
-        "Requests",
+        "keys.group_requests",
         &[
-            (&NewRequest, "New request"),
-            (&SendRequest, "Send the open request"),
-            (&FindInResponse, "Find in the response"),
-            (&ShowCode, "Show the request as code"),
-            (&DuplicateItem, "Duplicate the open item"),
-            (&RenameItem, "Rename the open item"),
-            (&ToggleFavorite, "Star or unstar the open request"),
-            (&SearchRequests, "Search the sidebar's requests"),
-            (&ToggleSidebar, "Show or hide the sidebar"),
-            (&RestoreWorkspace, "Restore a workspace backup"),
-            (&ExportCollection, "Export the open item's collection"),
-            (&ToggleRequestPanel, "Fold the request panel away, or bring it back"),
-            (&CopyCode, "Copy the open request as code"),
-            (&SwitchEnvironment, "Pick the active environment"),
-            (&DeleteItem, "Delete the open item (press twice)"),
-            (&CloseTab, "Close the tab"),
-            (&NextTab, "Next tab"),
-            (&PreviousTab, "Previous tab"),
+            (&NewRequest, "keys.new_request"),
+            (&SendRequest, "keys.send_request"),
+            (&FindInResponse, "keys.find_in_response"),
+            (&ShowCode, "keys.show_code"),
+            (&DuplicateItem, "keys.duplicate_item"),
+            (&RenameItem, "keys.rename_item"),
+            (&ToggleFavorite, "keys.toggle_favorite"),
+            (&SearchRequests, "keys.search_requests"),
+            (&ToggleSidebar, "keys.toggle_sidebar"),
+            (&RestoreWorkspace, "keys.restore_workspace"),
+            (&ExportCollection, "keys.export_collection"),
+            (&ToggleRequestPanel, "keys.toggle_request_panel"),
+            (&CopyCode, "keys.copy_code"),
+            (&SwitchEnvironment, "keys.switch_environment"),
+            (&DeleteItem, "keys.delete_item"),
+            (&CloseTab, "keys.close_tab"),
+            (&NextTab, "keys.next_tab"),
+            (&PreviousTab, "keys.previous_tab"),
         ],
     ),
     (
-        "Navigation",
+        "keys.group_navigation",
         &[
-            (&OpenPalette, "Command palette"),
-            (&OpenHistory, "History"),
-            (&NewEnvironment, "New environment"),
-            (&OpenSettings, "Settings"),
-            (&ToggleTheme, "Switch light and dark"),
+            (&OpenPalette, "keys.open_palette"),
+            (&OpenHistory, "keys.open_history"),
+            (&NewEnvironment, "keys.new_environment"),
+            (&OpenSettings, "keys.open_settings"),
+            (&ToggleTheme, "keys.toggle_theme"),
         ],
     ),
     (
-        "Import and export",
+        "keys.group_import_export",
         &[
-            (&ImportCurl, "Import a cURL command"),
-            (&ImportFile, "Import a file"),
-            (&ExportWorkspace, "Export the workspace"),
+            (&ImportCurl, "keys.import_curl"),
+            (&ImportFile, "keys.import_file"),
+            (&ExportWorkspace, "keys.export_workspace"),
         ],
     ),
-    ("Help", &[(&ShowShortcuts, "Keyboard shortcuts")]),
+    ("keys.group_help", &[(&ShowShortcuts, "keys.show_shortcuts")]),
 ];
 
 /// The keys of the sidebar tree and the history list: in the shortcuts
 /// dialog, but not the palette, as they act on the list that has the keys.
 const LIST_KEYS: &[Entry] = &[
-    (&TreeUp, "Previous row"),
-    (&TreeDown, "Next row"),
-    (&TreeExpand, "Unfold, or step into"),
-    (&TreeCollapse, "Fold, or step out"),
-    (&TreeOpen, "Open the row"),
-    (&TreeClearPicks, "Unpick the picked requests"),
+    (&TreeUp, "keys.tree_up"),
+    (&TreeDown, "keys.tree_down"),
+    (&TreeExpand, "keys.tree_expand"),
+    (&TreeCollapse, "keys.tree_collapse"),
+    (&TreeOpen, "keys.tree_open"),
+    (&TreeClearPicks, "keys.tree_clear_picks"),
 ];
 
 /// Commands only the palette offers.
-const UNBOUND: &[Entry] = &[(&NewCollection, "New collection"), (&OpenGlobals, "Globals"), (&OpenCookies, "Cookies")];
+const UNBOUND: &[Entry] = &[
+    (&NewCollection, "keys.new_collection"),
+    (&OpenGlobals, "keys.open_globals"),
+    (&OpenCookies, "keys.open_cookies"),
+];
 
 /// What the command palette lists under Commands.
-pub(super) fn commands() -> Vec<(Box<dyn Action>, &'static str)> {
+pub(super) fn commands() -> Vec<(Box<dyn Action>, String)> {
     GROUPS
         .iter()
         .flat_map(|(_, items)| items.iter())
         .chain(UNBOUND)
         .filter(|(action, _)| !action.partial_eq(&OpenPalette))
-        .map(|(action, title)| (action.boxed_clone(), *title))
+        .map(|(action, key)| (action.boxed_clone(), _rust_i18n_translate(&rust_i18n::locale(), key).into_owned()))
         .collect()
 }
 
@@ -317,24 +324,30 @@ fn show_shortcuts(window: &mut Window, cx: &mut App) {
         let muted = cx.theme().muted_foreground;
         let border = cx.theme().border;
         let groups = GROUPS.iter().map(|(group, items)| (*group, *items, CONTEXT)).chain([(
-            "Sidebar and history lists",
+            "keys.group_lists",
             LIST_KEYS,
             TREE_CONTEXT,
         )]);
-        dialog.title("Keyboard shortcuts").w(px(480.)).child(v_flex().gap_4().children(groups.map(
+        dialog.title(t!("sidebar.shortcuts").into_owned()).w(px(480.)).child(v_flex().gap_4().children(groups.map(
             |(group, items, context)| {
-                v_flex().gap_1().child(div().text_xs().text_color(muted).child(group)).children(items.iter().map(
-                    |(action, title)| {
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(_rust_i18n_translate(&rust_i18n::locale(), group).into_owned()),
+                    )
+                    .children(items.iter().map(|(action, title)| {
                         h_flex()
                             .justify_between()
                             .py_1()
                             .border_b_1()
                             .border_color(border)
                             .text_sm()
-                            .child(*title)
+                            .child(_rust_i18n_translate(&rust_i18n::locale(), title).into_owned())
                             .children(Kbd::binding_for_action(*action, Some(context), window))
-                    },
-                ))
+                    }))
             },
         )))
     });
