@@ -2423,8 +2423,9 @@ impl Workbench {
                             .tooltip("New environment")
                             .on_click(cx.listener(|this, _, window, cx| this.add_environment(window, cx))),
                     )
-                    .child(div().flex_1())
+                    // Settings and shortcuts keep together, at the right of whichever line they land on.
                     .child(
+                        h_flex().ml_auto().gap_1().child(
                         Button::new("open-settings")
                             .ghost()
                             .xsmall()
@@ -2439,7 +2440,7 @@ impl Workbench {
                             .label("?")
                             .tooltip("Keyboard shortcuts")
                             .on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ShowShortcuts), cx)),
-                    ),
+                    )),
             )
             .into_any_element()
     }
