@@ -2368,6 +2368,8 @@ impl Workbench {
             })
             .child(
                 h_flex()
+                    // A narrow sidebar, or Runner joining, would push the last ones out of sight.
+                    .flex_wrap()
                     .border_t_1()
                     .border_color(theme.sidebar_border)
                     .px_2()
