@@ -1,5 +1,6 @@
 //! The last response: status line, body and headers.
 
+use crate::i18n::plural;
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
@@ -12,6 +13,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use rust_i18n::t;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -51,9 +53,12 @@ impl ResponseView {
             let Some(path) = target.await else { return };
             let result = std::fs::write(&path, body);
             let _ = cx.update(|window, cx| match result {
-                Ok(()) => window
-                    .push_notification(Notification::success(format!("Saved the response to {}.", path.display())), cx),
-                Err(e) => window.push_notification(Notification::error(format!("Couldn't save the response: {e}")), cx),
+                Ok(()) => window.push_notification(
+                    Notification::success(t!("response.saved", path = path.display()).into_owned()),
+                    cx,
+                ),
+                Err(e) => window
+                    .push_notification(Notification::error(t!("response.save_failed", error = e).into_owned()), cx),
             });
         })
         .detach();
@@ -181,20 +186,20 @@ pub enum ResponseEvent {
 impl EventEmitter<ResponseEvent> for ResponseView {}
 
 /// Why `response` can't become a mock, if it can't.
-pub fn mock_problem(response: &Response) -> Option<&'static str> {
+pub fn mock_problem(response: &Response) -> Option<String> {
     let ct = response.content_type().to_ascii_lowercase();
     if response.error.is_some() || response.status == 0 {
-        Some("This send didn't get a real response to save.")
+        Some(t!("response.mock_no_response").into_owned())
     } else if ct.contains("event-stream") {
-        Some("A streamed (SSE) response has no single body to replay.")
+        Some(t!("response.mock_sse").into_owned())
     } else if response.truncated {
-        Some("This response is too large to save in full.")
+        Some(t!("response.mock_too_large").into_owned())
     } else if std::str::from_utf8(&response.body).is_err()
         || ["image/", "audio/", "video/", "application/pdf", "application/octet-stream"]
             .iter()
             .any(|t| ct.starts_with(t))
     {
-        Some("Mock bodies are text only.")
+        Some(t!("response.mock_text_only").into_owned())
     } else {
         None
     }
@@ -271,7 +276,7 @@ impl ResponseView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
         let raw = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
-        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter JSON: $.data.items[*].id"));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder(t!("response.filter").into_owned()));
         let subscription = cx.subscribe_in(&filter, window, |this: &mut Self, _, e: &InputEvent, window, cx| {
             if let InputEvent::Change = e {
                 this.apply_filter(window, cx);
@@ -366,10 +371,7 @@ impl ResponseView {
         let Some(table) = &self.table else { return };
         cx.write_to_clipboard(ClipboardItem::new_string(table.to_csv(&self.table_order)));
         let n = table.rows.len();
-        window.push_notification(
-            Notification::success(format!("Copied {n} row{} as CSV.", if n == 1 { "" } else { "s" })),
-            cx,
-        );
+        window.push_notification(Notification::success(plural("response.copied_rows", n)), cx);
     }
 
     pub fn mockable(mut self) -> Self {
@@ -414,7 +416,9 @@ impl ResponseView {
         let path = dir.join(format!("response-{:x}.{extension}", fxhash(&r.body)));
         match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, &r.body)) {
             Ok(()) => crate::workbench::open_in_browser(&format!("file://{}", path.display()), cx),
-            Err(e) => window.push_notification(Notification::error(format!("Couldn't open the preview: {e}")), cx),
+            Err(e) => {
+                window.push_notification(Notification::error(t!("response.preview_failed", error = e).into_owned()), cx)
+            }
         }
     }
 
@@ -487,11 +491,11 @@ impl Render for ResponseView {
                 .justify_center()
                 .gap_2()
                 .child(Spinner::new())
-                .child(div().text_sm().text_color(muted).child("Sending…"))
+                .child(div().text_sm().text_color(muted).child(t!("response.sending").into_owned()))
                 .into_any_element();
         }
         let Some(r) = &self.response else {
-            return placeholder("Send the request to see its response here.".into()).into_any_element();
+            return placeholder(t!("response.empty").into_owned()).into_any_element();
         };
 
         let mut status_line = h_flex().gap_3().px_3().py_2().text_sm();
@@ -509,7 +513,9 @@ impl Render for ResponseView {
                 None => div().text_color(muted).child(format_duration(r.duration)).into_any_element(),
             })
             .child(div().text_color(muted).child(format_bytes(r.size)))
-            .when(r.truncated, |el| el.child(div().text_color(theme.warning).child("Body truncated for display")))
+            .when(r.truncated, |el| {
+                el.child(div().text_color(theme.warning).child(t!("response.truncated").into_owned()))
+            })
             .when(r.mocked, |el| {
                 el.child(
                     div()
@@ -518,7 +524,7 @@ impl Render for ResponseView {
                         .text_xs()
                         .bg(theme.warning.opacity(0.15))
                         .text_color(theme.warning)
-                        .child("Mocked"),
+                        .child(t!("response.mocked").into_owned()),
                 )
             });
         let find = (r.error.is_none() && !r.body.is_empty() && self.panes().contains(&Pane::Body)).then(|| {
@@ -526,7 +532,7 @@ impl Render for ResponseView {
                 .small()
                 .ghost()
                 .icon(IconName::Search)
-                .tooltip("Find in response (Ctrl+F)")
+                .tooltip(t!("response.find").into_owned())
                 .on_click(cx.listener(|this, _, window, cx| this.find(window, cx)))
         });
         let download = (r.error.is_none() && r.status > 0).then(|| {
@@ -535,9 +541,9 @@ impl Render for ResponseView {
                 .ghost()
                 .icon(Icon::new(crate::assets::Ph::Download))
                 .tooltip(if r.truncated {
-                    "Save the body to a file (only the part that was kept)"
+                    t!("response.save_kept").into_owned()
                 } else {
-                    "Save the body to a file"
+                    t!("response.save_body").into_owned()
                 })
                 .on_click(cx.listener(|this, _, window, cx| this.save_to_file(window, cx)))
         });
@@ -546,9 +552,9 @@ impl Render for ResponseView {
             Button::new("save-as-mock")
                 .small()
                 .ghost()
-                .label("Save as mock")
+                .label(t!("response.save_mock").into_owned())
                 .disabled(problem.is_some())
-                .tooltip(problem.unwrap_or("Make this response the request's mock"))
+                .tooltip(problem.unwrap_or_else(|| t!("response.save_mock_hint").into_owned()))
                 .on_click(cx.listener(|this, _, _, cx| {
                     let Some(r) = &this.response else { return };
                     cx.emit(ResponseEvent::SaveAsMock {
@@ -564,7 +570,7 @@ impl Render for ResponseView {
                 .small()
                 .ghost()
                 .icon(Icon::new(crate::assets::Ph::GitDiff))
-                .tooltip("Compare with a saved example")
+                .tooltip(t!("response.compare").into_owned())
                 .on_click(cx.listener(|this, _, _, cx| {
                     let Some(r) = &this.response else { return };
                     cx.emit(ResponseEvent::Compare {
@@ -583,11 +589,16 @@ impl Render for ResponseView {
         } else if pane == Pane::Body && self.clipped {
             v_flex()
                 .size_full()
-                .child(div().px_3().py_1().text_xs().text_color(muted).child(format!(
-                    "Showing the first {} of {} as plain text. Save it to a file to see it all.",
-                    crate::theme::format_bytes(MAX_SHOWN),
-                    crate::theme::format_bytes(r.body.len()),
-                )))
+                .child(
+                    div().px_3().py_1().text_xs().text_color(muted).child(
+                        t!(
+                            "response.clipped",
+                            shown = crate::theme::format_bytes(MAX_SHOWN),
+                            total = crate::theme::format_bytes(r.body.len()),
+                        )
+                        .into_owned(),
+                    ),
+                )
                 .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
                 .into_any_element()
         } else if pane == Pane::Body && self.json.is_some() {
@@ -626,7 +637,7 @@ impl Render for ResponseView {
                     Button::new("save-binary")
                         .small()
                         .icon(IconName::ArrowDown)
-                        .label("Save to file")
+                        .label(t!("response.save_file").into_owned())
                         .on_click(cx.listener(|this, _, window, cx| this.save_to_file(window, cx))),
                 )
                 .into_any_element()
@@ -760,17 +771,15 @@ impl ResponseView {
                 }))
         });
         let total = table.rows.len();
-        let summary = format!(
-            "{total} row{}, {} column{}{}",
-            if total == 1 { "" } else { "s" },
-            table.columns.len(),
-            if table.columns.len() == 1 { "" } else { "s" },
-            if total > MAX_TABLE_ROWS {
-                format!("; showing the first {MAX_TABLE_ROWS}, filter to narrow it down")
-            } else {
-                String::new()
-            }
-        );
+        let mut summary = t!(
+            "response.table_size",
+            rows = plural("response.rows", total),
+            columns = plural("response.columns", table.columns.len())
+        )
+        .into_owned();
+        if total > MAX_TABLE_ROWS {
+            summary += &t!("response.table_cut", n = MAX_TABLE_ROWS);
+        }
         v_flex()
             .size_full()
             .child(
@@ -779,7 +788,7 @@ impl ResponseView {
                         .xsmall()
                         .ghost()
                         .icon(IconName::Copy)
-                        .label("Copy CSV")
+                        .label(t!("response.copy_csv").into_owned())
                         .on_click(cx.listener(|this, _, window, cx| this.copy_csv(window, cx))),
                 ),
             )
@@ -814,12 +823,12 @@ impl ResponseView {
                 .gap_3()
                 .text_sm()
                 .text_color(theme.muted_foreground)
-                .child(format!("Reqlo can't draw {what} here. Your browser can."))
+                .child(t!("response.cant_draw", what = what).into_owned())
                 .child(
                     Button::new("open-preview")
                         .small()
                         .icon(IconName::ExternalLink)
-                        .label("Open in browser")
+                        .label(t!("response.open_browser").into_owned())
                         .on_click(cx.listener(move |this, _, window, cx| this.open_page(extension, window, cx))),
                 )
                 .into_any_element(),
@@ -839,7 +848,7 @@ impl ResponseView {
             .text_sm()
             .text_color(theme.muted_foreground)
             .child(div().size(px(6.)).rounded_full().bg(theme.info))
-            .child(format!("Receiving… {} so far", format_bytes(live.size)));
+            .child(t!("response.receiving", size = format_bytes(live.size)).into_owned());
         let content = if sse::is_event_stream(&live.content_type) {
             render_events(&sse::parse_events(&live.text), Some(&self.scroll), cx)
         } else {
@@ -870,7 +879,7 @@ fn render_events(events: &[SseEvent], scroll: Option<&ScrollHandle>, cx: &App) -
             .justify_center()
             .text_sm()
             .text_color(theme.muted_foreground)
-            .child("No events yet.")
+            .child(t!("response.no_events").into_owned())
             .into_any_element();
     }
     let mono = theme.mono_font_family.clone();
@@ -920,7 +929,7 @@ fn render_events(events: &[SseEvent], scroll: Option<&ScrollHandle>, cx: &App) -
                     .p_3()
                     .text_xs()
                     .text_color(theme.muted_foreground)
-                    .child(format!("Showing the first {MAX_EVENTS} of {} events.", events.len())),
+                    .child(t!("response.events_cut", shown = MAX_EVENTS, total = events.len()).into_owned()),
             )
         })
         .into_any_element()
@@ -958,15 +967,21 @@ fn render_timing(total: std::time::Duration, timing: reqlo_http::Timing, cx: &Ap
     .collect();
     let sum: f32 = phases.iter().map(|(_, d, _)| d.as_secs_f32()).sum::<f32>().max(f32::EPSILON);
     let note = if timing.reused {
-        "Sent over a connection already open, so there was no lookup, connect or handshake."
+        t!("response.reused").into_owned()
     } else if timing.tls.is_none() {
-        "A new connection, without TLS."
+        t!("response.new_plain").into_owned()
     } else {
-        "A new connection."
+        t!("response.new_connection").into_owned()
     };
     const BAR: f32 = 160.;
     Popover::new("timing-popover")
-        .trigger(Button::new("timing").xsmall().ghost().label(format_duration(total)).tooltip("Where the time went"))
+        .trigger(
+            Button::new("timing")
+                .xsmall()
+                .ghost()
+                .label(format_duration(total))
+                .tooltip(t!("response.timing_hint").into_owned()),
+        )
         .content(move |_, _, _| {
             let mut start = 0f32;
             let rows = phases.iter().map(|(name, d, color)| {
@@ -997,11 +1012,11 @@ fn render_timing(total: std::time::Duration, timing: reqlo_http::Timing, cx: &Ap
                     h_flex()
                         .justify_between()
                         .text_sm()
-                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Timing"))
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child(t!("response.timing").into_owned()))
                         .child(div().text_color(muted).child(format_duration(total))),
                 )
                 .children(rows)
-                .child(div().w(px(348.)).text_xs().text_color(muted).child(note))
+                .child(div().w(px(348.)).text_xs().text_color(muted).child(note.clone()))
         })
         .into_any_element()
 }
