@@ -35,6 +35,22 @@ fn is_name(text: &str) -> bool {
 /// The run's pass, counted from 1: 1 outside the Runner.
 pub const ITERATION: &str = "$iteration";
 
+/// Variables made up afresh at each use, under the names Postman gives them.
+pub const DYNAMIC: &[&str] = &["$guid", "$randomUUID", "$timestamp", "$isoTimestamp", "$randomInt"];
+
+/// A fresh value for one of [`DYNAMIC`]: a v4 UUID, Unix seconds, an ISO
+/// 8601 UTC time, or a whole number from 0 to 1000.
+pub fn dynamic(name: &str) -> Option<String> {
+    let now = crate::model::now_ms();
+    Some(match name {
+        "$guid" | "$randomUUID" => uuid::Uuid::new_v4().to_string(),
+        "$timestamp" => now.div_euclid(1000).to_string(),
+        "$isoTimestamp" => crate::har_export::iso_time(now),
+        "$randomInt" => (u128::from_le_bytes(*uuid::Uuid::new_v4().as_bytes()) % 1001).to_string(),
+        _ => return None,
+    })
+}
+
 /// Finds each `{{ name }}` in `input`: (start, end, name).
 fn placeholders(input: &str) -> Vec<(usize, usize, &str)> {
     let mut found = Vec::new();
@@ -82,8 +98,8 @@ pub fn resolve(input: &str, vars: &VarMap, misses: &mut BTreeSet<String>) -> Str
     let mut last = 0;
     for (start, end, name) in spots {
         out.push_str(&input[last..start]);
-        match vars.get(name) {
-            Some(value) => out.push_str(value),
+        match vars.get(name).cloned().or_else(|| dynamic(name)) {
+            Some(value) => out.push_str(&value),
             None => {
                 misses.insert(name.to_owned());
             }
@@ -148,6 +164,25 @@ mod tests {
         assert_eq!(resolve("user-{{$iteration}} {{$}} {{a$b}}", &vars, &mut misses), "user-3 {{$}} {{a$b}}");
         assert!(misses.is_empty());
         assert_eq!(partial_name_at("x {{$it", 7), Some((4, "$it")));
+    }
+
+    #[test]
+    fn dynamic_variables_are_fresh_at_each_use() {
+        let mut misses = BTreeSet::new();
+        let out =
+            resolve("{{$guid}} {{$guid}} {{$timestamp}} {{$isoTimestamp}} {{$randomInt}}", &VarMap::new(), &mut misses);
+        assert!(misses.is_empty());
+        let parts: Vec<&str> = out.split(' ').collect();
+        assert_eq!(parts[0].len(), 36);
+        assert_ne!(parts[0], parts[1]);
+        assert!(parts[2].parse::<i64>().unwrap() > 1_700_000_000);
+        assert!(parts[3].ends_with('Z') && parts[3].len() == 24, "{}", parts[3]);
+        assert!(parts[4].parse::<u32>().unwrap() <= 1000);
+        // A variable of the same name wins.
+        let vars: VarMap = [("$guid".to_string(), "mine".to_string())].into();
+        assert_eq!(resolve("{{$guid}}", &vars, &mut misses), "mine");
+        assert_eq!(resolve("{{$nope}}", &vars, &mut misses), "");
+        assert!(misses.contains("$nope"));
     }
 
     use super::*;

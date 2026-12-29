@@ -164,7 +164,12 @@ impl Workbench {
         let editor = cx.new(|cx| RequestEditor::new(window, cx));
         let this = cx.weak_entity();
         cx.set_global(VarSource(Rc::new(move |cx: &App| {
-            this.upgrade().map(|w| w.read(cx).token_vars().into_keys().collect()).unwrap_or_default()
+            this.upgrade()
+                .map(|w| {
+                    let dynamic = reqlo_core::template::DYNAMIC.iter().map(|n| n.to_string());
+                    w.read(cx).token_vars().into_keys().chain(dynamic).collect()
+                })
+                .unwrap_or_default()
         })));
         let response = cx.new(|cx| ResponseView::new(window, cx).mockable());
         let ws_console = cx.new(|cx| WsConsole::new(window, cx));

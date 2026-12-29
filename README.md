@@ -17,7 +17,7 @@ Features
 
 * **Collections & nested folders**: organize requests in folders nested to any depth; drag to reorder or re-parent.
 * **Collection & folder defaults**: set auth, headers, query params and variables once on a collection or folder and let everything under it inherit them. A request set to **Inherit** takes the nearest ancestor that defines one.
-* **Environments & globals**: swap `{{VARIABLE}}` values per environment without touching the request, with suggestions as you type and a preview of what a request resolves to.
+* **Environments & globals**: swap `{{VARIABLE}}` values per environment without touching the request, with suggestions as you type, a preview of what a request resolves to, and dynamic values made fresh at each use: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
 * **Import from cURL, Postman, Insomnia, OpenAPI, HAR or a Reqlo export**: anything that can't translate 1:1 is reported as a warning instead of dropped in silence.
 * **Export back out**: a collection exports as a Reqlo file, a Postman v2.1 collection, an OpenAPI 3.1 document, or a Git-friendly folder of plain files; history exports as HAR. Whatever the target format can't hold is listed.
 * **Request chaining**: extract a value from one response by JSON path and feed it into later requests.
