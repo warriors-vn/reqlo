@@ -91,9 +91,12 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         let ids: HashSet<String> = form.read(cx).requests.iter().map(|r| r.id.clone()).collect();
-        let (mut changed, mut total) = (0, 0);
+        // Each changed request as it was and as it became, for the Undo.
+        let mut changes: Vec<(ApiRequest, ApiRequest)> = Vec::new();
+        let mut total = 0;
         let now = now_ms();
         for request in self.data.requests.iter_mut().filter(|r| ids.contains(&r.id)) {
+            let before = request.clone();
             let n = replace::apply(request, find, with);
             if n > 0 {
                 request.updated_at = now;
@@ -101,17 +104,62 @@ impl Workbench {
                     window.push_notification(Notification::error(format!("Couldn't save: {e}")), cx);
                     break;
                 }
-                changed += 1;
+                changes.push((before, request.clone()));
                 total += n;
             }
         }
         self.reload(window, cx);
+        let changed = changes.len();
         let message = format!(
             "Replaced {total} match{} in {changed} request{}.",
             if total == 1 { "" } else { "es" },
             if changed == 1 { "" } else { "s" }
         );
-        window.push_notification(Notification::success(message), cx);
+        let this = cx.entity().downgrade();
+        let changes = std::rc::Rc::new(changes);
+        let note = Notification::success(message).action(move |_, _, cx| {
+            let (this, changes) = (this.clone(), changes.clone());
+            Button::new("undo-replace").small().label("Undo").on_click(cx.listener(move |note, _, window, cx| {
+                let _ = this.update(cx, |this, cx| this.undo_replace(&changes, window, cx));
+                note.dismiss(window, cx);
+            }))
+        });
+        window.push_notification(note, cx);
+    }
+
+    /// Puts requests back as they were before a replace; one edited since
+    /// is left as it is now.
+    fn undo_replace(&mut self, changes: &[(ApiRequest, ApiRequest)], window: &mut Window, cx: &mut Context<Self>) {
+        let now = now_ms();
+        let (mut restored, mut kept) = (0, 0);
+        for (before, after) in changes {
+            match self.data.requests.iter().find(|r| r.id == after.id) {
+                Some(current) if current == after => {
+                    let back = ApiRequest { updated_at: now, ..before.clone() };
+                    if let Err(e) = self.store.put(&back) {
+                        window.push_notification(Notification::error(format!("Couldn't save: {e}")), cx);
+                        break;
+                    }
+                    restored += 1;
+                }
+                _ => kept += 1,
+            }
+        }
+        self.reload(window, cx);
+        if let Main::Request(id) = self.main.clone() {
+            self.open(Main::Request(id), window, cx);
+        }
+        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let message = match kept {
+            0 => format!("Put back {restored} request{}.", plural(restored)),
+            _ => format!(
+                "Put back {restored} request{}; {kept} changed since then and {} kept as {}.",
+                plural(restored),
+                if kept == 1 { "was" } else { "were" },
+                if kept == 1 { "it is" } else { "they are" }
+            ),
+        };
+        window.push_notification(Notification::info(message), cx);
     }
 }
 
