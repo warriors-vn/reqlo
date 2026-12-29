@@ -6,6 +6,7 @@ pub mod check;
 pub mod compare;
 pub mod cookies;
 pub mod curl;
+pub mod dotenv;
 pub mod duplicate;
 pub mod export;
 pub mod file;
