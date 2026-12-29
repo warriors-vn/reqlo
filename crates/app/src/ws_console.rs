@@ -484,15 +484,20 @@ impl Render for WsConsole {
                         }
                     }))
             })))
-            .child(Button::new("ws-clear").xsmall().ghost().label("Clear").disabled(!has_entries).on_click(
-                cx.listener(|this, _, _, cx| {
-                    if let Some(s) = this.current.as_ref().and_then(|id| this.sessions.get_mut(id)) {
-                        s.entries.clear();
-                        s.dropped = 0;
-                    }
-                    cx.notify();
-                }),
-            ));
+            .child(
+                Button::new("ws-clear")
+                    .xsmall()
+                    .ghost()
+                    .label(t!("history.clear").into_owned())
+                    .disabled(!has_entries)
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if let Some(s) = this.current.as_ref().and_then(|id| this.sessions.get_mut(id)) {
+                            s.entries.clear();
+                            s.dropped = 0;
+                        }
+                        cx.notify();
+                    })),
+            );
 
         let drafts = (!self.drafts.is_empty()).then(|| {
             h_flex()

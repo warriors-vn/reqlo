@@ -62,7 +62,7 @@ impl Workbench {
             let form = form.clone();
             let this = this.clone();
             dialog
-                .title(format!("Find and replace in “{name}”"))
+                .title(t!("replace2.title", name = name).into_owned())
                 .w(px(520.))
                 .child(form.clone())
                 .footer(
@@ -70,10 +70,9 @@ impl Workbench {
                         .child(
                             DialogClose::new().trigger(|b| b.outline().small().label(t!("common.cancel").into_owned())),
                         )
-                        .child(
-                            DialogAction::new()
-                                .child(Button::new("replace-all").primary().small().label("Replace all")),
-                        ),
+                        .child(DialogAction::new().child(
+                            Button::new("replace-all").primary().small().label(t!("replace2.all").into_owned()),
+                        )),
                 )
                 .on_ok(move |_, window, cx| {
                     let (find, with) = form.read(cx).values(cx);
@@ -122,10 +121,12 @@ impl Workbench {
         let changes = std::rc::Rc::new(changes);
         let note = Notification::success(message).action(move |_, _, cx| {
             let (this, changes) = (this.clone(), changes.clone());
-            Button::new("undo-replace").small().label("Undo").on_click(cx.listener(move |note, _, window, cx| {
-                let _ = this.update(cx, |this, cx| this.undo_replace(&changes, window, cx));
-                note.dismiss(window, cx);
-            }))
+            Button::new("undo-replace").small().label(t!("common.undo").into_owned()).on_click(cx.listener(
+                move |note, _, window, cx| {
+                    let _ = this.update(cx, |this, cx| this.undo_replace(&changes, window, cx));
+                    note.dismiss(window, cx);
+                },
+            ))
         });
         window.push_notification(note, cx);
     }

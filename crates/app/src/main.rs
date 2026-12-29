@@ -25,6 +25,7 @@ mod ws_console;
 use gpui_kit::component::{TitleBar, WindowExt as _, notification::Notification};
 use gpui_kit::*;
 use reqlo_store::Store;
+use rust_i18n::t;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
@@ -87,12 +88,9 @@ fn main() {
         gpui_kit::open_window(options, cx, move |window, cx| {
             if !alone {
                 window.defer(cx, |window, cx| {
-                    let note = Notification::warning(
-                        "Changes made in one window aren't shown in the other, and saving from the older one can \
-                         overwrite them. Keep one open, and reopen this one to see the latest.",
-                    )
-                    .title("Reqlo is already open")
-                    .autohide(false);
+                    let note = Notification::warning(t!("window.second").into_owned())
+                        .title(t!("window.already_open").into_owned())
+                        .autohide(false);
                     window.push_notification(note, cx);
                 });
             }

@@ -9,6 +9,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::curl;
 use reqlo_core::model::{ApiRequest, BodyType};
+use rust_i18n::t;
 
 use crate::theme::method_color;
 
@@ -89,7 +90,7 @@ impl Render for CurlImport {
                         .border_1()
                         .border_color(theme.border)
                         .bg(theme.muted.opacity(0.3))
-                        .child(div().text_xs().text_color(muted).child("Preview"))
+                        .child(div().text_xs().text_color(muted).child(t!("curl.preview").into_owned()))
                         .child(
                             h_flex()
                                 .gap_2()

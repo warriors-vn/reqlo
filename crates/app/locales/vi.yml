@@ -550,3 +550,15 @@ runner2:
   data_off: "không bắt buộc: mỗi dòng một lần chạy, các cột là biến"
   checks: "%{passed}/%{total} kiểm tra"
   past: "%{passed} đạt, %{failed} lỗi"
+replace2:
+  title: "Tìm và thay trong “%{name}”"
+  all: "Thay tất cả"
+picks2:
+  move: "Chuyển tới"
+preview2:
+  none: "Request này không dùng {{variables}} nào."
+curl:
+  preview: "Xem trước"
+window:
+  already_open: "Reqlo đang mở rồi"
+  second: "Thay đổi ở cửa sổ này không hiện ở cửa sổ kia, và lưu từ cửa sổ cũ có thể ghi đè chúng. Hãy giữ một cửa sổ, và mở lại cửa sổ này để thấy bản mới nhất."

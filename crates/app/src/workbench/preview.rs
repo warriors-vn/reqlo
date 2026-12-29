@@ -88,7 +88,7 @@ impl Workbench {
         };
         let url = if parts.url.is_empty() { "—".to_owned() } else { parts.url.clone() };
         let chips = if used.is_empty() {
-            div().text_color(muted).child("This request uses no {{variables}}.").into_any_element()
+            div().text_color(muted).child(t!("preview2.none").into_owned()).into_any_element()
         } else {
             h_flex()
                 .flex_wrap()

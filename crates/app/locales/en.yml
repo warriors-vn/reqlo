@@ -551,3 +551,15 @@ runner2:
   data_off: "optional: one run per row, its columns as variables"
   checks: "%{passed}/%{total} checks"
   past: "%{passed} passed, %{failed} failed"
+replace2:
+  title: "Find and replace in “%{name}”"
+  all: "Replace all"
+picks2:
+  move: "Move to"
+preview2:
+  none: "This request uses no {{variables}}."
+curl:
+  preview: "Preview"
+window:
+  already_open: "Reqlo is already open"
+  second: "Changes made in one window aren't shown in the other, and saving from the older one can overwrite them. Keep one open, and reopen this one to see the latest."

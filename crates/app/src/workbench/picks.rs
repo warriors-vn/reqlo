@@ -192,19 +192,22 @@ impl Workbench {
             .bg(theme.sidebar_accent)
             .text_sm()
             .child(div().flex_1().child(format!("{n} selected")))
-            .child(Button::new("picked-move").xsmall().ghost().label("Move to").dropdown_menu_with_anchor(
-                Anchor::TopRight,
-                move |mut menu, _, _| {
-                    for (label, on) in &destinations {
-                        let this = this.clone();
-                        let on = on.clone();
-                        menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
-                            let _ = this.update(cx, |this, cx| this.move_picked(on.clone(), window, cx));
-                        }));
-                    }
-                    menu
-                },
-            ))
+            .child(
+                Button::new("picked-move")
+                    .xsmall()
+                    .ghost()
+                    .label(t!("picks2.move").into_owned())
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                        for (label, on) in &destinations {
+                            let this = this.clone();
+                            let on = on.clone();
+                            menu = menu.item(PopupMenuItem::new(label.clone()).on_click(move |_, window, cx| {
+                                let _ = this.update(cx, |this, cx| this.move_picked(on.clone(), window, cx));
+                            }));
+                        }
+                        menu
+                    }),
+            )
             .child(delete)
             .child(
                 Button::new("picked-clear")
