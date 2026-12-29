@@ -4,7 +4,7 @@ use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
-    input::{Editor, EditorState, Search},
+    input::{Editor, EditorState, Input, InputEvent, InputState, Search},
     notification::Notification,
     spinner::Spinner,
     tab::{Tab, TabBar},
@@ -115,6 +115,15 @@ pub struct ResponseView {
     /// Whether "Save as mock" is offered: only for the open request's own
     /// response, not a history entry's.
     mockable: bool,
+    /// A JSON body, parsed, for the filter.
+    json: Option<serde_json::Value>,
+    /// The body as Body shows it when nothing filters it.
+    shown: String,
+    /// A JSONPath that cuts Body down; kept from one response to the next.
+    filter: Entity<InputState>,
+    /// Why the filter shows nothing, or how many it matched.
+    filter_note: Option<(bool, String)>,
+    _subscriptions: Vec<Subscription>,
 }
 
 /// What the Preview pane shows.
@@ -247,6 +256,12 @@ impl ResponseView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let body = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
         let raw = cx.new(|cx| EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true));
+        let filter = cx.new(|cx| InputState::new(window, cx).placeholder("Filter JSON: $.data.items[*].id"));
+        let subscription = cx.subscribe_in(&filter, window, |this: &mut Self, _, e: &InputEvent, window, cx| {
+            if let InputEvent::Change = e {
+                this.apply_filter(window, cx);
+            }
+        });
         Self {
             response: None,
             sending: false,
@@ -261,7 +276,36 @@ impl ResponseView {
             binary: false,
             clipped: false,
             mockable: false,
+            json: None,
+            shown: String::new(),
+            filter,
+            filter_note: None,
+            _subscriptions: vec![subscription],
         }
+    }
+
+    /// Shows in Body the part of the JSON body the filter picks, or all of
+    /// it when the filter is empty.
+    fn apply_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(json) = &self.json else { return };
+        let path = self.filter.read(cx).value().trim().to_owned();
+        if path.is_empty() {
+            self.filter_note = None;
+            show(&self.body, self.shown.clone(), "json", window, cx);
+        } else {
+            match reqlo_core::json_filter::apply(json, &path) {
+                Ok(value) => {
+                    self.filter_note =
+                        value.as_array().filter(|_| path.contains(['*']) || path.contains("..")).map(|list| {
+                            (false, format!("{} match{}", list.len(), if list.len() == 1 { "" } else { "es" }))
+                        });
+                    let text = serde_json::to_string_pretty(&value).unwrap_or_default();
+                    show(&self.body, text, "json", window, cx);
+                }
+                Err(e) => self.filter_note = Some((true, e.to_string())),
+            }
+        }
+        cx.notify();
     }
 
     pub fn mockable(mut self) -> Self {
@@ -322,7 +366,17 @@ impl ResponseView {
         };
         self.pretty = language == "json" && raw != text;
         self.binary = response.as_ref().is_some_and(|r| r.error.is_none() && std::str::from_utf8(&r.body).is_err());
+        self.json = response
+            .as_ref()
+            .filter(|r| language == "json" && !self.clipped && r.error.is_none())
+            .and_then(|r| serde_json::from_slice(&r.body).ok());
+        self.shown = text.clone();
         show(&self.body, text, language, window, cx);
+        if self.json.is_some() && !self.filter.read(cx).value().trim().is_empty() {
+            self.apply_filter(window, cx);
+        } else {
+            self.filter_note = None;
+        }
         if self.pretty {
             show(&self.raw, raw, "json", window, cx);
         }
@@ -446,6 +500,32 @@ impl Render for ResponseView {
                     crate::theme::format_bytes(r.body.len()),
                 )))
                 .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
+                .into_any_element()
+        } else if pane == Pane::Body && self.json.is_some() {
+            let note = self.filter_note.clone().map(|(bad, text)| {
+                div().flex_none().text_xs().text_color(if bad { theme.danger } else { muted }).child(text)
+            });
+            v_flex()
+                .size_full()
+                .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
+                .child(
+                    h_flex()
+                        .flex_none()
+                        .gap_2()
+                        .px_3()
+                        .py_1()
+                        .border_t_1()
+                        .border_color(theme.border)
+                        .child(
+                            div().flex_1().child(
+                                Input::new(&self.filter)
+                                    .xsmall()
+                                    .prefix(Icon::new(IconName::Search).xsmall().text_color(muted))
+                                    .cleanable(true),
+                            ),
+                        )
+                        .children(note),
+                )
                 .into_any_element()
         } else if pane == Pane::Body {
             div().size_full().child(Editor::new(&self.body).readonly(true).h_full()).into_any_element()
