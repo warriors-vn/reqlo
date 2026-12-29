@@ -4,6 +4,7 @@
 pub(crate) mod certs;
 mod compare_example;
 pub(crate) mod cookies;
+mod env_compare;
 mod env_files;
 pub mod keys;
 mod menu;
@@ -2482,7 +2483,9 @@ impl Workbench {
 
     fn render_settings(&self, cx: &mut Context<Self>) -> AnyElement {
         let mut env_files = match &self.main {
-            Main::Environment(id) => Some((self.env_import_button(id, cx), self.env_export_button(id, cx))),
+            Main::Environment(id) => {
+                Some((self.env_import_button(id, cx), self.env_export_button(id, cx), self.env_compare_button(id, cx)))
+            }
             _ => None,
         };
         let theme = cx.theme();
@@ -2545,7 +2548,9 @@ impl Workbench {
                                     .when(!active, |d| d.bg(theme.muted).text_color(muted))
                                     .child(if active { "Active" } else { "Inactive" }),
                             )
-                            .when_some(env_files.take(), |el, (import, export)| el.child(import).child(export))
+                            .when_some(env_files.take(), |el, (import, export, compare)| {
+                                el.child(import).child(export).child(compare)
+                            })
                             .when(!active, |el| {
                                 el.child(
                                     Button::new("settings-set-active")

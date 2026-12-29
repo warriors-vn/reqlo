@@ -257,6 +257,38 @@ pub fn against_example(example: &MockExample, status: u16, content_type: &str, r
     ]
 }
 
+/// A variable two sets don't agree on; None where a set lacks it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VariableDiff {
+    pub key: String,
+    pub left: Option<Kv>,
+    pub right: Option<Kv>,
+}
+
+/// Two environments' variables: the ones only one has or that differ in
+/// value or in being on, left's order first, and how many agree. A key set
+/// twice counts by its first enabled row.
+pub fn variables(left: &[Kv], right: &[Kv]) -> (Vec<VariableDiff>, usize) {
+    fn pick<'a>(set: &'a [Kv], key: &str) -> Option<&'a Kv> {
+        set.iter().find(|kv| kv.key == key && kv.enabled).or_else(|| set.iter().find(|kv| kv.key == key))
+    }
+    let mut keys: Vec<&str> = Vec::new();
+    for kv in left.iter().chain(right) {
+        if !kv.key.trim().is_empty() && !keys.contains(&kv.key.as_str()) {
+            keys.push(&kv.key);
+        }
+    }
+    let (mut out, mut same) = (Vec::new(), 0);
+    for key in keys {
+        let (l, r) = (pick(left, key), pick(right, key));
+        match (l, r) {
+            (Some(a), Some(b)) if a.value == b.value && a.enabled == b.enabled => same += 1,
+            _ => out.push(VariableDiff { key: key.to_owned(), left: l.cloned(), right: r.cloned() }),
+        }
+    }
+    (out, same)
+}
+
 /// A body comparison: by JSON path when both sides parse, else by line.
 fn body(left: &str, right: &str, prefer_json: bool) -> Body {
     let (left, right) = (left.trim(), right.trim());
@@ -358,6 +390,16 @@ mod tests {
 
     fn section<'a>(s: &'a [Section], title: &str) -> &'a Body {
         &s.iter().find(|s| s.title == title).unwrap().body
+    }
+
+    #[test]
+    fn variables_only_one_side_has_or_that_differ() {
+        let left = [kv("host", "a", true), kv("token", "t", true), kv("same", "1", true), kv("off", "x", true)];
+        let right = [kv("host", "b", true), kv("same", "1", true), kv("off", "x", false), kv("region", "eu", true)];
+        let (diffs, same) = variables(&left, &right);
+        let keys: Vec<&str> = diffs.iter().map(|d| d.key.as_str()).collect();
+        assert_eq!((keys, same), (vec!["host", "token", "off", "region"], 1));
+        assert!(diffs[1].right.is_none() && diffs[3].left.is_none());
     }
 
     #[test]
