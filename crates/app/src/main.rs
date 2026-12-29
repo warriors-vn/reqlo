@@ -27,7 +27,8 @@ use reqlo_store::Store;
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
-        Some("run") => std::process::exit(cli::main(&args[1..])),
+        Some("run") => std::process::exit(cli::main(&args[1..], false)),
+        Some("send") => std::process::exit(cli::main(&args[1..], true)),
         Some("--version" | "-V") => {
             println!("reqlo {}", env!("CARGO_PKG_VERSION"));
             return;

@@ -1,20 +1,20 @@
-//! `reqlo run`: the Collection Runner without the window, for a terminal or
-//! CI. It sends each request through the same steps as the Runner and
-//! exits 1 when any fails.
+//! `reqlo run` and `reqlo send`: the Collection Runner, and Send, without
+//! the window, for a terminal, a shell script or CI. Requests go through
+//! the same steps as in the app.
 
 use std::io::{IsTerminal as _, Write as _};
 use std::time::Duration;
 
-use reqlo_core::model::{ApiRequest, AssertionRule, Auth, Environment, OAuth2CachedToken};
+use reqlo_core::model::{ApiRequest, AssertionRule, Auth, Environment, OAuth2CachedToken, Protocol};
 use reqlo_core::template::VarMap;
 use reqlo_core::{Ancestors, check, oauth2, resolve, runner, script};
 use reqlo_store::{Store, WorkspaceData};
 
 use crate::assertion_editor::Received;
-use crate::net::Net;
-use crate::workbench::{Main, post_script_context, pre_script_context, read_token, token_renewal};
+use crate::net::{Net, Response};
+use crate::workbench::{Main, history_entry, post_script_context, pre_script_context, read_token, token_renewal};
 
-const USAGE: &str = "\
+const RUN_USAGE: &str = "\
 Usage: reqlo run <collection> [options]
 
 Runs every request in a collection, or in one of its folders, the way the
@@ -25,6 +25,7 @@ Options:
   -w, --workspace <name>    The collection's workspace (default: the one open last)
   -e, --env <name>          The environment (default: the one selected in the app;
                             \"none\" for none)
+      --var <name=value>    Set a variable over everything else; repeatable
   -d, --data <file>         A CSV or JSON file: one iteration per row, its
                             columns as variables
   -n, --iterations <n>      Run this many times, without a data file
@@ -34,27 +35,60 @@ Options:
       --json <file>         Write a JSON report
   -h, --help                Show this
 
-The run is kept under Past runs in the app. What scripts and extracts set
-is used by the requests after it, but isn't saved to the environment.";
+The run is kept under Past runs in the app, and each send in History. What
+scripts and extracts set is used by the requests after it, but isn't saved
+to the environment.";
+
+const SEND_USAGE: &str = "\
+Usage: reqlo send <request> [options]
+
+Sends one saved request, the way Send does, and writes the response body to
+stdout. Exits 0 when it passes its checks, 1 when it doesn't (or the server
+couldn't be reached), 2 when it can't be sent.
+
+Options:
+  -c, --collection <name>   Look for the request in this collection
+  -w, --workspace <name>    The request's workspace (default: the one open last)
+  -e, --env <name>          The environment (default: the one selected in the app;
+                            \"none\" for none)
+      --var <name=value>    Set a variable over everything else; repeatable
+  -i, --include             Write the status line and headers before the body
+  -o, --output <file>       Write the body to a file instead
+  -h, --help                Show this
+
+The send is kept in History in the app; what its scripts and extracts set
+isn't saved to the environment.";
+
+#[derive(Clone, Copy, PartialEq)]
+enum Command {
+    Run,
+    Send,
+}
 
 #[derive(Default)]
 struct Options {
-    collection: String,
+    /// The collection to run, or the request to send.
+    target: String,
     folder: Option<String>,
+    collection: Option<String>,
     workspace: Option<String>,
     env: Option<String>,
+    vars: Vec<(String, String)>,
     data: Option<String>,
     iterations: Option<usize>,
     delay: u64,
     bail: bool,
     junit: Option<String>,
     json: Option<String>,
+    include: bool,
+    output: Option<String>,
 }
 
-fn parse(args: &[String]) -> Result<Options, String> {
+fn parse(command: Command, args: &[String]) -> Result<Options, String> {
     let mut o = Options::default();
     let mut it = args.iter();
     let mut positional = Vec::new();
+    let run = command == Command::Run;
     while let Some(arg) = it.next() {
         let (flag, inline) = match arg.split_once('=') {
             Some((f, v)) if f.starts_with("--") => (f, Some(v.to_string())),
@@ -63,34 +97,45 @@ fn parse(args: &[String]) -> Result<Options, String> {
         let mut value =
             || inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| format!("{flag} needs a value."));
         match flag {
-            "-f" | "--folder" => o.folder = Some(value()?),
             "-w" | "--workspace" => o.workspace = Some(value()?),
             "-e" | "--env" | "--environment" => o.env = Some(value()?),
-            "-d" | "--data" => o.data = Some(value()?),
-            "-n" | "--iterations" => {
+            "--var" => {
+                let text = value()?;
+                match text.split_once('=') {
+                    Some((k, v)) if !k.trim().is_empty() => o.vars.push((k.trim().to_string(), v.to_string())),
+                    _ => return Err(format!("--var takes name=value, not “{text}”.")),
+                }
+            }
+            "-f" | "--folder" if run => o.folder = Some(value()?),
+            "-d" | "--data" if run => o.data = Some(value()?),
+            "-n" | "--iterations" if run => {
                 let text = value()?;
                 match text.trim().parse::<usize>() {
                     Ok(n) if (1..=runner::MAX_ITERATIONS).contains(&n) => o.iterations = Some(n),
                     _ => return Err(format!("--iterations takes 1 to {}, not “{text}”.", runner::MAX_ITERATIONS)),
                 }
             }
-            "--delay" => {
+            "--delay" if run => {
                 let text = value()?;
                 o.delay =
                     text.trim().parse::<u64>().map_err(|_| format!("--delay takes milliseconds, not “{text}”."))?;
                 o.delay = o.delay.min(runner::MAX_DELAY_MS);
             }
-            "--bail" => o.bail = true,
-            "--junit" => o.junit = Some(value()?),
-            "--json" => o.json = Some(value()?),
+            "--bail" if run => o.bail = true,
+            "--junit" if run => o.junit = Some(value()?),
+            "--json" if run => o.json = Some(value()?),
+            "-c" | "--collection" if !run => o.collection = Some(value()?),
+            "-i" | "--include" if !run => o.include = true,
+            "-o" | "--output" if !run => o.output = Some(value()?),
             f if f.starts_with('-') && f.len() > 1 => return Err(format!("Unknown option {f}.")),
             _ => positional.push(arg.clone()),
         }
     }
+    let what = if run { "collection to run" } else { "request to send" };
     match positional.as_slice() {
-        [one] => o.collection = one.clone(),
-        [] => return Err("Name the collection to run.".into()),
-        [_, extra, ..] => return Err(format!("Unexpected “{extra}”: name one collection.")),
+        [one] => o.target = one.clone(),
+        [] => return Err(format!("Name the {what}.")),
+        [_, extra, ..] => return Err(format!("Unexpected “{extra}”: name one {what}.")),
     }
     if o.data.is_some() && o.iterations.is_some() {
         return Err("Use --data or --iterations, not both.".into());
@@ -98,21 +143,27 @@ fn parse(args: &[String]) -> Result<Options, String> {
     Ok(o)
 }
 
-/// Runs the `reqlo run …` command line, returning the exit code.
-pub fn main(args: &[String]) -> i32 {
+/// Runs `reqlo run …`, or `reqlo send …` when `send`, returning the exit
+/// code.
+pub fn main(args: &[String], send: bool) -> i32 {
     attach_console();
+    let (command, usage) = if send { (Command::Send, SEND_USAGE) } else { (Command::Run, RUN_USAGE) };
     if args.iter().any(|a| a == "-h" || a == "--help") {
-        println!("{USAGE}");
+        println!("{usage}");
         return 0;
     }
-    let options = match parse(args) {
+    let options = match parse(command, args) {
         Ok(o) => o,
         Err(e) => {
-            eprintln!("reqlo: {e}\n\n{USAGE}");
+            eprintln!("reqlo: {e}\n\n{usage}");
             return 2;
         }
     };
-    match run(options) {
+    let outcome = match command {
+        Command::Run => run(options),
+        Command::Send => send_one(options),
+    };
+    match outcome {
         Ok(true) => 0,
         Ok(false) => 1,
         Err(e) => {
@@ -151,41 +202,61 @@ struct Session {
     store: Store,
     data: WorkspaceData,
     env: Option<Environment>,
+    /// `--var` values, over everything else.
+    overrides: Vec<(String, String)>,
     net: Net,
 }
 
-fn run(options: Options) -> Result<bool, String> {
-    let path = Store::default_path();
-    let store = Store::open(&path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
-    let workspaces = store.workspaces().map_err(|e| e.to_string())?;
-    let workspace = match &options.workspace {
-        Some(w) => find(&workspaces, w, "workspace", |w| &w.id, |w| &w.name)?.clone(),
-        None => {
-            let last = store.setting("activeWorkspace").ok().flatten();
-            workspaces
-                .iter()
-                .find(|w| Some(&w.id) == last.as_ref())
-                .or(workspaces.first())
-                .cloned()
-                .ok_or("There's no workspace yet: open the app to make one.")?
+impl Session {
+    /// The workspace and environment the options name, and a client set up
+    /// with the saved proxy, certificates and cookies.
+    fn open(options: &Options) -> Result<Self, String> {
+        let path = Store::default_path();
+        let store = Store::open(&path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
+        let workspaces = store.workspaces().map_err(|e| e.to_string())?;
+        let workspace = match &options.workspace {
+            Some(w) => find(&workspaces, w, "workspace", |w| &w.id, |w| &w.name)?.clone(),
+            None => {
+                let last = store.setting("activeWorkspace").ok().flatten();
+                workspaces
+                    .iter()
+                    .find(|w| Some(&w.id) == last.as_ref())
+                    .or(workspaces.first())
+                    .cloned()
+                    .ok_or("There's no workspace yet: open the app to make one.")?
+            }
+        };
+        let data = store.load(workspace).map_err(|e| e.to_string())?;
+        let env = match options.env.as_deref() {
+            Some(e) if e.eq_ignore_ascii_case("none") => None,
+            Some(e) => Some(find(&data.environments, e, "environment", |x| &x.id, |x| &x.name)?.clone()),
+            None => {
+                let saved = store.setting(&format!("activeEnvironment:{}", data.workspace.id)).ok().flatten();
+                data.environments.iter().find(|e| Some(&e.id) == saved.as_ref()).cloned()
+            }
+        };
+        let mut net = Net::new();
+        if let Err(e) = net.set_proxy(crate::workbench::proxy::saved(&store)) {
+            eprintln!("reqlo: the saved proxy can't be used, so the system's is: {e}");
         }
-    };
-    let data = store.load(workspace).map_err(|e| e.to_string())?;
-    let collection = find(&data.collections, &options.collection, "collection", |c| &c.id, |c| &c.name)?.clone();
+        if let Err(e) = net.set_certs(crate::workbench::certs::saved(&store)) {
+            eprintln!("reqlo: the saved client certificates can't be used: {e}");
+        }
+        net.cookies.load(&data.workspace.id, crate::workbench::cookies::saved(&store, &data.workspace.id));
+        Ok(Session { store, data, env, overrides: options.vars.clone(), net })
+    }
+}
+
+fn run(options: Options) -> Result<bool, String> {
+    let mut session = Session::open(&options)?;
+    let data = &session.data;
+    let collection = find(&data.collections, &options.target, "collection", |c| &c.id, |c| &c.name)?.clone();
     let folder = match &options.folder {
         Some(f) => {
             let folders: Vec<_> = data.folders.iter().filter(|x| x.collection_id == collection.id).cloned().collect();
             Some(find(&folders, f, "folder", |x| &x.id, |x| &x.name)?.clone())
         }
         None => None,
-    };
-    let env = match options.env.as_deref() {
-        Some(e) if e.eq_ignore_ascii_case("none") => None,
-        Some(e) => Some(find(&data.environments, e, "environment", |x| &x.id, |x| &x.name)?.clone()),
-        None => {
-            let saved = store.setting(&format!("activeEnvironment:{}", data.workspace.id)).ok().flatten();
-            data.environments.iter().find(|e| Some(&e.id) == saved.as_ref()).cloned()
-        }
     };
     let passes: Vec<(Option<usize>, runner::Iteration)> = match (&options.data, options.iterations) {
         (Some(file), _) => {
@@ -196,15 +267,6 @@ fn run(options: Options) -> Result<bool, String> {
         (None, Some(n)) if n > 1 => (1..=n).map(|ix| (Some(ix), Vec::new())).collect(),
         _ => vec![(None, Vec::new())],
     };
-
-    let mut net = Net::new();
-    if let Err(e) = net.set_proxy(crate::workbench::proxy::saved(&store)) {
-        eprintln!("reqlo: the saved proxy can't be used, so the system's is: {e}");
-    }
-    if let Err(e) = net.set_certs(crate::workbench::certs::saved(&store)) {
-        eprintln!("reqlo: the saved client certificates can't be used: {e}");
-    }
-    net.cookies.load(&data.workspace.id, crate::workbench::cookies::saved(&store, &data.workspace.id));
 
     let (requests, skipped) = runner::requests_in_order(
         &collection.id,
@@ -223,13 +285,12 @@ fn run(options: Options) -> Result<bool, String> {
     let iterations = if passes[0].0.is_some() { passes.len() } else { 0 };
 
     let paint = Paint(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
-    let env_name = env.as_ref().map_or("no environment".to_string(), |e| format!("“{}”", e.name));
+    let env_name = session.env.as_ref().map_or("no environment".to_string(), |e| format!("“{}”", e.name));
     println!("{} · {env_name}", paint.bold(&label));
     if skipped > 0 {
         println!("{}", paint.dim(&format!("{skipped} WebSocket request(s) left out")));
     }
 
-    let mut session = Session { store, data, env, net };
     let mut rows: Vec<runner::RecordRow> = Vec::new();
     for (iteration, _) in &passes {
         for r in &requests {
@@ -254,8 +315,10 @@ fn run(options: Options) -> Result<bool, String> {
             if ix > 0 && options.delay > 0 {
                 std::thread::sleep(Duration::from_millis(options.delay));
             }
-            let (result, rules) =
-                session.run_one(&r.id, &pass).unwrap_or_else(|e| (runner::Result::failed(e), Vec::new()));
+            let (result, rules) = match session.run_one(&r.id, &pass) {
+                Ok((result, rules, _)) => (result, rules),
+                Err(e) => (runner::Result::failed(e), Vec::new()),
+            };
             let passed = result.passed(&rules);
             print_row(&paint, &rows[ix], &result, passed);
             rows[ix].result = Some(result);
@@ -332,6 +395,56 @@ fn run(options: Options) -> Result<bool, String> {
     Ok(failed == 0 && not_run == 0)
 }
 
+fn send_one(options: Options) -> Result<bool, String> {
+    let mut session = Session::open(&options)?;
+    let data = &session.data;
+    let candidates: Vec<&ApiRequest> = match &options.collection {
+        Some(c) => {
+            let collection = find(&data.collections, c, "collection", |x| &x.id, |x| &x.name)?;
+            data.requests.iter().filter(|r| r.collection_id.as_ref() == Some(&collection.id)).collect()
+        }
+        None => data.requests.iter().collect(),
+    };
+    let request = find(&candidates, &options.target, "request", |r| &r.id, |r| &r.name)?;
+    if request.protocol == Protocol::Websocket {
+        return Err(format!("“{}” is a WebSocket request: open it in the app.", request.name));
+    }
+    let id = request.id.clone();
+    let (result, rules, response) = session.run_one(&id, &(1, Vec::new()))?;
+    let passed = result.passed(&rules);
+
+    let mut out: Vec<u8> = Vec::new();
+    if options.include && response.error.is_none() {
+        out.extend(format!("HTTP {} {}", response.status, response.status_text).trim_end().as_bytes());
+        out.push(b'\n');
+        for (k, v) in &response.headers {
+            out.extend(format!("{k}: {v}\n").as_bytes());
+        }
+        out.push(b'\n');
+    }
+    if let Some(file) = &options.output {
+        std::fs::write(file, &response.body).map_err(|e| format!("can't write {file}: {e}"))?;
+    } else {
+        out.extend(&response.body);
+    }
+    let mut stdout = std::io::stdout().lock();
+    stdout.write_all(&out).and_then(|_| stdout.flush()).map_err(|e| e.to_string())?;
+    drop(stdout);
+
+    // What happened goes to stderr, beside the body.
+    let paint = Paint(std::io::stderr().is_terminal() && std::env::var_os("NO_COLOR").is_none());
+    if response.truncated {
+        eprintln!("{}", paint.dim(&format!("Only the first {} MB of the body was kept.", crate::net::MAX_BODY >> 20)));
+    }
+    if !passed {
+        eprintln!("{}", paint.red(&runner::failure(&result)));
+    }
+    if let Some(note) = &result.note {
+        eprintln!("{}", paint.dim(note));
+    }
+    Ok(passed)
+}
+
 fn method_of(r: &ApiRequest) -> String {
     match r.protocol {
         reqlo_core::model::Protocol::Websocket => "WS".into(),
@@ -401,6 +514,7 @@ impl Session {
         let mut vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.env.as_ref());
         vars.insert(reqlo_core::template::ITERATION.to_string(), pass.to_string());
         vars.extend(values.iter().cloned());
+        vars.extend(self.overrides.iter().cloned());
         Ok((request, ancestors, vars))
     }
 
@@ -445,7 +559,7 @@ impl Session {
         &mut self,
         id: &str,
         pass: &(usize, runner::Iteration),
-    ) -> Result<(runner::Result, Vec<AssertionRule>), String> {
+    ) -> Result<(runner::Result, Vec<AssertionRule>, Response), String> {
         // An expired OAuth token first.
         let (request, ancestors, vars) = self.context(id, pass)?;
         if !request.mock.enabled
@@ -496,6 +610,11 @@ impl Session {
             false => self.net.send(prepared.clone()),
         };
         let response = self.net.wait(response).ok_or("The request was cancelled.")?;
+        let env = self.env.as_ref().map(|e| (e.id.clone(), e.name.clone()));
+        let entry = history_entry(&request, &prepared, &response, &self.data.workspace.id, env);
+        if let Err(e) = self.store.add_history(&entry) {
+            eprintln!("reqlo: history not saved: {e}");
+        }
 
         // Extracts and checks.
         if check::active_extracts(&request.extracts).next().is_some() {
@@ -535,7 +654,7 @@ impl Session {
                 if unkept.len() == 1 { "wasn't" } else { "weren't" }
             ));
         }
-        Ok((result, request.assertions.clone()))
+        Ok((result, request.assertions.clone(), response))
     }
 }
 
@@ -566,9 +685,12 @@ mod tests {
 
     #[test]
     fn options_are_read() {
-        let o =
-            parse(&args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --junit out.xml")).unwrap();
-        assert_eq!(o.collection, "Shop");
+        let o = parse(
+            Command::Run,
+            &args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --junit out.xml"),
+        )
+        .unwrap();
+        assert_eq!(o.target, "Shop");
         assert_eq!(o.folder.as_deref(), Some("Orders"));
         assert_eq!(o.env.as_deref(), Some("Staging"));
         assert_eq!(o.iterations, Some(3));
@@ -579,12 +701,25 @@ mod tests {
 
     #[test]
     fn bad_options_are_refused() {
-        assert!(parse(&args("")).is_err());
-        assert!(parse(&args("A B")).is_err());
-        assert!(parse(&args("A --iterations 0")).is_err());
-        assert!(parse(&args("A --env")).is_err());
-        assert!(parse(&args("A --what")).is_err());
-        assert!(parse(&args("A -n 2 -d rows.csv")).is_err());
+        assert!(parse(Command::Run, &args("")).is_err());
+        assert!(parse(Command::Run, &args("A B")).is_err());
+        assert!(parse(Command::Run, &args("A --iterations 0")).is_err());
+        assert!(parse(Command::Run, &args("A --env")).is_err());
+        assert!(parse(Command::Run, &args("A --what")).is_err());
+        assert!(parse(Command::Run, &args("A -n 2 -d rows.csv")).is_err());
+    }
+
+    #[test]
+    fn send_takes_its_own_options() {
+        let o = parse(Command::Send, &args("Login -c Shop -i -o out.json --var token=a=b")).unwrap();
+        assert_eq!(o.target, "Login");
+        assert_eq!(o.collection.as_deref(), Some("Shop"));
+        assert!(o.include);
+        assert_eq!(o.output.as_deref(), Some("out.json"));
+        assert_eq!(o.vars, [("token".to_string(), "a=b".to_string())]);
+        assert!(parse(Command::Send, &args("Login --bail")).is_err());
+        assert!(parse(Command::Run, &args("Shop -i")).is_err());
+        assert!(parse(Command::Run, &args("Shop --var =x")).is_err());
     }
 
     #[test]

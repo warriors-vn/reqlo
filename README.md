@@ -68,7 +68,15 @@ Data is stored in `reqlo/reqlo.db` under your data directory (`~/.local/share` o
 reqlo run "Shop API" --env Staging --data orders.csv --junit results.xml
 ```
 
-It prints each request's result and exits 0 when all pass, 1 when any fails, and 2 when it can't run. `--folder` runs one folder, `--iterations` repeats the run, `--bail` stops at the first failure, and `--json` writes a JSON report. Run `reqlo run --help` for every option.
+It prints each request's result and exits 0 when all pass, 1 when any fails, and 2 when it can't run. `--folder` runs one folder, `--iterations` repeats the run, `--bail` stops at the first failure, and `--json` writes a JSON report. `--var name=value` sets a variable over the environment's. Run `reqlo run --help` for every option.
+
+`reqlo send` sends one saved request and writes the response body to stdout, so it pipes into other tools:
+
+```sh
+reqlo send "Get user" --env Staging --var id=42 | jq .name
+```
+
+`-i` adds the status line and headers, and `-o` writes the body to a file. It exits 1 when the request fails its checks or the server can't be reached. Sends and runs from the command line show up in the app's History and Past runs.
 
 Building from source
 --------------------

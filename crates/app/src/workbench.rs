@@ -2705,7 +2705,7 @@ fn slug(name: &str) -> String {
     if s.is_empty() { "workspace".into() } else { s }
 }
 
-fn history_entry(
+pub(crate) fn history_entry(
     request: &ApiRequest,
     prepared: &reqlo_core::Prepared,
     response: &Response,
