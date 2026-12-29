@@ -51,6 +51,115 @@ pub fn parse_delay(text: &str) -> u64 {
         .map_or(0, |n| (n.round() as u64).min(MAX_DELAY_MS))
 }
 
+/// The most iterations a data file may hold.
+pub const MAX_ITERATIONS: usize = 10_000;
+
+/// One iteration's values: a data file's row, as variables.
+pub type Iteration = Vec<(String, String)>;
+
+/// A data file's rows, each an iteration of the run whose values fill in
+/// `{{variables}}`. JSON is an array of objects; anything else is read as
+/// CSV with a header row naming the variables.
+pub fn parse_data(file_name: &str, text: &str) -> std::result::Result<Vec<Iteration>, String> {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let json = file_name.to_ascii_lowercase().ends_with(".json") || text.trim_start().starts_with('[');
+    let rows = if json { json_rows(text)? } else { csv_rows(text)? };
+    if rows.is_empty() {
+        return Err("The data file has no rows.".into());
+    }
+    if rows.len() > MAX_ITERATIONS {
+        return Err(format!("The data file has {} rows; a run takes at most {MAX_ITERATIONS}.", rows.len()));
+    }
+    Ok(rows)
+}
+
+fn json_rows(text: &str) -> std::result::Result<Vec<Iteration>, String> {
+    let value: serde_json::Value =
+        serde_json::from_str(text).map_err(|e| format!("The data file isn't valid JSON: {e}"))?;
+    let serde_json::Value::Array(items) = value else {
+        return Err("A JSON data file holds an array of objects, one per iteration.".into());
+    };
+    items
+        .into_iter()
+        .enumerate()
+        .map(|(ix, item)| match item {
+            serde_json::Value::Object(map) => Ok(map
+                .into_iter()
+                .map(|(k, v)| {
+                    let v = match v {
+                        serde_json::Value::String(s) => s,
+                        serde_json::Value::Null => String::new(),
+                        other => other.to_string(),
+                    };
+                    (k, v)
+                })
+                .collect()),
+            _ => Err(format!("Item {} of the data file isn't an object.", ix + 1)),
+        })
+        .collect()
+}
+
+fn csv_rows(text: &str) -> std::result::Result<Vec<Iteration>, String> {
+    let mut records = csv_records(text)?.into_iter();
+    let Some(header) = records.next() else { return Ok(Vec::new()) };
+    let header: Vec<String> = header.into_iter().map(|h| h.trim().to_string()).collect();
+    if header.iter().all(String::is_empty) {
+        return Err("The CSV file's first row names no variables.".into());
+    }
+    Ok(records
+        .filter(|r| !(r.len() == 1 && r[0].is_empty()))
+        .map(|record| {
+            header
+                .iter()
+                .zip(record.into_iter().chain(std::iter::repeat(String::new())))
+                .filter(|(k, _)| !k.is_empty())
+                .map(|(k, v)| (k.clone(), v))
+                .collect()
+        })
+        .collect())
+}
+
+/// RFC 4180 records: commas between fields, quotes around a field that
+/// holds commas, quotes or line breaks, and a doubled quote for a quote.
+fn csv_records(text: &str) -> std::result::Result<Vec<Vec<String>>, String> {
+    let mut records = Vec::new();
+    let mut record = Vec::new();
+    let mut field = String::new();
+    let mut quoted = false;
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if quoted {
+            match c {
+                '"' if chars.peek() == Some(&'"') => {
+                    chars.next();
+                    field.push('"');
+                }
+                '"' => quoted = false,
+                _ => field.push(c),
+            }
+            continue;
+        }
+        match c {
+            '"' if field.is_empty() => quoted = true,
+            ',' => record.push(std::mem::take(&mut field)),
+            '\r' if chars.peek() == Some(&'\n') => {}
+            '\n' | '\r' => {
+                record.push(std::mem::take(&mut field));
+                records.push(std::mem::take(&mut record));
+            }
+            _ => field.push(c),
+        }
+    }
+    if quoted {
+        return Err("The CSV file ends inside a quoted field.".into());
+    }
+    if !field.is_empty() || !record.is_empty() {
+        record.push(field);
+        records.push(record);
+    }
+    Ok(records)
+}
+
 /// What one request in a run came to.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Result {
@@ -150,6 +259,36 @@ mod tests {
         assert_eq!(skipped, 1);
         let (sub, _) = requests_in_order("c", Some("b"), &requests, &folders);
         assert_eq!(sub.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), ["inner"]);
+    }
+
+    fn pairs(row: &Iteration) -> Vec<(&str, &str)> {
+        row.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect()
+    }
+
+    #[test]
+    fn csv_rows_become_iterations() {
+        let text = "\u{feff}user, note\r\nann,\"hi, \"\"there\"\"\"\r\nbob\r\n\n\"multi\nline\",x\n";
+        let rows = parse_data("users.csv", text).unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(pairs(&rows[0]), [("user", "ann"), ("note", "hi, \"there\"")]);
+        assert_eq!(pairs(&rows[1]), [("user", "bob"), ("note", "")]);
+        assert_eq!(pairs(&rows[2]), [("user", "multi\nline"), ("note", "x")]);
+    }
+
+    #[test]
+    fn json_rows_become_iterations() {
+        let rows = parse_data("d.json", r#"[{"id": 7, "name": "ann", "on": true, "gone": null}, {"id": 8}]"#).unwrap();
+        assert_eq!(pairs(&rows[0]), [("id", "7"), ("name", "ann"), ("on", "true"), ("gone", "")]);
+        assert_eq!(pairs(&rows[1]), [("id", "8")]);
+    }
+
+    #[test]
+    fn bad_data_files_say_why() {
+        assert!(parse_data("d.json", "{}").unwrap_err().contains("array of objects"));
+        assert!(parse_data("d.json", "[1]").unwrap_err().contains("Item 1"));
+        assert!(parse_data("d.csv", "a,b\n").unwrap_err().contains("no rows"));
+        assert!(parse_data("d.csv", "a\n\"open").unwrap_err().contains("quoted"));
+        assert!(parse_data("d.csv", "").unwrap_err().contains("no rows"));
     }
 
     #[test]

@@ -88,14 +88,29 @@ impl Workbench {
 
         let (requests, skipped) =
             runner::requests_in_order(&collection, folder.as_deref(), &self.data.requests, &self.data.folders);
-        let rows: Vec<Row> = requests
-            .iter()
-            .map(|r| {
+        // Without a data file, one pass with no extra variables.
+        let data = self.runner.read(cx).iterations();
+        let iterations = data.as_ref().map_or(0, Vec::len);
+        let passes: Vec<(Option<usize>, runner::Iteration)> = match data {
+            Some(rows) => rows.into_iter().enumerate().map(|(ix, row)| (Some(ix + 1), row)).collect(),
+            None => vec![(None, Vec::new())],
+        };
+        let mut rows: Vec<Row> = Vec::new();
+        let mut steps: Vec<(String, std::rc::Rc<runner::Iteration>)> = Vec::new();
+        for (iteration, values) in passes {
+            let values = std::rc::Rc::new(values);
+            for r in &requests {
                 let (label, color) = request_badge(r, cx);
-                Row { id: r.id.clone(), name: r.name.clone(), badge: (label.into(), color), state: RowState::Pending }
-            })
-            .collect();
-        let ids: Vec<String> = rows.iter().map(|r| r.id.clone()).collect();
+                rows.push(Row {
+                    id: r.id.clone(),
+                    iteration,
+                    name: r.name.clone(),
+                    badge: (label.into(), color),
+                    state: RowState::Pending,
+                });
+                steps.push((r.id.clone(), values.clone()));
+            }
+        }
         let (delay, stop_on_failure) = self.runner.read(cx).options(cx);
         let _ = self.store.set_setting(OPTIONS_SETTING, Some(&format!("{delay},{stop_on_failure}")));
 
@@ -103,12 +118,12 @@ impl Workbench {
         let generation = self.run_generation;
         self.run = Some(Run { target: target.clone(), generation });
         self.last_run_target = Some(target);
-        self.runner.update(cx, |r, cx| r.start(kind, label, rows, skipped, cx));
+        self.runner.update(cx, |r, cx| r.start(kind, label, rows, skipped, iterations, cx));
         self.open(Main::Runner, window, cx);
 
         cx.spawn_in(window, async move |this, cx| {
             let mut stopped = None;
-            for (ix, id) in ids.iter().enumerate() {
+            for (ix, (id, values)) in steps.iter().enumerate() {
                 if ix > 0 && delay > 0 {
                     cx.background_executor().timer(Duration::from_millis(delay)).await;
                 }
@@ -124,7 +139,7 @@ impl Workbench {
                 if !live {
                     return;
                 }
-                let (result, rules) = match run_one(&this, generation, id, cx).await {
+                let (result, rules) = match run_one(&this, generation, id, values, cx).await {
                     Ok((result, rules)) => (result, rules),
                     Err(Halt::Failed(result)) => (*result, Vec::new()),
                     Err(Halt::Stopped) => return,
@@ -142,7 +157,7 @@ impl Workbench {
                 if !carry_on {
                     return;
                 }
-                if stop_on_failure && !passed && ix + 1 < ids.len() {
+                if stop_on_failure && !passed && ix + 1 < steps.len() {
                     stopped = Some("Stopped at the first failure.".to_string());
                     break;
                 }
@@ -172,14 +187,20 @@ impl Workbench {
         cx.notify();
     }
 
-    /// The request as it stands, with what it inherits.
-    fn run_context(&self, id: &str) -> Result<(ApiRequest, Ancestors, reqlo_core::template::VarMap), String> {
+    /// The request as it stands, with what it inherits and the data file's
+    /// values for this iteration, which win over the environment's.
+    fn run_context(
+        &self,
+        id: &str,
+        values: &runner::Iteration,
+    ) -> Result<(ApiRequest, Ancestors, reqlo_core::template::VarMap), String> {
         let request = self.request(id).cloned().ok_or("This request was deleted.")?;
         if request.url.trim().is_empty() && !request.mock.enabled {
             return Err("The request has no URL.".into());
         }
         let ancestors = self.ancestors_of(&request);
-        let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        let mut vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        vars.extend(values.iter().cloned());
         Ok((request, ancestors, vars))
     }
 }
@@ -190,6 +211,7 @@ async fn run_one(
     this: &WeakEntity<Workbench>,
     generation: u64,
     id: &str,
+    values: &runner::Iteration,
     cx: &mut AsyncWindowContext,
 ) -> Result<(runner::Result, Vec<reqlo_core::model::AssertionRule>), Halt> {
     // Each step runs on the workbench, and finds the run stopped, or the
@@ -210,7 +232,7 @@ async fn run_one(
 
     // An expired OAuth token first.
     let renewal = step!(|this: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| {
-        let (request, ancestors, vars) = this.run_context(id)?;
+        let (request, ancestors, vars) = this.run_context(id, values)?;
         if request.mock.enabled {
             return Ok(None);
         }
@@ -233,7 +255,7 @@ async fn run_one(
     // The pre-request script.
     let (request, ancestors, mut vars, pre) =
         step!(|this: &mut Workbench, _: &mut Window, _: &mut Context<Workbench>| {
-            let (request, ancestors, vars) = this.run_context(id)?;
+            let (request, ancestors, vars) = this.run_context(id, values)?;
             let script = &request.pre_request_script;
             let pre = if script.enabled && !script.source.trim().is_empty() {
                 Some((script.source.clone(), pre_script_context(&request, &ancestors, &vars)?))

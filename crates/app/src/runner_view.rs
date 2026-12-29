@@ -29,6 +29,8 @@ pub enum RowState {
 
 pub struct Row {
     pub id: String,
+    /// The data file's row this send used, counted from 1.
+    pub iteration: Option<usize>,
     pub name: String,
     pub badge: (SharedString, Hsla),
     pub state: RowState,
@@ -46,6 +48,11 @@ pub struct RunnerView {
     stopped: Option<String>,
     delay: Entity<InputState>,
     stop_on_failure: bool,
+    /// A data file's name and rows: the run goes through its requests once per row.
+    data: Option<(String, Vec<runner::Iteration>)>,
+    data_error: Option<String>,
+    /// Iterations in the run going on or last run; 0 without a data file.
+    iterations: usize,
 }
 
 impl EventEmitter<RunnerEvent> for RunnerView {}
@@ -62,7 +69,40 @@ impl RunnerView {
             stopped: None,
             delay: cx.new(|cx| InputState::new(window, cx).placeholder("0")),
             stop_on_failure: false,
+            data: None,
+            data_error: None,
+            iterations: 0,
         }
+    }
+
+    /// The data file's rows, when one is chosen.
+    pub fn iterations(&self) -> Option<Vec<runner::Iteration>> {
+        self.data.as_ref().map(|(_, rows)| rows.clone())
+    }
+
+    fn pick_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = crate::files::pick(false, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(path) = picked.await.and_then(|p| p.into_iter().next()) else { return };
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let read = cx
+                .background_spawn(async move {
+                    let text = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+                    runner::parse_data(&name, &text).map(|rows| (name, rows))
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match read {
+                    Ok(data) => {
+                        this.data = Some(data);
+                        this.data_error = None;
+                    }
+                    Err(e) => this.data_error = Some(e),
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub fn has_run(&self) -> bool {
@@ -82,8 +122,17 @@ impl RunnerView {
         cx.notify();
     }
 
-    pub fn start(&mut self, kind: &'static str, label: String, rows: Vec<Row>, skipped: usize, cx: &mut Context<Self>) {
+    pub fn start(
+        &mut self,
+        kind: &'static str,
+        label: String,
+        rows: Vec<Row>,
+        skipped: usize,
+        iterations: usize,
+        cx: &mut Context<Self>,
+    ) {
         self.kind = kind;
+        self.iterations = iterations;
         self.label = label;
         self.rows = rows;
         self.list.reset(self.rows.len());
@@ -160,6 +209,9 @@ impl RunnerView {
                 h_flex()
                     .gap_2()
                     .child(icon.small().text_color(color))
+                    .when_some(row.iteration, |el, n| {
+                        el.child(div().w(px(32.)).flex_none().text_xs().text_color(muted).child(format!("#{n}")))
+                    })
                     .child(
                         div()
                             .w(px(44.))
@@ -181,6 +233,51 @@ impl RunnerView {
     }
 }
 
+impl RunnerView {
+    /// The data file: none, or its name and rows, with a way to change it.
+    fn render_data(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let muted = cx.theme().muted_foreground;
+        let danger = cx.theme().danger;
+        let label = match &self.data {
+            Some((name, rows)) => {
+                format!("{name} · {} iteration{}", rows.len(), if rows.len() == 1 { "" } else { "s" })
+            }
+            None => "Choose a CSV or JSON file…".to_string(),
+        };
+        h_flex()
+            .gap_2()
+            .text_sm()
+            .child("Data")
+            .child(
+                Button::new("run-data")
+                    .small()
+                    .outline()
+                    .icon(IconName::File)
+                    .label(label)
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_data(window, cx))),
+            )
+            .when(self.data.is_some(), |el| {
+                el.child(
+                    Button::new("run-data-clear")
+                        .small()
+                        .ghost()
+                        .icon(IconName::Close)
+                        .tooltip("Run without the data file")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.data = None;
+                            cx.notify();
+                        })),
+                )
+            })
+            .child(div().text_color(muted).child(if self.data.is_some() {
+                "each row runs every request, its columns as variables"
+            } else {
+                "optional: one run per row, its columns as variables"
+            }))
+            .when_some(self.data_error.clone(), |el, e| el.child(div().text_color(danger).truncate().child(e)))
+    }
+}
+
 impl Render for RunnerView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
@@ -197,9 +294,18 @@ impl Render for RunnerView {
         let passed = done.iter().filter(|p| **p).count();
         let failed = done.len() - passed;
         let total = self.rows.len();
-        let mut count = match total {
-            1 => "1 request".to_string(),
-            n => format!("{n} requests"),
+        let mut count = if let Some(each) = total.checked_div(self.iterations) {
+            format!(
+                "{each} request{} × {} iteration{}",
+                if each == 1 { "" } else { "s" },
+                self.iterations,
+                if self.iterations == 1 { "" } else { "s" }
+            )
+        } else {
+            match total {
+                1 => "1 request".to_string(),
+                n => format!("{n} requests"),
+            }
         };
         if self.skipped > 0 {
             count.push_str(&format!(
@@ -280,6 +386,7 @@ impl Render for RunnerView {
                                     })),
                             ),
                     )
+                    .child(self.render_data(cx))
                     .child(
                         h_flex()
                             .gap_3()
