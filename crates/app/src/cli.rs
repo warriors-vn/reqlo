@@ -212,7 +212,7 @@ impl Session {
     /// with the saved proxy, certificates and cookies.
     fn open(options: &Options) -> Result<Self, String> {
         let path = Store::default_path();
-        let store = Store::open(&path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
+        let store = Store::open_sealed(&path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
         let workspaces = store.workspaces().map_err(|e| e.to_string())?;
         let workspace = match &options.workspace {
             Some(w) => find(&workspaces, w, "workspace", |w| &w.id, |w| &w.name)?.clone(),

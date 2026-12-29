@@ -34,6 +34,13 @@ settings:
   client_certificates: Client certificates
   platform: Platform
   storage: Storage
+  secrets: Secrets
+  secrets_keyring: Encrypted, key in the system keyring
+  secrets_memory: Encrypted, key kept for this session only
+  secrets_plain: "In the database as plain text: %{why}"
+  secrets_lost:
+    one: "1 secret couldn't be decrypted: its key is gone from the system keyring. Enter it again."
+    other: "%{n} secrets couldn't be decrypted: their key is gone from the system keyring. Enter them again."
   os_modifier: OS modifier
   backup: Backup and restore
   export_backup: Export workspace backup

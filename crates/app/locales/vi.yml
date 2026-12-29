@@ -33,6 +33,13 @@ settings:
   client_certificates: Chứng chỉ client
   platform: Hệ thống
   storage: Nơi lưu dữ liệu
+  secrets: Secret
+  secrets_keyring: Đã mã hoá, khoá nằm trong keyring của hệ thống
+  secrets_memory: Đã mã hoá, khoá chỉ giữ trong phiên này
+  secrets_plain: "Lưu dạng văn bản thường trong database: %{why}"
+  secrets_lost:
+    one: "Không giải mã được 1 secret vì khoá không còn trong keyring của hệ thống. Hãy nhập lại."
+    other: "Không giải mã được %{n} secret vì khoá không còn trong keyring của hệ thống. Hãy nhập lại."
   os_modifier: Phím bổ trợ
   backup: Sao lưu và khôi phục
   export_backup: Xuất bản sao lưu workspace

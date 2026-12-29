@@ -41,7 +41,7 @@ fn main() {
         _ => {}
     }
     let path = Store::default_path();
-    let store = match Store::open(&path) {
+    let store = match Store::open_sealed(&path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("reqlo: can't open {}: {e}", path.display());

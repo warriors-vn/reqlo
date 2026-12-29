@@ -12,8 +12,13 @@ use reqlo_core::runner::{RECORD_LIMIT, Record};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 pub use rusqlite::Error as DbError;
+pub use vault::Status as SecretStorage;
+
+mod vault;
+use vault::Vault;
 
 #[derive(Debug)]
 pub enum StoreError {
@@ -105,6 +110,7 @@ pub struct WorkspaceData {
 
 pub struct Store {
     conn: Connection,
+    vault: Vault,
 }
 
 /// History kept per workspace; older entries are dropped as new ones land.
@@ -122,6 +128,89 @@ impl Store {
             std::fs::create_dir_all(dir).map_err(StoreError::Io)?;
         }
         Self::init(Connection::open(path)?)
+    }
+
+    /// Opens the database with its secrets encrypted, the key in the OS
+    /// keyring. `REQLO_KEYRING=off` keeps them in the clear and
+    /// `REQLO_KEYRING=memory` uses a key that dies with the process; a
+    /// driven (headless) app never touches the real keyring.
+    pub fn open_sealed(path: &Path) -> Result<Self> {
+        let store = Self::open(path)?;
+        let choice = std::env::var("REQLO_KEYRING").unwrap_or_default();
+        let vault = match choice.as_str() {
+            "off" => Vault::plain("REQLO_KEYRING is off"),
+            "memory" => Vault::memory(),
+            _ if std::env::var_os("GPUI_KIT_DRIVER").is_some() => Vault::plain("a driven app leaves the keyring alone"),
+            _ => {
+                let id = match store.setting("vaultId")? {
+                    Some(id) => id,
+                    None => {
+                        let id = new_id();
+                        store.set_setting("vaultId", Some(&id))?;
+                        id
+                    }
+                };
+                Vault::keyring(&format!("database-key:{id}"))
+            }
+        };
+        store.with_vault(vault)
+    }
+
+    /// Uses `vault` from now on, and encrypts what's stored in the clear.
+    fn with_vault(mut self, vault: Vault) -> Result<Self> {
+        self.vault = vault;
+        if !self.vault.encrypts() {
+            self.set_setting("vaultSealed", None)?;
+            return Ok(self);
+        }
+        if self.setting("vaultSealed")?.is_none() {
+            let tx = self.conn.unchecked_transaction()?;
+            let rows: Vec<(String, String, String)> = {
+                let mut stmt = self.conn.prepare("SELECT kind, id, body FROM docs")?;
+                stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?.collect::<rusqlite::Result<_>>()?
+            };
+            for (kind, id, body) in rows {
+                let Ok(mut doc) = serde_json::from_str::<Value>(&body) else { continue };
+                self.vault.seal_doc(&mut doc);
+                let sealed = doc.to_string();
+                if sealed != body {
+                    self.conn
+                        .execute("UPDATE docs SET body = ?3 WHERE kind = ?1 AND id = ?2", params![kind, id, sealed])?;
+                }
+            }
+            tx.commit()?;
+            self.set_setting("vaultSealed", Some("1"))?;
+        }
+        Ok(self)
+    }
+
+    /// Where secrets are kept.
+    pub fn secret_storage(&self) -> &SecretStorage {
+        &self.vault.status
+    }
+
+    /// Encrypted values read so far that couldn't be opened: the key that
+    /// sealed them is gone from the keyring.
+    pub fn unreadable_secrets(&self) -> usize {
+        self.vault.unreadable.get()
+    }
+
+    fn decode<T: DeserializeOwned>(&self, body: &str) -> serde_json::Result<T> {
+        if !vault::has_sealed(body) {
+            return serde_json::from_str(body);
+        }
+        let mut doc: Value = serde_json::from_str(body)?;
+        self.vault.open_doc(&mut doc);
+        serde_json::from_value(doc)
+    }
+
+    fn encode<T: Serialize>(&self, doc: &T) -> serde_json::Result<String> {
+        if !self.vault.encrypts() {
+            return serde_json::to_string(doc);
+        }
+        let mut doc = serde_json::to_value(doc)?;
+        self.vault.seal_doc(&mut doc);
+        Ok(doc.to_string())
     }
 
     pub fn open_in_memory() -> Result<Self> {
@@ -143,14 +232,14 @@ impl Store {
              CREATE INDEX IF NOT EXISTS docs_by_workspace ON docs (kind, workspace_id, sort);
              CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
         )?;
-        Ok(Self { conn })
+        Ok(Self { conn, vault: Vault::plain("not set up") })
     }
 
     pub fn put<T: Doc>(&self, doc: &T) -> Result<()> {
         self.conn.execute(
             "INSERT INTO docs (kind, id, workspace_id, sort, body) VALUES (?1, ?2, ?3, ?4, ?5)
              ON CONFLICT (kind, id) DO UPDATE SET workspace_id = ?3, sort = ?4, body = ?5",
-            params![T::KIND, doc.id(), doc.workspace_id(), doc.sort_key(), serde_json::to_string(doc)?],
+            params![T::KIND, doc.id(), doc.workspace_id(), doc.sort_key(), self.encode(doc)?],
         )?;
         Ok(())
     }
@@ -160,7 +249,7 @@ impl Store {
             .conn
             .query_row("SELECT body FROM docs WHERE kind = ?1 AND id = ?2", params![T::KIND, id], |r| r.get(0))
             .optional()?;
-        Ok(body.map(|b| serde_json::from_str(&b)).transpose()?)
+        Ok(body.map(|b| self.decode(&b)).transpose()?)
     }
 
     fn list<T: Doc>(&self, workspace_id: Option<&str>, limit: Option<usize>) -> Result<Vec<T>> {
@@ -172,7 +261,7 @@ impl Store {
         let mut out = Vec::new();
         for body in rows {
             // One unreadable row shouldn't take the whole workspace with it.
-            match serde_json::from_str(&body?) {
+            match self.decode(&body?) {
                 Ok(doc) => out.push(doc),
                 Err(e) => eprintln!("reqlo: skipping an unreadable {}: {e}", T::KIND),
             }
@@ -252,7 +341,7 @@ impl Store {
                 |r| r.get(0),
             )
             .optional()?;
-        Ok(body.map(|b| serde_json::from_str(&b)).transpose()?)
+        Ok(body.map(|b| self.decode(&b)).transpose()?)
     }
 
     /// The kept runs, newest first, without reading each one whole.
@@ -529,6 +618,34 @@ mod tests {
         assert_eq!(data.workspace, ws);
         assert_eq!(data.requests, vec![r]);
         assert_eq!(store.setting("activeEnvironment").unwrap().as_deref(), Some("e1"));
+    }
+
+    #[test]
+    fn encrypts_secrets_at_rest() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reqlo.db");
+        let mut ws = Workspace::default();
+        ws.globals.push(reqlo_core::model::Kv { secret: Some(true), ..reqlo_core::model::Kv::new("token", "hunter2") });
+        {
+            // Stored in the clear first, as before there was a keyring.
+            let store = Store::open(&path).unwrap();
+            store.put(&ws).unwrap();
+        }
+        let raw = |path: &Path| {
+            let conn = Connection::open(path).unwrap();
+            conn.query_row("SELECT body FROM docs WHERE kind = 'workspace'", [], |r| r.get::<_, String>(0)).unwrap()
+        };
+        assert!(raw(&path).contains("hunter2"));
+        let store = Store::open(&path).unwrap().with_vault(Vault::memory()).unwrap();
+        // The existing value was sealed on open, and reads back whole.
+        assert!(!raw(&path).contains("hunter2"));
+        assert_eq!(store.get::<Workspace>(&ws.id).unwrap().unwrap(), ws);
+        assert_eq!(store.load(ws.clone()).unwrap().workspace, ws);
+        drop(store);
+        // Without the key, the value comes back empty and is counted.
+        let store = Store::open(&path).unwrap();
+        assert_eq!(store.get::<Workspace>(&ws.id).unwrap().unwrap().globals[0].value, "");
+        assert_eq!(store.unreadable_secrets(), 1);
     }
 
     #[test]

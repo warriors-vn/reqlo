@@ -14,7 +14,7 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, Windo
 use gpui_kit::{prelude::*, *};
 use reqlo_core::export::{self, Export};
 use reqlo_core::model::Workspace;
-use reqlo_store::Store;
+use reqlo_store::{SecretStorage, Store};
 
 use super::Workbench;
 
@@ -219,6 +219,12 @@ impl Workbench {
     pub(super) fn show_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let this = cx.entity().downgrade();
         let storage = Store::default_path().display().to_string();
+        let secrets = match self.store.secret_storage() {
+            SecretStorage::Keyring => t!("settings.secrets_keyring").into_owned(),
+            SecretStorage::Memory => t!("settings.secrets_memory").into_owned(),
+            SecretStorage::Plain(why) => t!("settings.secrets_plain", why = why).into_owned(),
+        };
+        let lost = self.store.unreadable_secrets();
         window.open_dialog(cx, move |dialog, _, cx| {
             let Some(wb) = this.upgrade() else { return dialog };
             let language = crate::i18n::picked(&wb.read(cx).store);
@@ -343,6 +349,15 @@ impl Workbench {
                     .child(
                         section(t!("settings.platform"))
                             .child(row(t!("settings.storage"), storage.clone()))
+                            .child(row(t!("settings.secrets"), secrets.clone()))
+                            .when(lost > 0, |s| {
+                                s.child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(cx.theme().danger)
+                                        .child(crate::i18n::plural("settings.secrets_lost", lost)),
+                                )
+                            })
                             .child(row(t!("settings.os_modifier"), modifier.into())),
                     )
                     .child(
