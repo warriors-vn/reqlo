@@ -7,6 +7,7 @@ use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, Windo
 use gpui_kit::{prelude::*, *};
 use reqlo_core::compare;
 use reqlo_core::model::MockExample;
+use rust_i18n::t;
 
 use super::Workbench;
 use crate::history_view::compare::{changes, section};
@@ -33,10 +34,7 @@ impl Workbench {
             });
         }
         if examples.is_empty() {
-            window.push_notification(
-                Notification::warning("No saved example to compare with. Save a response with Save as mock first."),
-                cx,
-            );
+            window.push_notification(Notification::warning(t!("compare.no_example").into_owned()), cx);
             return;
         }
         let picked = examples.iter().position(|e| e.id == mock.active).unwrap_or(0);
@@ -48,7 +46,7 @@ impl Workbench {
             body: body.to_owned(),
         });
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog.title("Compare with an example").w(px(820.)).child(view.clone())
+            dialog.title(t!("compare.example_title").into_owned()).w(px(820.)).child(view.clone())
         });
     }
 }

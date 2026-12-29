@@ -10,6 +10,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use reqlo_store::Store;
+use rust_i18n::t;
 
 use crate::assets::Ph;
 
@@ -36,12 +37,12 @@ enum Step {
 impl Step {
     const ALL: [Self; 4] = [Self::Create, Self::Send, Self::Palette, Self::Theme];
 
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Self::Create => "Create or import a request",
-            Self::Send => "Send a request",
-            Self::Palette => "Open the command palette (Ctrl+K)",
-            Self::Theme => "Try dark mode",
+            Self::Create => t!("onboarding.create").into_owned(),
+            Self::Send => t!("onboarding.send").into_owned(),
+            Self::Palette => t!("onboarding.palette").into_owned(),
+            Self::Theme => t!("onboarding.theme").into_owned(),
         }
     }
 }
@@ -90,7 +91,7 @@ impl Workbench {
             return;
         }
         self.dismiss_onboarding(cx);
-        window.push_notification(Notification::success("You're all set: you've covered the Reqlo basics."), cx);
+        window.push_notification(Notification::success(t!("onboarding.done").into_owned()), cx);
     }
 
     fn dismiss_onboarding(&mut self, cx: &mut Context<Self>) {
@@ -172,7 +173,7 @@ impl Workbench {
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_color(theme.muted_foreground)
-                                .child("GETTING STARTED"),
+                                .child(t!("onboarding.title").into_owned()),
                         )
                         .child(
                             h_flex()
@@ -188,7 +189,7 @@ impl Workbench {
                                         .ghost()
                                         .xsmall()
                                         .icon(IconName::Close)
-                                        .tooltip("Dismiss the getting-started checklist")
+                                        .tooltip(t!("onboarding.dismiss").into_owned())
                                         .on_click(cx.listener(|this, _, _, cx| this.dismiss_onboarding(cx))),
                                 ),
                         ),

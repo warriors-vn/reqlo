@@ -1,6 +1,7 @@
 //! The command palette: one search over the workbench's commands, the
 //! workspace's requests and its environments.
 
+use rust_i18n::t;
 use std::rc::Rc;
 
 use gpui_kit::component::command::{Command, CommandGroup, CommandItem, CommandState};
@@ -26,7 +27,7 @@ impl Workbench {
         let mut groups = Vec::new();
         let mut picks: Vec<Vec<Pick>> = Vec::new();
 
-        let mut commands = CommandGroup::new().label("Commands");
+        let mut commands = CommandGroup::new().label(t!("palette.commands").into_owned());
         let mut command_picks = Vec::new();
         for (action, title) in keys::commands() {
             let binding = Kbd::binding_for_action(action.as_ref(), Some(CONTEXT), window);
@@ -40,7 +41,7 @@ impl Workbench {
         picks.push(command_picks);
 
         if !self.data.requests.is_empty() {
-            let mut requests = CommandGroup::new().label("Requests");
+            let mut requests = CommandGroup::new().label(t!("settings.requests").into_owned());
             let mut request_picks = Vec::new();
             for request in &self.data.requests {
                 let name = SharedString::from(if request.name.is_empty() {
@@ -73,9 +74,9 @@ impl Workbench {
         }
 
         if !self.data.environments.is_empty() {
-            let mut environments = CommandGroup::new().label("Environments");
+            let mut environments = CommandGroup::new().label(t!("settings.environments").into_owned());
             let mut env_picks = Vec::new();
-            let choices = std::iter::once((None, "Use no environment".to_string()))
+            let choices = std::iter::once((None, t!("palette.no_env").into_owned().to_string()))
                 .chain(self.data.environments.iter().map(|e| (Some(e.id.clone()), format!("Use {}", e.name))));
             for (id, label) in choices {
                 environments = environments
@@ -97,7 +98,7 @@ impl Workbench {
                 let this = this.clone();
                 let focus = focus.clone();
                 let mut command = Command::new(&state)
-                    .placeholder("Search commands, requests and environments")
+                    .placeholder(t!("palette.search").into_owned())
                     .max_h(px(420.))
                     .on_confirm(move |ix, window, cx| {
                         let Some(pick) = picks.get(ix.section).and_then(|s| s.get(ix.row)) else {

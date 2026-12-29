@@ -6,6 +6,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::{prelude::*, *};
 use reqlo_core::cookies::{Cookie, Jar};
 use reqlo_core::now_ms;
+use rust_i18n::t;
 
 use super::Workbench;
 
@@ -66,7 +67,7 @@ impl Workbench {
                     .text_sm()
                     .text_color(muted)
                     .text_center()
-                    .child("No cookies yet. Cookies a server sets are kept here and sent back on later requests.")
+                    .child(t!("cookies.empty").into_owned())
                     .into_any_element()
             } else {
                 let mut list = v_flex().id("cookie-list").max_h(px(420.)).overflow_y_scroll().gap_3();
@@ -84,7 +85,7 @@ impl Workbench {
                                 Button::new(SharedString::from(format!("forget-{domain}")))
                                     .ghost()
                                     .xsmall()
-                                    .label("Delete all")
+                                    .label(t!("cookies.delete_all").into_owned())
                                     .on_click(on_change(Box::new({
                                         let domain = domain.clone();
                                         move |jar| jar.remove_domain(&domain)
@@ -110,7 +111,7 @@ impl Workbench {
             };
 
             let count = jar.cookies.len();
-            dialog.title("Cookies").w(px(620.)).child(
+            dialog.title(t!("sidebar.cookies").into_owned()).w(px(620.)).child(
                 v_flex()
                     .gap_3()
                     .child(div().text_xs().text_color(muted).child(
@@ -125,9 +126,9 @@ impl Workbench {
                                     .outline()
                                     .small()
                                     .label(if count == 1 {
-                                        "Delete the cookie".to_owned()
+                                        t!("cookies.delete_one").into_owned().to_owned()
                                     } else {
-                                        format!("Delete all {count} cookies")
+                                        t!("cookies.delete_n", n = count).into_owned()
                                     })
                                     .on_click(on_change(Box::new(|jar| jar.cookies.clear()))),
                             ),
@@ -154,7 +155,7 @@ fn cookie_row(
         facts.push("subdomains too".to_owned());
     }
     if cookie.secure {
-        facts.push("HTTPS only".to_owned());
+        facts.push(t!("cookies.https_only").into_owned().to_owned());
     }
     if cookie.http_only {
         facts.push("HttpOnly".to_owned());
@@ -180,7 +181,7 @@ fn cookie_row(
                 .ghost()
                 .xsmall()
                 .icon(IconName::Close)
-                .tooltip("Delete this cookie")
+                .tooltip(t!("cookies.delete").into_owned())
                 .on_click(on_delete),
         )
 }

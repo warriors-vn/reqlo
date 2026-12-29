@@ -11,6 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::model::ApiRequest;
 use reqlo_core::tree::{Dragged, DropOn};
+use rust_i18n::t;
 
 use super::{Main, TreeItem, Workbench};
 
@@ -174,7 +175,7 @@ impl Workbench {
         let delete = Button::new("picked-delete")
             .xsmall()
             .icon(IconName::Delete)
-            .tooltip(if confirming { "Click again to delete them" } else { "Delete the picked requests" })
+            .tooltip(if confirming { t!("picks.delete_again").into_owned() } else { t!("picks.delete").into_owned() })
             .when(confirming, |b| b.danger().label(format!("Delete {n}?")))
             .when(!confirming, |b| b.ghost())
             .on_click(cx.listener(|this, _, window, cx| this.delete_picked(window, cx)));
@@ -210,7 +211,7 @@ impl Workbench {
                     .xsmall()
                     .ghost()
                     .icon(IconName::Close)
-                    .tooltip("Unpick (Esc)")
+                    .tooltip(t!("picks.unpick").into_owned())
                     .on_click(cx.listener(|this, _, _, cx| this.clear_picks(cx))),
             );
         Some(bar.into_any_element())

@@ -8,13 +8,22 @@ use gpui_kit::component::notification::Notification;
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, WindowExt as _, v_flex};
 use gpui_kit::{prelude::*, *};
 use reqlo_http::{DEFAULT_BYPASS, ProxyMode, ProxySettings};
+use rust_i18n::t;
 
 use super::Workbench;
 
 const PROXY_SETTING: &str = "proxy";
 
-const MODES: [(ProxyMode, &str); 3] =
-    [(ProxyMode::System, "System"), (ProxyMode::Off, "No proxy"), (ProxyMode::Manual, "Manual")];
+const MODES: [ProxyMode; 3] = [ProxyMode::System, ProxyMode::Off, ProxyMode::Manual];
+
+fn mode_name(mode: ProxyMode) -> String {
+    match mode {
+        ProxyMode::System => t!("settings.system"),
+        ProxyMode::Off => t!("proxy.off"),
+        ProxyMode::Manual => t!("proxy.manual"),
+    }
+    .into_owned()
+}
 
 /// What the system's proxy variables say, for the System choice.
 fn system_proxy() -> Option<String> {
@@ -27,10 +36,10 @@ fn system_proxy() -> Option<String> {
 pub(super) fn summary(proxy: &ProxySettings) -> String {
     match proxy.mode {
         ProxyMode::System => match system_proxy() {
-            Some(found) => format!("System ({found})"),
-            None => "System (none set)".to_owned(),
+            Some(found) => t!("proxy.system_found", found = found).into_owned(),
+            None => t!("proxy.system_none").into_owned().to_owned(),
         },
-        ProxyMode::Off => "No proxy".to_owned(),
+        ProxyMode::Off => t!("proxy.off").into_owned().to_owned(),
         ProxyMode::Manual => without_password(proxy.url.trim()),
     }
 }
@@ -87,12 +96,14 @@ impl Workbench {
             let form = form.clone();
             let this = this.clone();
             dialog
-                .title("Proxy")
+                .title(t!("settings.proxy").into_owned())
                 .w(px(520.))
                 .child(form.clone())
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.outline().small().label("Cancel")))
+                        .child(
+                            DialogClose::new().trigger(|b| b.outline().small().label(t!("common.cancel").into_owned())),
+                        )
                         .child(DialogAction::new().child(Button::new("save-proxy").primary().small().label("Save"))),
                 )
                 .on_ok(move |_, window, cx| {
@@ -157,19 +168,19 @@ impl Render for ProxyForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let (muted, danger) = (theme.muted_foreground, theme.danger);
-        let label = |text: &'static str| div().text_xs().text_color(muted).child(text);
+        let label = |text: String| div().text_xs().text_color(muted).child(text);
         let picker = ButtonGroup::new("proxy-mode")
             .outline()
             .small()
-            .children(MODES.into_iter().map(|(mode, name)| {
-                Button::new(SharedString::from(format!("proxy-{name}")))
-                    .label(name)
+            .children(MODES.into_iter().enumerate().map(|(ix, mode)| {
+                Button::new(SharedString::from(format!("proxy-{ix}")))
+                    .label(mode_name(mode))
                     .flex_1()
                     .selected(mode == self.mode)
             }))
             .on_click(cx.listener(|this, picked: &Vec<usize>, window, cx| {
                 let Some(&ix) = picked.first() else { return };
-                this.mode = MODES[ix].0;
+                this.mode = MODES[ix];
                 this.error = None;
                 if this.mode == ProxyMode::Manual {
                     this.url.update(cx, |s, cx| s.focus(window, cx));
@@ -178,12 +189,12 @@ impl Render for ProxyForm {
             }));
         let about = match self.mode {
             ProxyMode::System => match system_proxy() {
-                Some(found) => format!("Uses the proxy variables Reqlo was started with: {found}, and NO_PROXY."),
+                Some(found) => t!("proxy.system_hint", found = found).into_owned(),
                 None => "Uses HTTPS_PROXY, HTTP_PROXY, ALL_PROXY and NO_PROXY when they're set; none are now, \
                          so requests go straight to the server."
                     .to_owned(),
             },
-            ProxyMode::Off => "Every request goes straight to the server, whatever the system says.".to_owned(),
+            ProxyMode::Off => t!("proxy.off_hint").into_owned().to_owned(),
             ProxyMode::Manual => "HTTP, HTTPS and SOCKS5 proxies; put user:password@ before the host if it wants \
                                   a login. socks5h:// resolves names on the proxy."
                 .to_owned(),
@@ -193,10 +204,16 @@ impl Render for ProxyForm {
             .child(picker.w_full())
             .child(div().text_xs().text_color(muted).child(about))
             .when(self.mode == ProxyMode::Manual, |el| {
-                el.child(v_flex().gap_1().child(label("Proxy address")).child(Input::new(&self.url).small())).child(
+                el.child(
                     v_flex()
                         .gap_1()
-                        .child(label("Send these straight, comma separated"))
+                        .child(label(t!("proxy.address").into_owned()))
+                        .child(Input::new(&self.url).small()),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(label(t!("proxy.bypass").into_owned()))
                         .child(Input::new(&self.bypass).small()),
                 )
             })

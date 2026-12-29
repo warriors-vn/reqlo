@@ -1,6 +1,8 @@
 //! Client certificates (mutual TLS): kept as an app-wide setting, given to
 //! the HTTP client, and managed in a dialog opened from Settings.
 
+use crate::i18n::plural;
+use rust_i18n::t;
 use std::path::Path;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -18,7 +20,7 @@ const CERTS_SETTING: &str = "clientCerts";
 /// One line for the Settings dialog.
 pub(super) fn summary(certs: &[ClientCert]) -> String {
     match certs {
-        [] => "None".to_owned(),
+        [] => t!("preview.none").into_owned().to_owned(),
         [one] => one.host.clone(),
         many => format!("{} hosts", many.len()),
     }
@@ -55,12 +57,11 @@ impl Workbench {
         self.net.set_certs(certs.clone())?;
         let text = (!certs.is_empty()).then(|| serde_json::to_string(&certs).unwrap_or_default());
         if let Err(e) = self.store.set_setting(CERTS_SETTING, text.as_deref()) {
-            self.notify_error(format!("The certificates work now but weren't saved: {e}"), window, cx);
+            self.notify_error(t!("certs.not_saved", error = e).into_owned(), window, cx);
         } else {
             let note = match certs.len() {
-                0 => "No client certificates are shown now".to_owned(),
-                1 => "1 client certificate saved".to_owned(),
-                n => format!("{n} client certificates saved"),
+                0 => t!("certs.none_now").into_owned().to_owned(),
+                n => plural("certs.saved", n),
             };
             window.push_notification(Notification::success(note), cx);
         }
@@ -76,12 +77,14 @@ impl Workbench {
             let form = form.clone();
             let this = this.clone();
             dialog
-                .title("Client certificates")
+                .title(t!("settings.client_certificates").into_owned())
                 .w(px(600.))
                 .child(form.clone())
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.outline().small().label("Cancel")))
+                        .child(
+                            DialogClose::new().trigger(|b| b.outline().small().label(t!("common.cancel").into_owned())),
+                        )
                         .child(DialogAction::new().child(Button::new("save-certs").primary().small().label("Save"))),
                 )
                 .on_ok(move |_, window, cx| {
@@ -159,7 +162,7 @@ impl CertsForm {
             key: self.key.clone().unwrap_or_default(),
         };
         let checked = if host.is_empty() {
-            Err("Enter the host the certificate is for.".to_owned())
+            Err(t!("certs.need_host").into_owned().to_owned())
         } else if self.certs.iter().any(|c| c.host.eq_ignore_ascii_case(&host)) {
             Err(format!("{host} has a certificate already; remove it first."))
         } else {
@@ -187,10 +190,10 @@ impl Render for CertsForm {
         }
         let theme = cx.theme();
         let (muted, danger, border) = (theme.muted_foreground, theme.danger, theme.border);
-        let label = |text: &'static str| div().text_xs().text_color(muted).child(text);
+        let label = |text: String| div().text_xs().text_color(muted).child(text);
 
         let list = if self.certs.is_empty() {
-            div().py_2().text_sm().text_color(muted).child("No certificates yet.").into_any_element()
+            div().py_2().text_sm().text_color(muted).child(t!("certs.empty").into_owned()).into_any_element()
         } else {
             v_flex()
                 .children(self.certs.iter().enumerate().map(|(ix, c)| {
@@ -216,7 +219,7 @@ impl Render for CertsForm {
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Close)
-                                .tooltip("Remove")
+                                .tooltip(t!("certs.remove").into_owned())
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.certs.remove(ix);
                                     cx.notify();
@@ -226,7 +229,7 @@ impl Render for CertsForm {
                 .into_any_element()
         };
 
-        let file_button = |id: &'static str, which: Pick, picked: &Option<String>, empty: &'static str| {
+        let file_button = |id: &'static str, which: Pick, picked: &Option<String>, empty: String| {
             let text = picked.as_deref().map(file_name).unwrap_or_else(|| empty.to_owned());
             Button::new(id)
                 .outline()
@@ -245,17 +248,22 @@ impl Render for CertsForm {
             .child(
                 v_flex()
                     .gap_2()
-                    .child(v_flex().gap_1().child(label("Host")).child(Input::new(&self.host).small()))
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(label(t!("certs.host").into_owned()))
+                            .child(Input::new(&self.host).small()),
+                    )
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(file_button("pick-cert", Pick::Cert, &self.cert, "Certificate file…"))
-                            .child(file_button("pick-key", Pick::Key, &self.key, "Key file (if separate)…"))
+                            .child(file_button("pick-cert", Pick::Cert, &self.cert, t!("certs.cert_file").into_owned()))
+                            .child(file_button("pick-key", Pick::Key, &self.key, t!("certs.key_file").into_owned()))
                             .child(div().flex_1())
                             .child(
                                 Button::new("add-cert")
                                     .small()
-                                    .label("Add")
+                                    .label(t!("certs.add").into_owned())
                                     .on_click(cx.listener(|this, _, _, cx| this.add(cx))),
                             ),
                     ),

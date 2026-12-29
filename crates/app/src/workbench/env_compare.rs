@@ -32,7 +32,7 @@ impl Workbench {
             .small()
             .icon(crate::assets::Ph::GitDiff)
             .label(t!("common.compare").into_owned())
-            .tooltip("See which variables differ from another environment")
+            .tooltip(t!("envcompare.hint").into_owned())
             .dropdown_menu(move |mut menu, _, _| {
                 let item = |label: String, other: Other| {
                     let (this, id) = (this.clone(), id.clone());
@@ -73,7 +73,8 @@ impl Workbench {
         window.open_dialog(cx, move |dialog, _, _| {
             let (this, other, missing) = (this.clone(), other.clone(), missing.clone());
             let n = missing.len();
-            let footer = DialogFooter::new().child(DialogClose::new().trigger(|b| b.outline().small().label("Close")));
+            let footer = DialogFooter::new()
+                .child(DialogClose::new().trigger(|b| b.outline().small().label(t!("common.close").into_owned())));
             let footer = if n == 0 {
                 footer
             } else {
@@ -86,7 +87,7 @@ impl Workbench {
                     ),
                 )
             };
-            dialog.title("Compare environments").w(px(760.)).child(view.clone()).footer(footer).on_ok(
+            dialog.title(t!("envcompare.title").into_owned()).w(px(760.)).child(view.clone()).footer(footer).on_ok(
                 move |_, window, cx| {
                     let _ = this.update(cx, |this, cx| this.copy_missing(&other, &missing, window, cx));
                     true
@@ -169,7 +170,7 @@ impl Render for EnvCompare {
         };
         let n = self.diffs.len();
         let summary = match (n, self.same) {
-            (0, 0) => "Neither has any variables.".to_owned(),
+            (0, 0) => t!("envcompare.none").into_owned().to_owned(),
             (0, same) => format!("All {same} variable{} are the same.", if same == 1 { "" } else { "s" }),
             (n, same) => format!(
                 "{n} variable{} differ; {same} {} the same.",
@@ -189,7 +190,7 @@ impl Render for EnvCompare {
             .gap_2()
             .text_xs()
             .text_color(muted)
-            .child(div().w(px(NAME_W)).flex_none().child("Variable"))
+            .child(div().w(px(NAME_W)).flex_none().child(t!("envcompare.variable").into_owned()))
             .child(div().flex_1().px_2().truncate().child(self.left.clone()))
             .child(div().flex_1().px_2().truncate().child(self.right.clone()));
         let rows = self.diffs.iter().map(|d| {
