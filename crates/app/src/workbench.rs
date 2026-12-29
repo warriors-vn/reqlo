@@ -19,6 +19,7 @@ mod settings;
 mod tabs;
 mod tree;
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
@@ -41,6 +42,7 @@ use reqlo_core::model::*;
 use reqlo_core::oauth2::{self, Pkce, Renewal};
 use reqlo_core::{Ancestors, check, inherit, redact, resolve, script};
 use reqlo_store::{HISTORY_LIMIT, Store, WorkspaceData};
+use rust_i18n::t;
 
 use crate::assets::Ph;
 use crate::auth_editor::{AuthEditor, AuthEvent, TokenBusy};
@@ -48,6 +50,7 @@ use crate::code_view::CodeView;
 use crate::curl_import::CurlImport;
 use crate::docs_view::{DocsEvent, DocsView};
 use crate::history_view::{HistoryEvent, HistoryView, saved_response};
+use crate::i18n::plural;
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
 use crate::request_editor::{Phase, RequestEditor, RequestEvent};
@@ -189,8 +192,8 @@ impl Workbench {
         let runner = cx.new(|cx| RunnerView::new(window, cx));
         let env_select = cx
             .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
-        let title = cx.new(|cx| InputState::new(window, cx).placeholder("Name"));
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Search requests…"));
+        let title = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings.name").into_owned()));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar.search").into_owned()));
         let variables = cx.new(|cx| KvEditor::new("variables", &[], "Variable", "Value", window, cx));
         let default_headers = cx.new(|cx| KvEditor::new("default-headers", &[], "Header", "Value", window, cx));
         let default_auth = cx.new(|cx| AuthEditor::new(false, window, cx));
@@ -1903,7 +1906,7 @@ impl Workbench {
                         .ghost()
                         .xsmall()
                         .icon(Icon::new(if on { Ph::StarFill } else { Ph::Star }))
-                        .tooltip(if on { "Remove from favorites" } else { "Add to favorites" })
+                        .tooltip(if on { t!("sidebar.unfavorite") } else { t!("sidebar.favorite") }.into_owned())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             if let Main::Request(id) = &target {
@@ -1920,7 +1923,7 @@ impl Workbench {
                         .ghost()
                         .xsmall()
                         .icon(IconName::Plus)
-                        .tooltip("New request")
+                        .tooltip(t!("sidebar.new_request").into_owned())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.new_request(collection.clone(), folder.clone(), window, cx)
@@ -1933,7 +1936,7 @@ impl Workbench {
                         .ghost()
                         .xsmall()
                         .icon(IconName::FolderClosed)
-                        .tooltip("New folder")
+                        .tooltip(t!("sidebar.new_folder").into_owned())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.new_folder(collection.clone(), parent.clone(), window, cx)
@@ -1947,7 +1950,7 @@ impl Workbench {
                         .ghost()
                         .xsmall()
                         .icon(IconName::Play)
-                        .tooltip("Run every request")
+                        .tooltip(t!("sidebar.run_all").into_owned())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.start_run(target.clone(), window, cx)
@@ -1965,7 +1968,7 @@ impl Workbench {
                             .ghost()
                             .xsmall()
                             .icon(IconName::ArrowUp)
-                            .tooltip("Export collection")
+                            .tooltip(t!("sidebar.export_collection").into_owned())
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
                                 this.open_collection_export(id.clone(), window, cx)
@@ -1980,7 +1983,7 @@ impl Workbench {
                         .ghost()
                         .xsmall()
                         .icon(IconName::Copy)
-                        .tooltip("Duplicate")
+                        .tooltip(t!("common.duplicate").into_owned())
                         .on_click(cx.listener(move |this, _, window, cx| {
                             cx.stop_propagation();
                             this.duplicate(target.clone(), window, cx)
@@ -1988,18 +1991,20 @@ impl Workbench {
                 )
             })
             .child(if confirming {
-                Button::new(SharedString::from(format!("del-{key}"))).danger().xsmall().label("Delete?").on_click(
-                    cx.listener(move |this, _, window, cx| {
+                Button::new(SharedString::from(format!("del-{key}")))
+                    .danger()
+                    .xsmall()
+                    .label(t!("common.delete_confirm").into_owned())
+                    .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.delete(target.clone(), window, cx)
-                    }),
-                )
+                    }))
             } else {
                 Button::new(SharedString::from(format!("del-{key}")))
                     .ghost()
                     .xsmall()
                     .icon(IconName::Delete)
-                    .tooltip("Delete")
+                    .tooltip(t!("common.delete").into_owned())
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
                         this.delete(target.clone(), window, cx)
@@ -2099,7 +2104,7 @@ impl Workbench {
             .text_color(request_badge(r, cx).1)
             .child(request_badge(r, cx).0)
             .into_any_element();
-        let label = if r.name.trim().is_empty() { "Untitled request".to_string() } else { r.name.clone() };
+        let label = if r.name.trim().is_empty() { t!("sidebar.untitled").into_owned() } else { r.name.clone() };
         let target = Main::Request(r.id.clone());
         let actions = self.row_actions(section, target.clone(), None, None, cx).into_any_element();
         self.tree_row(section, depth, target, label.into_any_element(), method, actions, cx).into_any_element()
@@ -2148,16 +2153,15 @@ impl Workbench {
                 })
                 .collect();
             out.push(TreeItem::Heading(match found.len() {
-                0 => "No requests match.".into(),
-                1 => "1 request".into(),
-                n => format!("{n} requests").into(),
+                0 => t!("sidebar.no_match").into_owned().into(),
+                n => plural("sidebar.found", n).into(),
             }));
             out.extend(found.into_iter().map(|index| TreeItem::Request { section: "found-", depth: 0, index }));
             return out;
         }
         let favorites: Vec<usize> = (0..requests.len()).filter(|&i| requests[i].favorite == Some(true)).collect();
         if !favorites.is_empty() {
-            out.push(TreeItem::Heading(format!("Favorites {}", favorites.len()).into()));
+            out.push(TreeItem::Heading(t!("sidebar.favorites", n = favorites.len()).into_owned().into()));
             out.extend(favorites.into_iter().map(|index| TreeItem::Request { section: "fav-", depth: 0, index }));
         }
         // Group once, keeping the stored order inside each group.
@@ -2222,7 +2226,7 @@ impl Workbench {
             },
             TreeItem::Drafts => {
                 let drop_bg = cx.theme().drop_target;
-                heading("Drafts".into())
+                heading(t!("sidebar.drafts").into_owned().into())
                     .id("tree-drafts")
                     .rounded_md()
                     .drag_over::<TreeDrag>(move |style, _, _, _| style.bg(drop_bg))
@@ -2325,7 +2329,7 @@ impl Workbench {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::ArrowDown)
-                                    .tooltip("Import a Reqlo export, Postman or Insomnia collection, HAR file, OpenAPI spec or .env file")
+                                    .tooltip(t!("sidebar.import_hint").into_owned())
                                     .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
                             )
                             .child(
@@ -2333,7 +2337,7 @@ impl Workbench {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::SquareTerminal)
-                                    .tooltip("Import a cURL command")
+                                    .tooltip(t!("sidebar.import_curl").into_owned())
                                     .on_click(cx.listener(|this, _, window, cx| this.open_curl_import(window, cx))),
                             )
                             .child(
@@ -2341,7 +2345,7 @@ impl Workbench {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::ArrowUp)
-                                    .tooltip("Export this workspace")
+                                    .tooltip(t!("sidebar.export_workspace").into_owned())
                                     .on_click(cx.listener(|this, _, window, cx| this.export(window, cx))),
                             ),
                     ),
@@ -2356,7 +2360,14 @@ impl Workbench {
                             .ghost()
                             .small()
                             .icon(IconName::Settings)
-                            .tooltip(if env_id.is_some() { "Edit environment" } else { "New environment" })
+                            .tooltip(
+                                if env_id.is_some() {
+                                    t!("sidebar.edit_environment")
+                                } else {
+                                    t!("sidebar.new_environment")
+                                }
+                                .into_owned(),
+                            )
                             .on_click(cx.listener(move |this, _, window, cx| match &env_id {
                                 Some(id) => this.open(Main::Environment(id.clone()), window, cx),
                                 None => this.add_environment(window, cx),
@@ -2373,7 +2384,7 @@ impl Workbench {
                             .small()
                             .flex_1()
                             .icon(IconName::Plus)
-                            .label("Request")
+                            .label(t!("sidebar.request").into_owned())
                             .on_click(cx.listener(|this, _, window, cx| this.new_request(None, None, window, cx))),
                     )
                     .child(
@@ -2381,7 +2392,7 @@ impl Workbench {
                             .small()
                             .flex_1()
                             .icon(IconName::Plus)
-                            .label("Collection")
+                            .label(t!("sidebar.collection").into_owned())
                             .on_click(cx.listener(|this, _, window, cx| this.new_collection(window, cx))),
                     ),
             )
@@ -2402,7 +2413,7 @@ impl Workbench {
                     .p_5()
                     .text_sm()
                     .text_color(muted)
-                    .child("No requests yet. Create one, or import a collection.")
+                    .child(t!("sidebar.empty").into_owned())
                     .into_any_element()
             } else {
                 tree.into_any_element()
@@ -2421,7 +2432,7 @@ impl Workbench {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Inbox)
-                            .label("History")
+                            .label(t!("sidebar.history").into_owned())
                             .when(self.main == Main::History, |b| b.selected(true))
                             .on_click(cx.listener(|this, _, window, cx| this.open(Main::History, window, cx))),
                     )
@@ -2430,7 +2441,7 @@ impl Workbench {
                             Button::new("open-runner")
                                 .ghost()
                                 .xsmall()
-                                .label("Runner")
+                                .label(t!("sidebar.runner").into_owned())
                                 .when(self.main == Main::Runner, |b| b.selected(true))
                                 .on_click(cx.listener(|this, _, window, cx| this.open(Main::Runner, window, cx))),
                         )
@@ -2439,15 +2450,15 @@ impl Workbench {
                         Button::new("globals")
                             .ghost()
                             .xsmall()
-                            .label("Globals")
+                            .label(t!("sidebar.globals").into_owned())
                             .on_click(cx.listener(|this, _, window, cx| this.open(Main::Globals, window, cx))),
                     )
                     .child(
                         Button::new("open-cookies")
                             .ghost()
                             .xsmall()
-                            .label("Cookies")
-                            .tooltip("The cookies servers set, kept for this workspace")
+                            .label(t!("sidebar.cookies").into_owned())
+                            .tooltip(t!("sidebar.cookies_hint").into_owned())
                             .on_click(cx.listener(|this, _, window, cx| this.show_cookies(window, cx))),
                     )
                     .child(
@@ -2455,28 +2466,34 @@ impl Workbench {
                             .ghost()
                             .xsmall()
                             .icon(IconName::Plus)
-                            .label("Env")
-                            .tooltip("New environment")
+                            .label(t!("sidebar.env").into_owned())
+                            .tooltip(t!("sidebar.new_environment").into_owned())
                             .on_click(cx.listener(|this, _, window, cx| this.add_environment(window, cx))),
                     )
                     // Settings and shortcuts keep together, at the right of whichever line they land on.
                     .child(
-                        h_flex().ml_auto().gap_1().child(
-                        Button::new("open-settings")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::Settings)
-                            .tooltip("Settings")
-                            .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
-                    )
-                    .child(
-                        Button::new("show-shortcuts")
-                            .ghost()
-                            .xsmall()
-                            .label("?")
-                            .tooltip("Keyboard shortcuts")
-                            .on_click(|_, window, cx| window.dispatch_action(Box::new(keys::ShowShortcuts), cx)),
-                    )),
+                        h_flex()
+                            .ml_auto()
+                            .gap_1()
+                            .child(
+                                Button::new("open-settings")
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(IconName::Settings)
+                                    .tooltip(t!("sidebar.settings").into_owned())
+                                    .on_click(cx.listener(|this, _, window, cx| this.show_settings(window, cx))),
+                            )
+                            .child(
+                                Button::new("show-shortcuts")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("?")
+                                    .tooltip(t!("sidebar.shortcuts").into_owned())
+                                    .on_click(|_, window, cx| {
+                                        window.dispatch_action(Box::new(keys::ShowShortcuts), cx)
+                                    }),
+                            ),
+                    ),
             )
             .into_any_element()
     }
@@ -2491,15 +2508,15 @@ impl Workbench {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let (heading, hint, container) = match &self.main {
-            Main::Collection(_) => ("Collection", "Every request in this collection inherits these.", true),
-            Main::Folder(_) => ("Folder", "Requests in this folder inherit these, over the collection's.", true),
-            Main::Environment(_) => {
-                ("Environment", "Variables used as {{name}} while this environment is selected.", false)
-            }
-            _ => ("Workspace", "Globals: variables available in every environment.", false),
+            Main::Collection(_) => (t!("page.collection"), t!("page.collection_hint"), true),
+            Main::Folder(_) => (t!("page.folder"), t!("page.folder_hint"), true),
+            Main::Environment(_) => (t!("page.environment"), t!("page.environment_hint"), false),
+            _ => (t!("page.workspace"), t!("page.globals_hint"), false),
         };
-        let section =
-            |title: &'static str| div().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(title);
+        let (heading, hint) = (heading.into_owned(), hint.into_owned());
+        let section = |title: Cow<'static, str>| {
+            div().pt_4().pb_1().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.into_owned())
+        };
         let target = self.main.clone();
         let deletable = matches!(target, Main::Collection(_) | Main::Folder(_) | Main::Environment(_));
         v_flex()
@@ -2514,9 +2531,15 @@ impl Workbench {
                     .child(div().flex_1().max_w(px(420.)).child(Input::new(&self.title).id("settings-name")))
                     .when(container, |el| {
                         let target = target.clone();
-                        el.child(Button::new("settings-run").small().icon(IconName::Play).label("Run").on_click(
-                            cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
-                        ))
+                        el.child(
+                            Button::new("settings-run")
+                                .small()
+                                .icon(IconName::Play)
+                                .label(t!("common.run").into_owned())
+                                .on_click(
+                                    cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
+                                ),
+                        )
                     })
                     .when(container, |el| {
                         let target = target.clone();
@@ -2524,8 +2547,8 @@ impl Workbench {
                             Button::new("settings-replace")
                                 .small()
                                 .icon(IconName::Search)
-                                .label("Replace")
-                                .tooltip("Find and replace text in every request here")
+                                .label(t!("page.replace").into_owned())
+                                .tooltip(t!("page.replace_hint").into_owned())
                                 .on_click(cx.listener(move |this, _, window, cx| {
                                     this.show_replace(target.clone(), window, cx)
                                 })),
@@ -2546,7 +2569,7 @@ impl Workbench {
                                     .text_xs()
                                     .when(active, |d| d.bg(theme.success.opacity(0.12)).text_color(theme.success))
                                     .when(!active, |d| d.bg(theme.muted).text_color(muted))
-                                    .child(if active { "Active" } else { "Inactive" }),
+                                    .child(if active { t!("page.active") } else { t!("page.inactive") }.into_owned()),
                             )
                             .when_some(env_files.take(), |el, (import, export, compare)| {
                                 el.child(import).child(export).child(compare)
@@ -2556,7 +2579,7 @@ impl Workbench {
                                     Button::new("settings-set-active")
                                         .small()
                                         .icon(IconName::Check)
-                                        .label("Set active")
+                                        .label(t!("page.set_active").into_owned())
                                         .on_click(cx.listener(move |this, _, window, cx| {
                                             this.set_active_env(Some(id.clone()), cx);
                                             this.refresh_env_select(window, cx);
@@ -2568,9 +2591,13 @@ impl Workbench {
                     .when(matches!(target, Main::Collection(_) | Main::Environment(_)), |el| {
                         let target = target.clone();
                         el.child(
-                            Button::new("settings-duplicate").small().icon(IconName::Copy).label("Duplicate").on_click(
-                                cx.listener(move |this, _, window, cx| this.duplicate(target.clone(), window, cx)),
-                            ),
+                            Button::new("settings-duplicate")
+                                .small()
+                                .icon(IconName::Copy)
+                                .label(t!("common.duplicate").into_owned())
+                                .on_click(
+                                    cx.listener(move |this, _, window, cx| this.duplicate(target.clone(), window, cx)),
+                                ),
                         )
                     })
                     .when(deletable, |el| {
@@ -2580,7 +2607,10 @@ impl Workbench {
                             Button::new("settings-delete")
                                 .small()
                                 .when(confirming, |b| b.danger())
-                                .label(if confirming { "Click again to delete" } else { "Delete" })
+                                .label(
+                                    if confirming { t!("common.delete_again") } else { t!("common.delete") }
+                                        .into_owned(),
+                                )
                                 .on_click(
                                     cx.listener(move |this, _, window, cx| this.delete(target.clone(), window, cx)),
                                 ),
@@ -2588,17 +2618,17 @@ impl Workbench {
                     }),
             )
             .child(div().pt_1().text_sm().text_color(muted).child(hint))
-            .child(section("Variables"))
+            .child(section(t!("page.variables")))
             .child(self.variables.clone())
             .when(container, |el| {
-                el.child(section("Headers"))
+                el.child(section(t!("page.headers")))
                     .child(self.default_headers.clone())
-                    .child(section("Auth"))
+                    .child(section(t!("page.auth")))
                     .child(self.default_auth.clone())
-                    .child(section("Docs"))
+                    .child(section(t!("page.docs")))
                     .child(self.docs.clone())
             })
-            .when(!container, |el| el.child(section("Request preview")).child(self.render_request_preview(cx)))
+            .when(!container, |el| el.child(section(t!("page.preview"))).child(self.render_request_preview(cx)))
             .into_any_element()
     }
 }

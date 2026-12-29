@@ -1,6 +1,14 @@
 # Tiếng Việt. Key nào chưa có ở đây sẽ hiện bản tiếng Anh trong en.yml.
 _version: 1
 common:
+  import: Import
+  export: Xuất
+  compare: So sánh
+  duplicate: Nhân bản
+  delete: Xoá
+  delete_confirm: Xoá?
+  delete_again: Bấm lần nữa để xoá
+  run: Chạy
   undo: Hoàn tác
   close: Đóng
   change: Đổi
@@ -57,3 +65,60 @@ erase:
   confirm: Xoá hết
   done: Đã xoá dữ liệu. Đây là một workspace mới.
   failed: "Không xoá được dữ liệu: %{error}"
+sidebar:
+  search: Tìm request…
+  favorite: Thêm vào yêu thích
+  unfavorite: Bỏ khỏi yêu thích
+  new_request: Request mới
+  new_folder: Thư mục mới
+  run_all: Chạy mọi request
+  export_collection: Xuất collection
+  import_curl: Import một lệnh cURL
+  import_hint: Import bản xuất Reqlo, collection Postman hoặc Insomnia, file HAR, spec OpenAPI hoặc file .env
+  export_workspace: Xuất workspace này
+  edit_environment: Sửa environment
+  new_environment: Environment mới
+  cookies_hint: Cookie mà server đặt, lưu cho workspace này
+  settings: Cài đặt
+  shortcuts: Phím tắt
+  request: Request
+  collection: Collection
+  history: Lịch sử
+  runner: Runner
+  globals: Globals
+  cookies: Cookie
+  env: Env
+  empty: Chưa có request nào. Tạo mới, hoặc import một collection.
+  no_match: Không có request nào khớp.
+  found:
+    one: 1 request
+    other: "%{n} request"
+  favorites: Yêu thích %{n}
+  drafts: Nháp
+  untitled: Request chưa đặt tên
+page:
+  collection: Collection
+  collection_hint: Mọi request trong collection này đều thừa hưởng các thiết lập dưới đây.
+  folder: Thư mục
+  folder_hint: Request trong thư mục này thừa hưởng các thiết lập dưới đây, ưu tiên hơn của collection.
+  environment: Environment
+  environment_hint: "Biến dùng dạng {{name}} khi environment này đang được chọn."
+  workspace: Workspace
+  globals_hint: "Globals: biến dùng được ở mọi environment."
+  replace: Thay thế
+  replace_hint: Tìm và thay chữ trong mọi request ở đây
+  active: Đang dùng
+  inactive: Không dùng
+  set_active: Đặt làm đang dùng
+  variables: Biến
+  headers: Header
+  auth: Xác thực
+  docs: Tài liệu
+  preview: Xem trước request
+preview:
+  open_one: Mở một request để xem các biến này điền vào nó thế nào.
+  globals_alone: “%{name}” khi chỉ dùng globals.
+  with_environment: “%{name}” khi dùng environment này và globals.
+  none: Không có
+  missing: thiếu
+  url: URL

@@ -10,6 +10,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::model::{Environment, Kv, merge_variables, now_ms};
 use reqlo_core::{dotenv, postman_env, redact};
+use rust_i18n::t;
 
 use super::{Main, Workbench, notify_warnings, slug};
 
@@ -69,7 +70,7 @@ impl Workbench {
         Button::new("settings-import-env")
             .small()
             .icon(IconName::ArrowDown)
-            .label("Import")
+            .label(t!("common.import").into_owned())
             .tooltip("Add the variables of a .env file or a Postman environment; ones already here get its values")
             .on_click(cx.listener(move |this, _, window, cx| this.pick_env_file(id.clone(), window, cx)))
     }
@@ -80,7 +81,7 @@ impl Workbench {
         Button::new("settings-export-env")
             .small()
             .icon(IconName::ArrowUp)
-            .label("Export")
+            .label(t!("common.export").into_owned())
             .dropdown_menu(move |menu, _, _| {
                 let item = |label: &'static str, format: EnvFormat| {
                     let (this, id) = (this.clone(), id.clone());

@@ -9,6 +9,7 @@ use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as
 use gpui_kit::{prelude::*, *};
 use reqlo_core::compare::{self, VariableDiff};
 use reqlo_core::model::{Kv, merge_variables, new_id, now_ms};
+use rust_i18n::t;
 
 use super::{Main, Workbench};
 
@@ -30,7 +31,7 @@ impl Workbench {
         Button::new("settings-compare-env")
             .small()
             .icon(crate::assets::Ph::GitDiff)
-            .label("Compare")
+            .label(t!("common.compare").into_owned())
             .tooltip("See which variables differ from another environment")
             .dropdown_menu(move |mut menu, _, _| {
                 let item = |label: String, other: Other| {

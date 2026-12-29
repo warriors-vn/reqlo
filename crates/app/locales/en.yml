@@ -2,6 +2,14 @@
 # from another file shows this. See src/i18n.rs to add a language.
 _version: 1
 common:
+  import: Import
+  export: Export
+  compare: Compare
+  duplicate: Duplicate
+  delete: Delete
+  delete_confirm: Delete?
+  delete_again: Click again to delete
+  run: Run
   undo: Undo
   close: Close
   change: Change
@@ -58,3 +66,60 @@ erase:
   confirm: Erase everything
   done: Local data erased. This is a fresh workspace.
   failed: "Couldn't erase local data: %{error}"
+sidebar:
+  search: Search requests…
+  favorite: Add to favorites
+  unfavorite: Remove from favorites
+  new_request: New request
+  new_folder: New folder
+  run_all: Run every request
+  export_collection: Export collection
+  import_curl: Import a cURL command
+  import_hint: Import a Reqlo export, Postman or Insomnia collection, HAR file, OpenAPI spec or .env file
+  export_workspace: Export this workspace
+  edit_environment: Edit environment
+  new_environment: New environment
+  cookies_hint: The cookies servers set, kept for this workspace
+  settings: Settings
+  shortcuts: Keyboard shortcuts
+  request: Request
+  collection: Collection
+  history: History
+  runner: Runner
+  globals: Globals
+  cookies: Cookies
+  env: Env
+  empty: No requests yet. Create one, or import a collection.
+  no_match: No requests match.
+  found:
+    one: 1 request
+    other: "%{n} requests"
+  favorites: Favorites %{n}
+  drafts: Drafts
+  untitled: Untitled request
+page:
+  collection: Collection
+  collection_hint: Every request in this collection inherits these.
+  folder: Folder
+  folder_hint: Requests in this folder inherit these, over the collection's.
+  environment: Environment
+  environment_hint: "Variables used as {{name}} while this environment is selected."
+  workspace: Workspace
+  globals_hint: "Globals: variables available in every environment."
+  replace: Replace
+  replace_hint: Find and replace text in every request here
+  active: Active
+  inactive: Inactive
+  set_active: Set active
+  variables: Variables
+  headers: Headers
+  auth: Auth
+  docs: Docs
+  preview: Request preview
+preview:
+  open_one: Open a request to preview how these variables fill it in.
+  globals_alone: How “%{name}” fills in with the globals alone.
+  with_environment: How “%{name}” fills in with this environment and the globals.
+  none: None
+  missing: missing
+  url: URL

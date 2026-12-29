@@ -8,6 +8,7 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::model::{Environment, Kv};
 use reqlo_core::resolve;
 use reqlo_core::template::VarMap;
+use rust_i18n::t;
 
 use super::{Main, Workbench};
 
@@ -40,7 +41,7 @@ impl Workbench {
                 .child(text)
         };
         let Some(request) = self.last_request.as_deref().and_then(|id| self.request(id)) else {
-            return note("Open a request to preview how these variables fill it in.".into()).into_any_element();
+            return note(t!("preview.open_one").into_owned().into()).into_any_element();
         };
         let (environment, alone) = match &self.main {
             Main::Environment(id) => (self.data.environments.iter().find(|e| &e.id == id), false),
@@ -57,14 +58,14 @@ impl Workbench {
         let inherited = ancestors.variables();
         let secrets = secret_names(&self.data.workspace.globals, environment, &inherited);
 
-        let name = if request.name.trim().is_empty() { "Untitled request" } else { request.name.as_str() };
+        let name = if request.name.trim().is_empty() { t!("sidebar.untitled") } else { request.name.as_str().into() };
         let hint = if alone {
-            format!("How “{name}” fills in with the globals alone.")
+            t!("preview.globals_alone", name = name).into_owned()
         } else {
-            format!("How “{name}” fills in with this environment and the globals.")
+            t!("preview.with_environment", name = name).into_owned()
         };
         let mono = theme.mono_font_family.clone();
-        let row = |label: &'static str, value: AnyElement| {
+        let row = |label: std::borrow::Cow<'static, str>, value: AnyElement| {
             h_flex()
                 .items_start()
                 .gap_3()
@@ -75,7 +76,7 @@ impl Workbench {
                 .child(div().flex_1().min_w_0().font_family(mono.clone()).text_xs().child(value))
         };
         let headers = if parts.headers.is_empty() {
-            div().text_color(muted).child("None").into_any_element()
+            div().text_color(muted).child(t!("preview.none").into_owned()).into_any_element()
         } else {
             v_flex()
                 .gap_0p5()
@@ -113,16 +114,20 @@ impl Workbench {
                         })
                         .when(!gone, |el| el.border_color(theme.border).bg(theme.muted))
                         .child(name.clone())
-                        .child(div().text_color(muted).child(if gone { "missing".to_owned() } else { value }))
+                        .child(div().text_color(muted).child(if gone {
+                            t!("preview.missing").into_owned()
+                        } else {
+                            value
+                        }))
                 }))
                 .into_any_element()
         };
         v_flex()
             .max_w(px(820.))
             .child(div().pb_1().text_sm().text_color(muted).child(hint))
-            .child(row("URL", format!("{} {url}", parts.method.as_str()).into_any_element()))
-            .child(row("Headers", headers))
-            .child(row("Variables", chips))
+            .child(row(t!("preview.url"), format!("{} {url}", parts.method.as_str()).into_any_element()))
+            .child(row(t!("page.headers"), headers))
+            .child(row(t!("page.variables"), chips))
             .into_any_element()
     }
 }
