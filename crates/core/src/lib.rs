@@ -2,6 +2,7 @@
 //! variables, inheritance and turning a saved request into wire bytes.
 
 pub mod aws_sigv4;
+pub mod bruno;
 pub mod check;
 pub mod compare;
 pub mod cookies;
@@ -15,6 +16,7 @@ pub mod graphql_schema;
 pub mod har;
 pub mod har_export;
 pub mod history;
+pub mod hoppscotch;
 pub mod import;
 pub mod inherit;
 pub mod insomnia;

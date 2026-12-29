@@ -30,6 +30,7 @@ actions!(
         NewEnvironment,
         ImportCurl,
         ImportFile,
+        ImportFolder,
         ExportWorkspace,
         ShowShortcuts,
         OpenPalette,
@@ -97,6 +98,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
         &[
             (&ImportCurl, "keys.import_curl"),
             (&ImportFile, "keys.import_file"),
+            (&ImportFolder, "keys.import_folder"),
             (&ExportWorkspace, "keys.export_workspace"),
         ],
     ),
@@ -151,6 +153,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-n", NewEnvironment),
         bind!("secondary-shift-i", ImportCurl),
         bind!("secondary-shift-o", ImportFile),
+        bind!("secondary-alt-o", ImportFolder),
         bind!("secondary-alt-e", ExportWorkspace),
         bind!("secondary-/", ShowShortcuts),
         bind!("secondary-k", OpenPalette),
@@ -215,6 +218,7 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &NewEnvironment, window, cx| this.add_environment(window, cx)))
             .on_action(cx.listener(|this, _: &ImportCurl, window, cx| this.open_curl_import(window, cx)))
             .on_action(cx.listener(|this, _: &ImportFile, window, cx| this.import(window, cx)))
+            .on_action(cx.listener(|this, _: &ImportFolder, window, cx| this.import_folder(window, cx)))
             .on_action(cx.listener(|this, _: &ExportWorkspace, window, cx| this.export(window, cx)))
             .on_action(cx.listener(|_, _: &ShowShortcuts, window, cx| show_shortcuts(window, cx)))
             .on_action(cx.listener(|this, _: &OpenPalette, window, cx| this.show_palette(window, cx)))

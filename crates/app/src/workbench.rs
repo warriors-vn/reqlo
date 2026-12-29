@@ -29,7 +29,7 @@ use gpui_kit::component::{
     dialog::{DialogAction, DialogClose, DialogFooter},
     h_flex,
     input::{Input, InputEvent, InputState},
-    menu::ContextMenuExt as _,
+    menu::{ContextMenuExt as _, DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     resizable::{h_resizable, resizable_panel, v_resizable},
     select::{SearchableVec, Select, SelectEvent, SelectState},
@@ -1658,6 +1658,60 @@ impl Workbench {
         .detach();
     }
 
+    fn import_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = crate::files::pick_folder(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(paths) = paths.await else { return };
+            let Some(path) = paths.into_iter().next() else { return };
+            let _ = this.update_in(cx, |this, window, cx| this.import_dir(&path, window, cx));
+        })
+        .detach();
+    }
+
+    /// A Bruno collection folder: its `.bru` files and `bruno.json`.
+    fn import_dir(&mut self, dir: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        if dir.is_file() {
+            return self.import_file(dir, window, cx);
+        }
+        let mut files = Vec::new();
+        let mut stack = vec![dir.to_path_buf()];
+        while let Some(at) = stack.pop() {
+            let Ok(entries) = std::fs::read_dir(&at) else { continue };
+            for entry in entries.flatten() {
+                let path = entry.path();
+                let name = entry.file_name().to_string_lossy().into_owned();
+                if path.is_dir() {
+                    // Not into .git, node_modules and the like.
+                    if !name.starts_with('.') && name != "node_modules" && files.len() < 5000 {
+                        stack.push(path);
+                    }
+                } else if name.ends_with(".bru") || (name == "bruno.json" && at == dir) {
+                    let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                    let Ok(rel) = path.strip_prefix(dir) else { continue };
+                    let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                    files.push((rel, text));
+                }
+            }
+        }
+        if !files.iter().any(|(p, _)| p.ends_with(".bru")) {
+            return self.notify_error(t!("import.not_bruno", path = dir.display()).into_owned(), window, cx);
+        }
+        let mut c = reqlo_core::bruno::parse_folder(&files);
+        if let Export::Collection(col) = &mut c.export
+            && col.collection.name.is_empty()
+        {
+            col.collection.name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            c.warnings.retain(|w| !w.contains("bruno.json"));
+        }
+        let imported = import::Imported {
+            source: Source::Bruno,
+            export: c.export,
+            warnings: c.warnings,
+            environments: c.environments,
+        };
+        self.finish_import(imported, window, cx);
+    }
+
     fn import_file(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
@@ -1677,6 +1731,10 @@ impl Workbench {
             Ok(p) => p,
             Err(e) => return self.notify_error(e, window, cx),
         };
+        self.finish_import(imported, window, cx);
+    }
+
+    fn finish_import(&mut self, imported: import::Imported, window: &mut Window, cx: &mut Context<Self>) {
         let (what, is_workspace) = match (&imported.export, imported.source) {
             (Export::Workspace(w), _) => (t!("import.workspace", name = w.workspace.name).into_owned(), true),
             (Export::Collection(c), Source::Reqlo) => {
@@ -1692,6 +1750,12 @@ impl Workbench {
             (Export::Collection(c), Source::OpenApi) => {
                 (t!("import.api", name = c.collection.name).into_owned(), false)
             }
+            (Export::Collection(c), Source::Bruno) => {
+                (t!("import.bruno", name = c.collection.name).into_owned(), false)
+            }
+            (Export::Collection(c), Source::Hoppscotch) => {
+                (t!("import.hoppscotch", name = c.collection.name).into_owned(), false)
+            }
         };
         let count = match &imported.export {
             Export::Collection(c) => format!(" ({})", plural("sidebar.found", c.requests.len())),
@@ -1699,15 +1763,36 @@ impl Workbench {
         };
         match self.store.import(imported.export, &self.data.workspace.id) {
             Ok(ws_id) => {
+                let envs = imported.environments.len();
+                for incoming in imported.environments {
+                    // An environment of the same name takes the new variables.
+                    let mut env =
+                        self.data.environments.iter().find(|e| e.name == incoming.name).cloned().unwrap_or_else(|| {
+                            Environment {
+                                workspace_id: ws_id.clone(),
+                                name: incoming.name.clone(),
+                                ..Environment::default()
+                            }
+                        });
+                    reqlo_core::model::merge_variables(&mut env.variables, &incoming.variables);
+                    self.persist(&env, window, cx);
+                }
                 if is_workspace {
                     self.switch_workspace(&ws_id, window, cx);
                 } else {
                     self.reload(window, cx);
                 }
+                let count = match envs {
+                    0 => count,
+                    n => format!("{count}{}", t!("import.with_envs", envs = plural("count.environments", n))),
+                };
                 window.push_notification(
                     Notification::success(t!("import.done", what = what, count = count).into_owned()),
                     cx,
                 );
+                if envs > 0 {
+                    self.refresh_env_select(window, cx);
+                }
                 if !imported.warnings.is_empty() {
                     notify_warnings(&imported.warnings, window, cx);
                 }
@@ -2341,7 +2426,26 @@ impl Workbench {
                                     .xsmall()
                                     .icon(IconName::ArrowDown)
                                     .tooltip(t!("sidebar.import_hint").into_owned())
-                                    .on_click(cx.listener(|this, _, window, cx| this.import(window, cx))),
+                                    .dropdown_menu({
+                                        let this = cx.entity().downgrade();
+                                        move |menu, _, _| {
+                                            let (a, b) = (this.clone(), this.clone());
+                                            menu.item(
+                                                PopupMenuItem::new(t!("sidebar.import_file").into_owned()).on_click(
+                                                    move |_, window, cx| {
+                                                        let _ = a.update(cx, |this, cx| this.import(window, cx));
+                                                    },
+                                                ),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(t!("sidebar.import_folder").into_owned()).on_click(
+                                                    move |_, window, cx| {
+                                                        let _ = b.update(cx, |this, cx| this.import_folder(window, cx));
+                                                    },
+                                                ),
+                                            )
+                                        }
+                                    }),
                             )
                             .child(
                                 Button::new("import-curl-open")

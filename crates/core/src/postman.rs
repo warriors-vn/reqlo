@@ -268,7 +268,7 @@ fn convert_url(url: Option<&Value>, path_vars: &mut BTreeMap<String, String>) ->
 
 /// `/users/:id/posts` → `/users/{{id}}/posts`, only where `:id` is a whole
 /// path segment.
-fn replace_path_var(url: &str, key: &str) -> String {
+pub(crate) fn replace_path_var(url: &str, key: &str) -> String {
     let needle = format!("/:{key}");
     let mut out = String::with_capacity(url.len());
     let mut rest = url;

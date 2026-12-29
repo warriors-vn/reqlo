@@ -26,6 +26,21 @@ pub fn pick(multiple: bool, cx: &App) -> Picked {
     Box::pin(async move { answer.await.ok()?.ok()? })
 }
 
+/// Asks for a folder, the same way `pick` asks for files.
+pub fn pick_folder(cx: &App) -> Picked {
+    if std::env::var_os("GPUI_KIT_DRIVER").is_some() {
+        let paths = Some(env_paths("REQLO_PICK_FILES")).filter(|paths| !paths.is_empty());
+        return Box::pin(async move { paths });
+    }
+    let answer = cx.prompt_for_paths(PathPromptOptions {
+        files: false,
+        directories: true,
+        multiple: false,
+        prompt: Some("Choose".into()),
+    });
+    Box::pin(async move { answer.await.ok()?.ok()? })
+}
+
 pub type Saved = Pin<Box<dyn Future<Output = Option<PathBuf>>>>;
 
 /// Asks where to save a new file, suggesting `name` in `dir`. Under a

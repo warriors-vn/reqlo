@@ -1,5 +1,5 @@
-//! Environments to and from files: `.env` files, and Postman environment and
-//! globals exports.
+//! Environments to and from files: `.env` files, Postman environment and
+//! globals exports, and Hoppscotch environments.
 
 use gpui_kit::component::{
     IconName, Sizable as _, WindowExt as _,
@@ -9,7 +9,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use reqlo_core::model::{Environment, Kv, merge_variables, now_ms};
-use reqlo_core::{dotenv, postman_env, redact};
+use reqlo_core::{dotenv, hoppscotch, postman_env, redact};
 use rust_i18n::t;
 
 use crate::i18n::plural;
@@ -32,6 +32,13 @@ impl Incoming {
     pub(super) fn read(file_name: &str, text: &str) -> Option<Self> {
         if let Some(p) = postman_env::read(text) {
             return Some(Self { name: p.name, globals: p.globals, variables: p.variables, warnings: Vec::new() });
+        }
+        if let Some((name, variables, left)) = hoppscotch::read_environment(text) {
+            let warnings = match left {
+                0 => Vec::new(),
+                n => vec![t!("envfiles.only_first", n = n).into_owned()],
+            };
+            return Some(Self { name, globals: false, variables, warnings });
         }
         if !dotenv::is_env_file(file_name) {
             return None;

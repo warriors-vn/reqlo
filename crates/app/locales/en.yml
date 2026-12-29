@@ -69,6 +69,8 @@ erase:
   done: Local data erased. This is a fresh workspace.
   failed: "Couldn't erase local data: %{error}"
 sidebar:
+  import_file: "Import a file…"
+  import_folder: "Import a Bruno folder…"
   search: Search requests…
   favorite: Add to favorites
   unfavorite: Remove from favorites
@@ -77,7 +79,7 @@ sidebar:
   run_all: Run every request
   export_collection: Export collection
   import_curl: Import a cURL command
-  import_hint: Import a Reqlo export, Postman or Insomnia collection, HAR file, OpenAPI spec or .env file
+  import_hint: Import a Reqlo export, Postman, Insomnia, Bruno or Hoppscotch collection, HAR file, OpenAPI spec or .env file
   export_workspace: Export this workspace
   edit_environment: Edit environment
   new_environment: New environment
@@ -264,6 +266,10 @@ import:
   insomnia: Insomnia collection “%{name}”
   har: HAR capture
   api: API “%{name}”
+  bruno: Bruno collection “%{name}”
+  hoppscotch: Hoppscotch collection “%{name}”
+  with_envs: " and %{envs}"
+  not_bruno: "%{path} has no .bru files, so it isn't a Bruno collection."
   done: Imported the %{what}%{count}.
   failed: "Import failed: %{error}"
 export:
@@ -415,6 +421,7 @@ keys:
   toggle_theme: "Switch light and dark"
   import_curl: "Import a cURL command"
   import_file: "Import a file"
+  import_folder: "Import a Bruno folder"
   export_workspace: "Export the workspace"
   show_shortcuts: "Keyboard shortcuts"
   tree_up: "Previous row"
@@ -490,6 +497,7 @@ replace:
   scope: "Looks in the URL, params, headers, body and auth of %{requests}, matching case; scripts are left alone."
   found: "Found %{times} in %{requests}. They're saved as soon as you replace."
 envfiles:
+  only_first: "The file holds %{n} more environment(s); only the first came in. Export them one at a time."
   globals_added: "Added %{variables} to the globals from %{file}."
   globals_updated: "Added %{variables} to the globals and updated %{updated} from %{file}."
   import_tip: "Add the variables of a .env file or a Postman environment; ones already here get its values"
@@ -519,6 +527,9 @@ count:
   matches:
     one: "1 match"
     other: "%{n} matches"
+  environments:
+    one: "1 environment"
+    other: "%{n} environments"
   times:
     one: "once"
     other: "%{n} times"

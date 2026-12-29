@@ -68,6 +68,8 @@ erase:
   done: Đã xoá dữ liệu. Đây là một workspace mới.
   failed: "Không xoá được dữ liệu: %{error}"
 sidebar:
+  import_file: "Import một file…"
+  import_folder: "Import thư mục Bruno…"
   search: Tìm request…
   favorite: Thêm vào yêu thích
   unfavorite: Bỏ khỏi yêu thích
@@ -76,7 +78,7 @@ sidebar:
   run_all: Chạy mọi request
   export_collection: Xuất collection
   import_curl: Import một lệnh cURL
-  import_hint: Import bản xuất Reqlo, collection Postman hoặc Insomnia, file HAR, spec OpenAPI hoặc file .env
+  import_hint: Import bản xuất Reqlo, collection Postman, Insomnia, Bruno hoặc Hoppscotch, file HAR, spec OpenAPI hoặc file .env
   export_workspace: Xuất workspace này
   edit_environment: Sửa environment
   new_environment: Environment mới
@@ -263,6 +265,10 @@ import:
   insomnia: collection Insomnia “%{name}”
   har: bản ghi HAR
   api: API “%{name}”
+  bruno: collection Bruno “%{name}”
+  hoppscotch: collection Hoppscotch “%{name}”
+  with_envs: " cùng %{envs}"
+  not_bruno: "%{path} không có file .bru nào nên không phải collection Bruno."
   done: Đã import %{what}%{count}.
   failed: "Import không được: %{error}"
 export:
@@ -414,6 +420,7 @@ keys:
   toggle_theme: "Đổi sáng và tối"
   import_curl: "Import một lệnh cURL"
   import_file: "Import một file"
+  import_folder: "Import thư mục Bruno"
   export_workspace: "Xuất workspace"
   show_shortcuts: "Phím tắt"
   tree_up: "Dòng trước"
@@ -489,6 +496,7 @@ replace:
   scope: "Tìm trong URL, params, headers, body và auth của %{requests}, phân biệt hoa thường; không đụng tới script."
   found: "Tìm thấy %{times} trong %{requests}. Thay xong là lưu luôn."
 envfiles:
+  only_first: "File còn %{n} environment nữa; chỉ cái đầu tiên được import. Hãy xuất từng cái một."
   globals_added: "Đã thêm %{variables} vào globals từ %{file}."
   globals_updated: "Đã thêm %{variables} vào globals và cập nhật %{updated} từ %{file}."
   import_tip: "Thêm biến từ file .env hoặc Postman environment; biến đã có sẽ nhận giá trị mới"
@@ -518,6 +526,9 @@ count:
   matches:
     one: "1 chỗ"
     other: "%{n} chỗ"
+  environments:
+    one: "1 environment"
+    other: "%{n} environment"
   times:
     one: "1 lần"
     other: "%{n} lần"
