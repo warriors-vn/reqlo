@@ -2,6 +2,7 @@
 //! response on the right.
 
 pub(crate) mod certs;
+mod compare_example;
 pub(crate) mod cookies;
 mod env_files;
 pub mod keys;
@@ -1088,7 +1089,12 @@ impl Workbench {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let ResponseEvent::SaveAsMock { status, content_type, body } = event;
+        let ResponseEvent::SaveAsMock { status, content_type, body } = event else {
+            if let ResponseEvent::Compare { status, content_type, body } = event {
+                self.compare_with_example(*status, content_type, body, window, cx);
+            }
+            return;
+        };
         let Main::Request(id) = &self.main else { return };
         if self.request(id).is_none() {
             return;

@@ -49,7 +49,7 @@ pub(super) fn render(left: &HistoryEntry, right: &HistoryEntry, cx: &App) -> Any
         .into_any_element()
 }
 
-fn changes(s: &Section) -> usize {
+pub(crate) fn changes(s: &Section) -> usize {
     match &s.body {
         Body::Rows(rows) => rows.iter().filter(|r| r.changed).count(),
         Body::Keys { entries, .. } => entries.len(),
@@ -57,7 +57,7 @@ fn changes(s: &Section) -> usize {
     }
 }
 
-fn section(s: &Section, cx: &App) -> AnyElement {
+pub(crate) fn section(s: &Section, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let muted = theme.muted_foreground;
     let (left_tint, right_tint) = (theme.warning.opacity(0.1), theme.info.opacity(0.1));

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::Value;
 
-use crate::model::{BodyType, FormDataKind, HistoryEntry, Kv, Millis, RequestSnapshot};
+use crate::model::{BodyType, FormDataKind, HistoryEntry, Kv, Millis, MockExample, RequestSnapshot};
 
 /// Lines past this many are left out of a text diff.
 const MAX_LINES: usize = 120;
@@ -239,6 +239,24 @@ pub fn sections(left: &HistoryEntry, right: &HistoryEntry, when: impl Fn(Millis)
     ]
 }
 
+/// A response against one of the request's saved examples, example on the
+/// left: to see what the API changed since the example was saved.
+pub fn against_example(example: &MockExample, status: u16, content_type: &str, response_body: &str) -> Vec<Section> {
+    // Only the media type: a charset added or dropped isn't a change.
+    let media = |ct: &str| or_dash(&ct.split(';').next().unwrap_or("").trim().to_ascii_lowercase());
+    vec![
+        Section {
+            title: "Status and type",
+            note: None,
+            body: Body::Rows(vec![
+                row("Status", example.status.to_string(), status.to_string()),
+                row("Content type", media(&example.content_type), media(content_type)),
+            ]),
+        },
+        Section { title: "Body", note: None, body: body(&example.body, response_body, true) },
+    ]
+}
+
 /// A body comparison: by JSON path when both sides parse, else by line.
 fn body(left: &str, right: &str, prefer_json: bool) -> Body {
     let (left, right) = (left.trim(), right.trim());
@@ -293,7 +311,13 @@ fn diff_json(l: &Value, r: &Value, path: String, depth: usize, out: &mut Vec<Key
         }
     }
     if l != r {
-        out.push(KeyDiff { key: path, left: summary(Some(l)), right: summary(Some(r)) });
+        // "5" against 5 would read the same, so other types show as JSON.
+        let (left, right) = if std::mem::discriminant(l) == std::mem::discriminant(r) {
+            (summary(Some(l)), summary(Some(r)))
+        } else {
+            (l.to_string(), r.to_string())
+        };
+        out.push(KeyDiff { key: path, left, right });
     }
 }
 
@@ -334,6 +358,26 @@ mod tests {
 
     fn section<'a>(s: &'a [Section], title: &str) -> &'a Body {
         &s.iter().find(|s| s.title == title).unwrap().body
+    }
+
+    #[test]
+    fn a_response_against_an_example() {
+        let example = MockExample {
+            status: 200,
+            content_type: "application/json".into(),
+            body: r#"{"id":1,"name":"a","old":true}"#.into(),
+            ..MockExample::default()
+        };
+        let s = against_example(&example, 200, "application/json; charset=utf-8", r#"{"id":1,"name":"b","new":2}"#);
+        let Body::Rows(rows) = section(&s, "Status and type") else { panic!() };
+        assert!(rows.iter().all(|r| !r.changed));
+        let Body::Keys { entries, .. } = section(&s, "Body") else { panic!() };
+        let keys: Vec<&str> = entries.iter().map(|e| e.key.as_str()).collect();
+        assert_eq!(keys, ["$.name", "$.new", "$.old"]);
+        assert_eq!((entries[2].left.as_str(), entries[2].right.as_str()), ("true", "—"));
+        let s = against_example(&example, 200, "application/json", r#"{"id":"1","name":"a","old":true}"#);
+        let Body::Keys { entries, .. } = section(&s, "Body") else { panic!() };
+        assert_eq!((entries[0].left.as_str(), entries[0].right.as_str()), ("1", "\"1\""));
     }
 
     #[test]

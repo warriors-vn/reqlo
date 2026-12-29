@@ -19,6 +19,7 @@ macro_rules! icons {
 icons! {
     "arrow-u-down-left",
     "broom",
+    "git-diff",
     "tree-structure",
     "sparkle",
     "shield-slash",
@@ -159,6 +160,7 @@ pub enum Ph {
     Wrap,
     ShieldSlash,
     ShieldCheck,
+    GitDiff,
 }
 
 impl IconNamed for Ph {
@@ -180,6 +182,7 @@ impl IconNamed for Ph {
             Ph::Wrap => "icons/arrow-u-down-left.svg",
             Ph::ShieldSlash => "icons/shield-slash.svg",
             Ph::ShieldCheck => "icons/shield-check.svg",
+            Ph::GitDiff => "icons/git-diff.svg",
         }
         .into()
     }

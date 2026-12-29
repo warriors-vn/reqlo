@@ -1,7 +1,7 @@
 //! Past executions: a searchable list grouped by day on the left, the chosen
 //! entry's request and saved response on the right.
 
-mod compare;
+pub(crate) mod compare;
 
 use std::collections::HashMap;
 use std::ops::Range;

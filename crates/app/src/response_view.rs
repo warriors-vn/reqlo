@@ -174,6 +174,8 @@ fn preview_for(r: &Response) -> Option<Preview> {
 pub enum ResponseEvent {
     /// Make this response the request's mock.
     SaveAsMock { status: u16, content_type: String, body: String },
+    /// Show what this response does differently from a saved example.
+    Compare { status: u16, content_type: String, body: String },
 }
 
 impl EventEmitter<ResponseEvent> for ResponseView {}
@@ -557,6 +559,21 @@ impl Render for ResponseView {
                 }))
         });
 
+        let compare = (self.mockable && !r.mocked && r.error.is_none() && r.status > 0).then(|| {
+            Button::new("compare-example")
+                .small()
+                .ghost()
+                .icon(Icon::new(crate::assets::Ph::GitDiff))
+                .tooltip("Compare with a saved example")
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let Some(r) = &this.response else { return };
+                    cx.emit(ResponseEvent::Compare {
+                        status: r.status,
+                        content_type: r.content_type().to_owned(),
+                        body: String::from_utf8_lossy(&r.body).into_owned(),
+                    });
+                }))
+        });
         let panes = self.panes();
         let pane = panes.get(self.tab).copied().unwrap_or(Pane::Body);
         let content = if let Some(error) = &r.error {
@@ -638,28 +655,35 @@ impl Render for ResponseView {
             .size_full()
             .child(
                 h_flex().justify_between().border_b_1().border_color(theme.border).child(status_line).child(
-                    h_flex().gap_2().px_3().children(find).children(download).children(save_mock).child(
-                        TabBar::new("response-tabs")
-                            .small()
-                            .selected_index(self.tab)
-                            .children(panes.iter().map(|pane| {
-                                Tab::new().label(match pane {
-                                    Pane::Events => format!("Events {}", self.events.as_ref().map_or(0, Vec::len)),
-                                    Pane::Preview => "Preview".into(),
-                                    Pane::Body if self.pretty => "Pretty".into(),
-                                    Pane::Body if self.panes()[0] != Pane::Body => "Raw".into(),
-                                    Pane::Body => "Body".into(),
-                                    Pane::Table => "Table".into(),
-                                    Pane::Raw => "Raw".into(),
-                                    Pane::Summary => "Summary".into(),
-                                    Pane::Headers => format!("Headers {}", r.headers.len()),
-                                })
-                            }))
-                            .on_click(cx.listener(|this, ix: &usize, _, cx| {
-                                this.tab = *ix;
-                                cx.notify();
-                            })),
-                    ),
+                    h_flex()
+                        .gap_2()
+                        .px_3()
+                        .children(find)
+                        .children(download)
+                        .children(compare)
+                        .children(save_mock)
+                        .child(
+                            TabBar::new("response-tabs")
+                                .small()
+                                .selected_index(self.tab)
+                                .children(panes.iter().map(|pane| {
+                                    Tab::new().label(match pane {
+                                        Pane::Events => format!("Events {}", self.events.as_ref().map_or(0, Vec::len)),
+                                        Pane::Preview => "Preview".into(),
+                                        Pane::Body if self.pretty => "Pretty".into(),
+                                        Pane::Body if self.panes()[0] != Pane::Body => "Raw".into(),
+                                        Pane::Body => "Body".into(),
+                                        Pane::Table => "Table".into(),
+                                        Pane::Raw => "Raw".into(),
+                                        Pane::Summary => "Summary".into(),
+                                        Pane::Headers => format!("Headers {}", r.headers.len()),
+                                    })
+                                }))
+                                .on_click(cx.listener(|this, ix: &usize, _, cx| {
+                                    this.tab = *ix;
+                                    cx.notify();
+                                })),
+                        ),
                 ),
             )
             .child(div().flex_1().min_h_0().child(content))

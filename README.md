@@ -33,6 +33,7 @@ Features
 * **Auth**: Basic, Digest (MD5 or SHA-256, answered after the server's challenge), Bearer, API key (header or query), AWS Signature V4 (with a session token for temporary credentials), and OAuth 2.0 (authorization code with PKCE, or client credentials), with expired tokens renewed before a send.
 * **GraphQL**: introspect a schema and get completion while writing a query.
 * **Local mock responses**: switch a request to mock mode and get a saved response back instantly, with zero network calls. Save several examples (a 200, a 404, an empty list) and pick which one the mock answers with; Postman examples import and export with them.
+* **Compare with an example**: put the last response next to a saved example to see the status, content type and JSON fields that changed, field by field.
 * **Cookie jar**: cookies servers set, redirects included, are kept per workspace and sent back to the same site; look through and delete them in the Cookies dialog. A Cookie header you write yourself wins.
 * **Proxy**: send through the system's proxy, none, or one you set in Settings (HTTP, HTTPS or SOCKS5, with a login and a list of hosts sent straight). WebSockets go through it too.
 * **Client certificates**: give a PEM certificate and key to the hosts that ask for one (mutual TLS), set per host in Settings.
