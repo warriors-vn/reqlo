@@ -502,13 +502,13 @@ impl RequestEditor {
                 let (_, rows) = url_query::split(&shown, &request.query_params);
                 (shown, rows)
             }
-            Protocol::Websocket => (request.url.clone(), request.query_params.clone()),
+            Protocol::Websocket | Protocol::Grpc => (request.url.clone(), request.query_params.clone()),
         };
         // The tab counts read the request, so it holds the rows shown.
         self.request.query_params = params.clone();
         self.url.update(cx, |s, cx| s.set_value(shown, window, cx));
         let m = match request.protocol {
-            Protocol::Websocket => Some(HttpMethod::ALL.len()),
+            Protocol::Websocket | Protocol::Grpc => Some(HttpMethod::ALL.len()),
             Protocol::Http => HttpMethod::ALL.iter().position(|m| *m == request.method),
         };
         self.method.update(cx, |s, cx| s.set_selected_index(m.map(IndexPath::new), window, cx));

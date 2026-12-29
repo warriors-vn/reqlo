@@ -67,8 +67,9 @@ fn items(e: &CollectionExport, parent: Option<&str>, warnings: &mut Vec<String>)
         out.push(Value::Object(item));
     }
     for r in requests {
-        if r.protocol == Protocol::Websocket {
-            warnings.push(format!("“{}”: left out; Postman collection files can't hold WebSocket requests.", name(r)));
+        if r.protocol != Protocol::Http {
+            let kind = if r.protocol == Protocol::Grpc { "gRPC" } else { "WebSocket" };
+            warnings.push(format!("“{}”: left out; Postman collection files can't hold {kind} requests.", name(r)));
             continue;
         }
         out.push(request(e, r, warnings));

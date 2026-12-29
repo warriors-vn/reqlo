@@ -13,6 +13,7 @@ pub mod export;
 pub mod file;
 pub mod git_export;
 pub mod graphql_schema;
+pub mod grpc;
 pub mod har;
 pub mod har_export;
 pub mod history;

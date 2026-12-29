@@ -337,8 +337,8 @@ runner:
     one: "1 iteration"
     other: "%{n} iterations"
   skipped:
-    one: "1 WebSocket request skipped"
-    other: "%{n} WebSocket requests skipped"
+    one: "1 WebSocket or gRPC request skipped"
+    other: "%{n} WebSocket or gRPC requests skipped"
   running: "Running %{n} of %{total}…"
   finished_at: "Finished %{at}."
   finished: "Finished."

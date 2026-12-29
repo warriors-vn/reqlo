@@ -483,8 +483,9 @@ fn send_one(options: Options) -> Result<bool, String> {
         None => data.requests.iter().collect(),
     };
     let request = find(&candidates, &options.target, "request", |r| &r.id, |r| &r.name)?;
-    if request.protocol == Protocol::Websocket {
-        return Err(format!("“{}” is a WebSocket request: open it in the app.", request.name));
+    if request.protocol != Protocol::Http {
+        let kind = if request.protocol == Protocol::Grpc { "gRPC" } else { "WebSocket" };
+        return Err(format!("“{}” is a {kind} request: open it in the app.", request.name));
     }
     let id = request.id.clone();
     let (result, rules, response) = session.run_one(&id, &(1, Vec::new()))?;
@@ -525,6 +526,7 @@ fn send_one(options: Options) -> Result<bool, String> {
 fn method_of(r: &ApiRequest) -> String {
     match r.protocol {
         reqlo_core::model::Protocol::Websocket => "WS".into(),
+        reqlo_core::model::Protocol::Grpc => "gRPC".into(),
         reqlo_core::model::Protocol::Http => r.method.as_str().into(),
     }
 }

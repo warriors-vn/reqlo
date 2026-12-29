@@ -102,7 +102,7 @@ pub fn requests_in_order<'a>(
     let mut out = Vec::new();
     walk(collection, folder, requests, folders, &mut out);
     let before = out.len();
-    out.retain(|r| r.protocol != Protocol::Websocket);
+    out.retain(|r| r.protocol == Protocol::Http);
     let skipped = before - out.len();
     (out, skipped)
 }

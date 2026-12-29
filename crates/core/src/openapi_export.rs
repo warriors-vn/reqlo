@@ -23,8 +23,9 @@ pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
     requests.sort_by(|a, b| a.position.total_cmp(&b.position).then(a.created_at.cmp(&b.created_at)));
     for r in requests {
         let name = if r.name.trim().is_empty() { "Untitled request" } else { r.name.as_str() };
-        if r.protocol == Protocol::Websocket {
-            warnings.push(format!("“{name}”: left out; OpenAPI describes HTTP operations, not WebSocket connections."));
+        if r.protocol != Protocol::Http {
+            let kind = if r.protocol == Protocol::Grpc { "gRPC calls" } else { "WebSocket connections" };
+            warnings.push(format!("“{name}”: left out; OpenAPI describes HTTP operations, not {kind}."));
             continue;
         }
         let Some(split) = split_url(&r.url) else {

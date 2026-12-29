@@ -21,6 +21,7 @@ pub fn method_color(method: HttpMethod, cx: &App) -> Hsla {
 pub fn request_badge(request: &ApiRequest, cx: &App) -> (&'static str, Hsla) {
     match request.protocol {
         Protocol::Websocket => ("WS", cx.theme().cyan),
+        Protocol::Grpc => ("gRPC", cx.theme().blue_light),
         Protocol::Http => (request.method.as_str(), method_color(request.method, cx)),
     }
 }

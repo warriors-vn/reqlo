@@ -336,8 +336,8 @@ runner:
     one: "1 vòng"
     other: "%{n} vòng"
   skipped:
-    one: "bỏ qua 1 request WebSocket"
-    other: "bỏ qua %{n} request WebSocket"
+    one: "bỏ qua 1 request WebSocket hoặc gRPC"
+    other: "bỏ qua %{n} request WebSocket hoặc gRPC"
   running: "Đang chạy %{n}/%{total}…"
   finished_at: "Xong lúc %{at}."
   finished: "Xong."

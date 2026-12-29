@@ -576,6 +576,7 @@ fn describe(error: &reqwest::Error, url: &Url) -> SendError {
 }
 
 pub mod digest;
+pub mod grpc;
 pub mod loopback;
 pub mod tunnel;
 pub mod ws;

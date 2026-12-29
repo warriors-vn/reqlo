@@ -449,6 +449,7 @@ pub enum Protocol {
     #[default]
     Http,
     Websocket,
+    Grpc,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -473,6 +474,28 @@ pub struct WsMessageDraft {
 pub struct WebSocketConfig {
     pub subprotocols: Vec<String>,
     pub message_drafts: Vec<WsMessageDraft>,
+}
+
+/// A `.proto` file chosen for a gRPC request, kept with it.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ProtoFile {
+    pub name: String,
+    pub source: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GrpcConfig {
+    pub protos: Vec<ProtoFile>,
+    /// `/package.Service/Method`.
+    pub method: String,
+}
+
+impl GrpcConfig {
+    pub fn is_empty(&self) -> bool {
+        self.protos.is_empty() && self.method.is_empty()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -736,6 +759,8 @@ pub struct ApiRequest {
     pub body_type: BodyType,
     pub body_drafts: BodyDrafts,
     pub websocket: WebSocketConfig,
+    #[serde(skip_serializing_if = "GrpcConfig::is_empty")]
+    pub grpc: GrpcConfig,
     pub auth: Auth,
     pub extracts: Vec<ExtractRule>,
     pub assertions: Vec<AssertionRule>,
@@ -778,6 +803,7 @@ impl Default for ApiRequest {
             body_type: BodyType::None,
             body_drafts: BodyDrafts::default(),
             websocket: WebSocketConfig::default(),
+            grpc: GrpcConfig::default(),
             auth: Auth::default(),
             extracts: Vec::new(),
             assertions: Vec::new(),
