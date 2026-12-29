@@ -13,7 +13,7 @@ pub const CONTEXT: &str = "Workbench";
 pub const TREE_CONTEXT: &str = "Tree";
 
 // The sidebar tree's keys: move the cursor, fold and unfold, open.
-actions!(reqlo, [TreeUp, TreeDown, TreeExpand, TreeCollapse, TreeOpen]);
+actions!(reqlo, [TreeUp, TreeDown, TreeExpand, TreeCollapse, TreeOpen, TreeClearPicks]);
 
 actions!(
     reqlo,
@@ -108,6 +108,7 @@ const LIST_KEYS: &[Entry] = &[
     (&TreeExpand, "Unfold, or step into"),
     (&TreeCollapse, "Fold, or step out"),
     (&TreeOpen, "Open the row"),
+    (&TreeClearPicks, "Unpick the picked requests"),
 ];
 
 /// Commands only the palette offers.
@@ -176,6 +177,7 @@ pub fn init(cx: &mut App) {
         // The last binding is the one the shortcuts dialog shows.
         in_tree("space", Box::new(TreeOpen), cx),
         in_tree("enter", Box::new(TreeOpen), cx),
+        in_tree("escape", Box::new(TreeClearPicks), cx),
     ];
     cx.bind_keys(tree_bindings);
     // A focused dropdown (the method, the body type) binds the same keys to
@@ -229,7 +231,9 @@ impl Workbench {
                 }
             }))
             .on_action(cx.listener(|this, _: &DeleteItem, window, cx| {
-                if this.main.is_item() {
+                if !this.picked.is_empty() {
+                    this.delete_picked(window, cx);
+                } else if this.main.is_item() {
                     this.delete(this.main.clone(), window, cx);
                 }
             }))

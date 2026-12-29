@@ -7,6 +7,7 @@ pub mod keys;
 mod menu;
 mod onboarding;
 mod palette;
+mod picks;
 mod preview;
 pub(crate) mod proxy;
 mod run;
@@ -114,6 +115,10 @@ pub struct Workbench {
     collapsed: HashSet<String>,
     /// A delete waiting for its second click.
     confirm_delete: Option<String>,
+    /// Requests picked in the sidebar to delete or move together, and the
+    /// one a Shift click picks from.
+    picked: Vec<String>,
+    pick_anchor: Option<String>,
     /// The sidebar tree's scroll position, which a drag near its top or
     /// bottom edge moves.
     tree_scroll: UniformListScrollHandle,
@@ -248,6 +253,8 @@ impl Workbench {
             env_select,
             collapsed: HashSet::new(),
             confirm_delete: None,
+            picked: Vec::new(),
+            pick_anchor: None,
             tree_scroll: UniformListScrollHandle::new(),
             tree_autoscroll: px(0.),
             tree_autoscroll_task: None,
@@ -331,6 +338,7 @@ impl Workbench {
         self.refresh_env_select(window, cx);
         self.refresh_runs(cx);
         self.prune_tabs();
+        self.prune_picks();
         self.check_onboarding(window, cx);
         cx.notify();
     }
@@ -1465,11 +1473,7 @@ impl Workbench {
             return;
         }
         self.confirm_delete = None;
-        // Where the open request's tab was, to show a neighbour if it goes.
-        let tab_ix = match &self.main {
-            Main::Request(id) => self.tabs.iter().position(|t| t == id),
-            _ => None,
-        };
+        let tab_ix = self.open_tab_index();
         let result = match &target {
             Main::Request(id) => self.store.delete::<ApiRequest>(id),
             Main::Collection(id) => self.store.delete_collection(&self.data, id),
@@ -1480,6 +1484,20 @@ impl Workbench {
         if let Err(e) = result {
             return self.notify_error(format!("Couldn't delete: {e}"), window, cx);
         }
+        self.after_delete(tab_ix, window, cx);
+    }
+
+    /// Where the open request's tab is, to show a neighbour if it goes.
+    fn open_tab_index(&self) -> Option<usize> {
+        match &self.main {
+            Main::Request(id) => self.tabs.iter().position(|t| t == id),
+            _ => None,
+        }
+    }
+
+    /// Catches up with a delete: closes what went, and shows a neighbour of
+    /// the open request if it was one of them.
+    fn after_delete(&mut self, tab_ix: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         self.reload(window, cx);
         // Connections of requests that are gone close with them.
         let orphans: Vec<String> =
@@ -1996,7 +2014,7 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let key = target_key(&target);
-        let selected = self.main == target;
+        let selected = self.main == target || self.is_picked(&target);
         let cursor = self.tree_focused && self.tree_cursor.as_ref().is_some_and(|(s, m)| *s == section && *m == target);
         let ring = cx.theme().ring;
         // Rows outside the tree (favorites) neither move nor take drops.
@@ -2040,7 +2058,12 @@ impl Workbench {
             .on_click(cx.listener({
                 let target = target.clone();
                 let section = tree::section(section);
-                move |this, _, window, cx| {
+                move |this, event: &ClickEvent, window, cx| {
+                    match &target {
+                        Main::Request(id) if this.pick_click(id, event.modifiers(), cx) => return,
+                        Main::Request(_) => {}
+                        _ => this.clear_picks(cx),
+                    }
                     // A click puts the keys' cursor on the row, and the keys
                     // in the tree, so the arrows carry on from it.
                     this.tree_cursor = Some((section, target.clone()));
@@ -2239,6 +2262,7 @@ impl Workbench {
     }
 
     fn render_sidebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let pick_bar = self.render_pick_bar(cx);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let env_id = self.active_env.clone();
@@ -2259,6 +2283,7 @@ impl Workbench {
         .on_action(cx.listener(|this, _: &keys::TreeExpand, _, cx| this.expand_tree_cursor(cx)))
         .on_action(cx.listener(|this, _: &keys::TreeCollapse, _, cx| this.collapse_tree_cursor(cx)))
         .on_action(cx.listener(|this, _: &keys::TreeOpen, window, cx| this.open_tree_cursor(window, cx)))
+        .on_action(cx.listener(|this, _: &keys::TreeClearPicks, _, cx| this.clear_picks(cx)))
         .on_drag_move::<TreeDrag>(cx.listener(|this, e: &DragMoveEvent<TreeDrag>, _, cx| {
             this.tree_autoscroll = edge_scroll(e.event.position, e.bounds);
             this.autoscroll_tree(cx);
@@ -2365,6 +2390,7 @@ impl Workbench {
                 ),
             )
             .children(onboarding)
+            .children(pick_bar)
             .child(if empty {
                 div()
                     .flex_1()

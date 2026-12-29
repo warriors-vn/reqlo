@@ -63,7 +63,13 @@ impl Workbench {
             Main::Folder(id) => (Dragged::Folder(id.clone()), d.folders.iter().find(|f| &f.id == id)?.name.clone()),
             Main::Request(id) => {
                 let r = d.requests.iter().find(|r| &r.id == id)?;
-                let name = if r.name.trim().is_empty() { "Untitled request".to_owned() } else { r.name.clone() };
+                let name = if self.picked.len() > 1 && self.picked.contains(id) {
+                    format!("{} requests", self.picked.len())
+                } else if r.name.trim().is_empty() {
+                    "Untitled request".to_owned()
+                } else {
+                    r.name.clone()
+                };
                 (Dragged::Request(id.clone()), name)
             }
             _ => return None,
@@ -71,11 +77,41 @@ impl Workbench {
         Some(TreeDrag { item, name: name.into(), grab: Point::default() })
     }
 
+    /// Drops a dragged row; dragging one of the picked requests moves them all.
     pub(super) fn drop_on(&mut self, item: &Dragged, on: &DropOn, window: &mut Window, cx: &mut Context<Self>) {
+        let items = match item {
+            Dragged::Request(id) if self.picked.contains(id) => {
+                self.picked_in_order(cx).into_iter().map(Dragged::Request).collect()
+            }
+            _ => vec![item.clone()],
+        };
+        self.move_items(items, on, window, cx);
+    }
+
+    /// Moves each item in turn, so dropped together they keep their order.
+    pub(super) fn move_items(&mut self, items: Vec<Dragged>, on: &DropOn, window: &mut Window, cx: &mut Context<Self>) {
+        let mut any = false;
+        for item in &items {
+            // A request dropped before itself, one of the moved, stays put.
+            if matches!((item, on), (Dragged::Request(a), DropOn::Request(b)) if a == b) {
+                continue;
+            }
+            if !self.move_one(item, on, window, cx) {
+                break;
+            }
+            any = true;
+        }
+        if any {
+            self.reload(window, cx);
+        }
+    }
+
+    /// Moves one item and keeps `data` in step; false if saving it failed.
+    fn move_one(&mut self, item: &Dragged, on: &DropOn, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let d = &self.data;
-        let Some(moved) = tree::move_item(&d.collections, &d.folders, &d.requests, item, on) else { return };
+        let Some(moved) = tree::move_item(&d.collections, &d.folders, &d.requests, item, on) else { return true };
         if moved.is_empty() {
-            return;
+            return true;
         }
         // Show where it went.
         match on {
@@ -93,6 +129,7 @@ impl Workbench {
         });
         if let Err(e) = saved {
             self.notify_error(format!("Couldn't move it: {e}"), window, cx);
+            return false;
         }
         // The open request's editor holds its own copy: keep its place in step.
         if let Main::Request(open) = &self.main
@@ -100,7 +137,23 @@ impl Workbench {
         {
             self.editor.update(cx, |e, _| e.set_place(r.collection_id.clone(), r.folder_id.clone(), r.position));
         }
-        self.reload(window, cx);
+        let d = &mut self.data;
+        for c in moved.collections {
+            if let Some(slot) = d.collections.iter_mut().find(|x| x.id == c.id) {
+                *slot = c;
+            }
+        }
+        for f in moved.folders {
+            if let Some(slot) = d.folders.iter_mut().find(|x| x.id == f.id) {
+                *slot = f;
+            }
+        }
+        for r in moved.requests {
+            if let Some(slot) = d.requests.iter_mut().find(|x| x.id == r.id) {
+                *slot = r;
+            }
+        }
+        true
     }
 }
 
