@@ -56,11 +56,13 @@ pub struct RunnerView {
     /// Why the run ended before its last request.
     stopped: Option<String>,
     delay: Entity<InputState>,
+    /// How many times to run without a data file.
+    repeat: Entity<InputState>,
     stop_on_failure: bool,
     /// A data file's name and rows: the run goes through its requests once per row.
     data: Option<(String, Vec<runner::Iteration>)>,
     data_error: Option<String>,
-    /// Iterations in the run going on or last run; 0 without a data file.
+    /// Iterations in the run going on or last run; 0 for a single plain pass.
     iterations: usize,
 }
 
@@ -77,6 +79,7 @@ impl RunnerView {
             running: false,
             stopped: None,
             delay: cx.new(|cx| InputState::new(window, cx).placeholder("0")),
+            repeat: cx.new(|cx| InputState::new(window, cx).placeholder("1")),
             stop_on_failure: false,
             data: None,
             data_error: None,
@@ -84,9 +87,16 @@ impl RunnerView {
         }
     }
 
-    /// The data file's rows, when one is chosen.
-    pub fn iterations(&self) -> Option<Vec<runner::Iteration>> {
-        self.data.as_ref().map(|(_, rows)| rows.clone())
+    /// The passes to make: the data file's rows when one is chosen, else
+    /// as many empty ones as asked for; `None` for a single plain pass.
+    pub fn iterations(&self, cx: &App) -> Option<Vec<runner::Iteration>> {
+        if let Some((_, rows)) = &self.data {
+            return Some(rows.clone());
+        }
+        match runner::parse_iterations(&self.repeat.read(cx).value()) {
+            1 => None,
+            n => Some(vec![Vec::new(); n]),
+        }
     }
 
     fn pick_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -118,15 +128,26 @@ impl RunnerView {
         !self.label.is_empty()
     }
 
-    /// The pause between requests in milliseconds, and whether to stop at
-    /// the first failure.
-    pub fn options(&self, cx: &App) -> (u64, bool) {
-        (runner::parse_delay(&self.delay.read(cx).value()), self.stop_on_failure)
+    /// The pause between requests in milliseconds, whether to stop at the
+    /// first failure, and how many times to run without a data file.
+    pub fn options(&self, cx: &App) -> (u64, bool, usize) {
+        (
+            runner::parse_delay(&self.delay.read(cx).value()),
+            self.stop_on_failure,
+            runner::parse_iterations(&self.repeat.read(cx).value()),
+        )
     }
 
-    pub fn set_options(&mut self, delay: u64, stop_on_failure: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn set_options(
+        &mut self,
+        (delay, stop_on_failure, repeat): (u64, bool, usize),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let text = if delay == 0 { String::new() } else { delay.to_string() };
         self.delay.update(cx, |d, cx| d.set_value(text, window, cx));
+        let text = if repeat <= 1 { String::new() } else { repeat.to_string() };
+        self.repeat.update(cx, |d, cx| d.set_value(text, window, cx));
         self.stop_on_failure = stop_on_failure;
         cx.notify();
     }
@@ -431,6 +452,11 @@ impl Render for RunnerView {
                                     .child(div().w(px(80.)).child(Input::new(&self.delay).small().id("run-delay")))
                                     .child(div().text_color(muted).child("ms between requests")),
                             )
+                            .when(self.data.is_none(), |el| {
+                                el.child(h_flex().gap_2().child("Iterations").child(
+                                    div().w(px(64.)).child(Input::new(&self.repeat).small().id("run-iterations")),
+                                ))
+                            })
                             .child(
                                 Checkbox::new("run-stop-on-failure")
                                     .checked(self.stop_on_failure)

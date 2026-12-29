@@ -40,10 +40,11 @@ impl From<String> for Halt {
 impl Workbench {
     pub(super) fn restore_runner_options(&self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.store.setting(OPTIONS_SETTING).ok().flatten().unwrap_or_default();
-        let (delay, stop) = saved.split_once(',').unwrap_or(("0", "false"));
-        let delay = runner::parse_delay(delay);
-        let stop = stop == "true";
-        self.runner.update(cx, |r, cx| r.set_options(delay, stop, window, cx));
+        let mut parts = saved.split(',');
+        let delay = runner::parse_delay(parts.next().unwrap_or("0"));
+        let stop = parts.next() == Some("true");
+        let repeat = runner::parse_iterations(parts.next().unwrap_or("1"));
+        self.runner.update(cx, |r, cx| r.set_options((delay, stop, repeat), window, cx));
     }
 
     pub(super) fn on_runner_event(
@@ -92,8 +93,8 @@ impl Workbench {
 
         let (requests, skipped) =
             runner::requests_in_order(&collection, folder.as_deref(), &self.data.requests, &self.data.folders);
-        // Without a data file, one pass with no extra variables.
-        let data = self.runner.read(cx).iterations();
+        // The data file's rows, or repeats with no extra variables.
+        let data = self.runner.read(cx).iterations(cx);
         let iterations = data.as_ref().map_or(0, Vec::len);
         let passes: Vec<(Option<usize>, runner::Iteration)> = match data {
             Some(rows) => rows.into_iter().enumerate().map(|(ix, row)| (Some(ix + 1), row)).collect(),
@@ -115,8 +116,8 @@ impl Workbench {
                 steps.push((r.id.clone(), values.clone()));
             }
         }
-        let (delay, stop_on_failure) = self.runner.read(cx).options(cx);
-        let _ = self.store.set_setting(OPTIONS_SETTING, Some(&format!("{delay},{stop_on_failure}")));
+        let (delay, stop_on_failure, repeat) = self.runner.read(cx).options(cx);
+        let _ = self.store.set_setting(OPTIONS_SETTING, Some(&format!("{delay},{stop_on_failure},{repeat}")));
 
         self.run_generation += 1;
         let generation = self.run_generation;

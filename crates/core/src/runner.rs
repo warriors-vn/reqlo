@@ -51,8 +51,17 @@ pub fn parse_delay(text: &str) -> u64 {
         .map_or(0, |n| (n.round() as u64).min(MAX_DELAY_MS))
 }
 
-/// The most iterations a data file may hold.
+/// The most iterations a data file may hold, or a run may repeat.
 pub const MAX_ITERATIONS: usize = 10_000;
+
+/// How many times to run, as typed: at least once, at most [`MAX_ITERATIONS`].
+pub fn parse_iterations(text: &str) -> usize {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map_or(1, |n| (n.round() as usize).min(MAX_ITERATIONS))
+}
 
 /// One iteration's values: a data file's row, as variables.
 pub type Iteration = Vec<(String, String)>;
@@ -509,6 +518,11 @@ mod tests {
         assert_eq!(parse_delay("-5"), 0);
         assert_eq!(parse_delay(" 250 "), 250);
         assert_eq!(parse_delay("999999"), MAX_DELAY_MS);
+        assert_eq!(parse_iterations(""), 1);
+        assert_eq!(parse_iterations("0"), 1);
+        assert_eq!(parse_iterations("x"), 1);
+        assert_eq!(parse_iterations(" 5 "), 5);
+        assert_eq!(parse_iterations("1e9"), MAX_ITERATIONS);
     }
 
     #[test]
