@@ -1672,7 +1672,47 @@ impl Workbench {
         .detach();
     }
 
-    /// A Bruno collection folder: its `.bru` files and `bruno.json`.
+    /// A folder exported as one file per request (maybe edited in its Git
+    /// repo since): the collection with the same id takes its state.
+    fn sync_git_folder(&mut self, files: &[(String, String)], window: &mut Window, cx: &mut Context<Self>) {
+        let (export, warnings) = match reqlo_core::git_export::read(files) {
+            Ok(read) => read,
+            Err(e) => return self.notify_error(e, window, cx),
+        };
+        let name = export.collection.name.clone();
+        let synced = match self.store.sync_collection(&self.data, export) {
+            Ok(s) => s,
+            Err(e) => return self.notify_error(t!("import.failed", error = e).into_owned(), window, cx),
+        };
+        self.reload(window, cx);
+        // The open page shows what the files said, or nothing if they dropped it.
+        let main = match &self.main {
+            Main::Request(id) if self.request(id).is_none() => Main::Empty,
+            Main::Folder(id) if !self.data.folders.iter().any(|f| &f.id == id) => Main::Empty,
+            other => other.clone(),
+        };
+        self.open(main, window, cx);
+        let message = if synced.new_collection {
+            t!("import.git_new", name = name, count = plural("count.requests", synced.added)).into_owned()
+        } else if synced.added + synced.updated + synced.removed == 0 {
+            t!("import.git_same", name = name).into_owned()
+        } else {
+            t!(
+                "import.git_synced",
+                name = name,
+                added = synced.added,
+                updated = synced.updated,
+                removed = synced.removed
+            )
+            .into_owned()
+        };
+        window.push_notification(Notification::success(message), cx);
+        if !warnings.is_empty() {
+            notify_warnings(&warnings, window, cx);
+        }
+    }
+
+    /// A Bruno collection folder, or a folder Reqlo exported for Git.
     fn import_dir(&mut self, dir: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
         if dir.is_file() {
             return self.import_file(dir, window, cx);
@@ -1689,7 +1729,7 @@ impl Workbench {
                     if !name.starts_with('.') && name != "node_modules" && files.len() < 5000 {
                         stack.push(path);
                     }
-                } else if name.ends_with(".bru") || (name == "bruno.json" && at == dir) {
+                } else if name.ends_with(".bru") || name.ends_with(".json") {
                     let Ok(text) = std::fs::read_to_string(&path) else { continue };
                     let Ok(rel) = path.strip_prefix(dir) else { continue };
                     let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
@@ -1697,6 +1737,10 @@ impl Workbench {
                 }
             }
         }
+        if reqlo_core::git_export::looks_like(&files) {
+            return self.sync_git_folder(&files, window, cx);
+        }
+        files.retain(|(p, _)| p.ends_with(".bru") || p == "bruno.json");
         if !files.iter().any(|(p, _)| p.ends_with(".bru")) {
             return self.notify_error(t!("import.not_bruno", path = dir.display()).into_owned(), window, cx);
         }

@@ -7,7 +7,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use crate::export::CollectionExport;
-use crate::model::Folder;
+use crate::model::{ApiRequest, Collection, Folder, new_id};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct GitFile {
@@ -52,6 +52,7 @@ pub fn files(export: &CollectionExport) -> Vec<GitFile> {
         path: "_collection.json".into(),
         content: pretty(&json!({
             "id": c.id, "name": c.name, "position": c.position, "createdAt": c.created_at, "defaults": c.defaults,
+            "docs": c.docs,
         })),
     }];
 
@@ -87,6 +88,7 @@ pub fn files(export: &CollectionExport) -> Vec<GitFile> {
             path: format!("{path}/_folder.json"),
             content: pretty(&json!({
                 "id": f.id, "name": f.name, "position": f.position, "createdAt": f.created_at, "defaults": f.defaults,
+                "docs": f.docs,
             })),
         });
     }
@@ -101,6 +103,117 @@ pub fn files(export: &CollectionExport) -> Vec<GitFile> {
         files.push(GitFile { path, content: pretty(r) });
     }
     files
+}
+
+/// Whether `paths` look like a folder [`files`] wrote: a `_collection.json`
+/// at the top.
+pub fn looks_like(paths: &[(String, String)]) -> bool {
+    paths.iter().any(|(p, _)| p == "_collection.json")
+}
+
+/// Reads back a folder [`files`] wrote, maybe edited since: a folder that
+/// moved in the tree, a request file copied or written by hand, a JSON
+/// field changed. Where a file sits says which folder it's in. Gives the
+/// collection and a warning for each file it couldn't read.
+pub fn read(paths: &[(String, String)]) -> Result<(CollectionExport, Vec<String>), String> {
+    let mut warnings = Vec::new();
+    let parse = |path: &str, text: &str| -> Result<serde_json::Value, String> {
+        serde_json::from_str::<serde_json::Value>(text)
+            .map_err(|e| format!("{path} isn't valid JSON ({e}), so it was skipped."))
+            .and_then(|v| {
+                if v.is_object() { Ok(v) } else { Err(format!("{path} isn't a JSON object, so it was skipped.")) }
+            })
+    };
+    let (_, text) = paths
+        .iter()
+        .find(|(p, _)| p == "_collection.json")
+        .ok_or("There's no _collection.json at the top of this folder.")?;
+    let mut collection: Collection =
+        serde_json::from_value(parse("_collection.json", text)?).map_err(|e| format!("_collection.json: {e}"))?;
+    if collection.id.trim().is_empty() {
+        collection.id = new_id();
+    }
+    let mut sorted: Vec<&(String, String)> = paths.iter().filter(|(p, _)| p.ends_with(".json")).collect();
+    // Parents' _folder.json before their children's.
+    sorted.sort_by_key(|(p, _)| (p.matches('/').count(), p.clone()));
+
+    let mut folders: Vec<Folder> = Vec::new();
+    let mut dirs: HashMap<String, String> = HashMap::new();
+    let mut seen: HashSet<String> = HashSet::new();
+    let parent_of = |path: &str| path.rsplit_once('/').map(|(d, _)| d.to_owned()).unwrap_or_default();
+    for (path, text) in sorted.iter().filter(|(p, _)| p.ends_with("/_folder.json")) {
+        let dir = parent_of(path);
+        let value = match parse(path, text) {
+            Ok(v) => v,
+            Err(e) => {
+                warnings.push(e);
+                continue;
+            }
+        };
+        let mut folder: Folder = match serde_json::from_value(value) {
+            Ok(f) => f,
+            Err(e) => {
+                warnings.push(format!("{path}: {e}"));
+                continue;
+            }
+        };
+        if folder.id.trim().is_empty() || !seen.insert(folder.id.clone()) {
+            folder.id = new_id();
+            seen.insert(folder.id.clone());
+        }
+        folder.collection_id.clone_from(&collection.id);
+        folder.parent_folder_id = dirs.get(&parent_of(&dir)).cloned();
+        if folder.name.trim().is_empty() {
+            folder.name = dir.rsplit('/').next().unwrap_or(&dir).to_owned();
+        }
+        dirs.insert(dir, folder.id.clone());
+        folders.push(folder);
+    }
+
+    let mut requests: Vec<ApiRequest> = Vec::new();
+    for (path, text) in sorted.iter().filter(|(p, _)| {
+        let name = p.rsplit('/').next().unwrap_or(p);
+        !name.starts_with('_')
+    }) {
+        let value = match parse(path, text) {
+            Ok(v) => v,
+            Err(e) => {
+                warnings.push(e);
+                continue;
+            }
+        };
+        let mut request: ApiRequest = match serde_json::from_value(value) {
+            Ok(r) => r,
+            Err(e) => {
+                warnings.push(format!("{path}: {e}"));
+                continue;
+            }
+        };
+        let dir = parent_of(path);
+        if !dir.is_empty() && !dirs.contains_key(&dir) {
+            warnings.push(format!("{path} is in a folder with no _folder.json, so it went to the collection's top."));
+        }
+        // A copied file keeps its original's id: give the copy its own.
+        if request.id.trim().is_empty() || !seen.insert(request.id.clone()) {
+            request.id = new_id();
+            seen.insert(request.id.clone());
+        }
+        request.collection_id = Some(collection.id.clone());
+        request.folder_id = dirs.get(&dir).cloned();
+        if request.name.trim().is_empty() {
+            request.name = path.rsplit('/').next().unwrap_or(path).trim_end_matches(".json").to_owned();
+        }
+        requests.push(request);
+    }
+    let export = CollectionExport {
+        schema: "reqlo.collection".into(),
+        version: 1,
+        exported_at: crate::model::now_ms(),
+        collection,
+        folders,
+        requests,
+    };
+    Ok((export, warnings))
 }
 
 #[cfg(test)]
@@ -162,5 +275,62 @@ mod tests {
         let collection: serde_json::Value = serde_json::from_str(&files(&export)[0].content).unwrap();
         assert_eq!(collection["name"], "Shop");
         assert!(collection.get("defaults").is_some());
+    }
+
+    #[test]
+    fn reads_back_what_it_wrote() {
+        let mut export = CollectionExport {
+            schema: "reqlo.collection".into(),
+            version: 1,
+            exported_at: 0,
+            collection: Collection {
+                id: "c".into(),
+                name: "Shop".into(),
+                docs: "# Shop".into(),
+                ..Collection::default()
+            },
+            folders: vec![folder("a", None, "Users", 0.0), folder("n", Some("a"), "Admin", 0.0)],
+            requests: vec![
+                request("Get user", Some("a"), 1.0),
+                request("Ban", Some("n"), 0.0),
+                request("Health", None, 1.0),
+            ],
+        };
+        for (i, r) in export.requests.iter_mut().enumerate() {
+            r.id = format!("r{i}");
+            r.collection_id = Some("c".into());
+        }
+        for f in &mut export.folders {
+            f.collection_id = "c".into();
+        }
+        let written: Vec<(String, String)> = files(&export).into_iter().map(|f| (f.path, f.content)).collect();
+        let (back, warnings) = read(&written).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back.collection, export.collection);
+        assert_eq!(back.folders, export.folders);
+        let mut requests = back.requests.clone();
+        requests.sort_by(|a, b| a.id.cmp(&b.id));
+        assert_eq!(requests, export.requests);
+
+        // Edited in the repo: Ban moved to the top, Health copied, a bad file.
+        let mut edited: Vec<(String, String)> = written
+            .iter()
+            .map(
+                |(p, t)| {
+                    if p == "users/admin/ban.json" { ("ban.json".into(), t.clone()) } else { (p.clone(), t.clone()) }
+                },
+            )
+            .collect();
+        let health = written.iter().find(|(p, _)| p == "health.json").unwrap().1.clone();
+        edited.push(("users/health-copy.json".into(), health));
+        edited.push(("broken.json".into(), "{".into()));
+        let (back, warnings) = read(&edited).unwrap();
+        assert_eq!(warnings.len(), 1);
+        let ban = back.requests.iter().find(|r| r.name == "Ban").unwrap();
+        assert_eq!((ban.id.as_str(), ban.folder_id.as_deref()), ("r1", None));
+        let copies: Vec<_> = back.requests.iter().filter(|r| r.name == "Health").collect();
+        assert_eq!(copies.len(), 2);
+        assert_ne!(copies[0].id, copies[1].id);
+        assert!(read(&[("x.json".into(), "{}".into())]).is_err());
     }
 }

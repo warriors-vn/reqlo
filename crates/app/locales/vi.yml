@@ -76,7 +76,7 @@ erase:
   failed: "Không xoá được dữ liệu: %{error}"
 sidebar:
   import_file: "Import một file…"
-  import_folder: "Import thư mục Bruno…"
+  import_folder: "Import thư mục (Bruno, hoặc Reqlo cho Git)…"
   search: Tìm request…
   favorite: Thêm vào yêu thích
   unfavorite: Bỏ khỏi yêu thích
@@ -275,7 +275,10 @@ import:
   bruno: collection Bruno “%{name}”
   hoppscotch: collection Hoppscotch “%{name}”
   with_envs: " cùng %{envs}"
-  not_bruno: "%{path} không có file .bru nào nên không phải collection Bruno."
+  not_bruno: "%{path} không có file .bru hay _collection.json, nên không phải collection Bruno hay thư mục Git của Reqlo."
+  git_new: "Đã import collection “%{name}” từ thư mục Git (%{count})."
+  git_same: "“%{name}” đã khớp với thư mục Git."
+  git_synced: "Đã cập nhật “%{name}” từ thư mục Git: thêm %{added}, sửa %{updated}, xoá %{removed}."
   done: Đã import %{what}%{count}.
   failed: "Import không được: %{error}"
 export:
@@ -284,7 +287,7 @@ export:
   postman: Thư mục, request, xác thực và biến; không có script.
   openapi: Path, tham số và body mẫu, làm spec khởi đầu.
   git: Thư mục Git
-  git_hint: Một thư mục, mỗi request một file JSON, để commit và review dạng diff.
+  git_hint: Một thư mục, mỗi request một file JSON, để commit và review dạng diff. Import lại thư mục để nạp các chỗ đã sửa.
   secrets_left_out: "Mật khẩu, token và biến bí mật được bỏ ra; {{variables}} vẫn giữ."
   done: Đã xuất ra %{path}.
   files_done: Đã xuất %{n} file ra %{path}.
@@ -427,7 +430,7 @@ keys:
   toggle_theme: "Đổi sáng và tối"
   import_curl: "Import một lệnh cURL"
   import_file: "Import một file"
-  import_folder: "Import thư mục Bruno"
+  import_folder: "Import thư mục (Bruno, hoặc Reqlo cho Git)…"
   export_workspace: "Xuất workspace"
   show_shortcuts: "Phím tắt"
   tree_up: "Dòng trước"

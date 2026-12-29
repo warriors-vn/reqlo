@@ -77,7 +77,7 @@ erase:
   failed: "Couldn't erase local data: %{error}"
 sidebar:
   import_file: "Import a file…"
-  import_folder: "Import a Bruno folder…"
+  import_folder: "Import a folder (Bruno, or Reqlo for Git)…"
   search: Search requests…
   favorite: Add to favorites
   unfavorite: Remove from favorites
@@ -276,7 +276,10 @@ import:
   bruno: Bruno collection “%{name}”
   hoppscotch: Hoppscotch collection “%{name}”
   with_envs: " and %{envs}"
-  not_bruno: "%{path} has no .bru files, so it isn't a Bruno collection."
+  not_bruno: "%{path} has no .bru files and no _collection.json, so it isn't a Bruno collection or a Reqlo Git folder."
+  git_new: "Imported the collection “%{name}” from its Git folder (%{count})."
+  git_same: "“%{name}” already matches its Git folder."
+  git_synced: "Updated “%{name}” from its Git folder: %{added} added, %{updated} changed, %{removed} removed."
   done: Imported the %{what}%{count}.
   failed: "Import failed: %{error}"
 export:
@@ -285,7 +288,7 @@ export:
   postman: Folders, requests, auth and variables; no scripts.
   openapi: Paths, parameters and example bodies, as a starting spec.
   git: Git folder
-  git_hint: A folder with one JSON file per request, to commit and review as diffs.
+  git_hint: A folder with one JSON file per request, to commit and review as diffs. Import the folder to bring edits back.
   secrets_left_out: "Passwords, tokens and secret variables are left out; {{variables}} stay."
   done: Exported to %{path}.
   files_done: Exported %{n} files to %{path}.
@@ -428,7 +431,7 @@ keys:
   toggle_theme: "Switch light and dark"
   import_curl: "Import a cURL command"
   import_file: "Import a file"
-  import_folder: "Import a Bruno folder"
+  import_folder: "Import a folder (Bruno, or Reqlo for Git)…"
   export_workspace: "Export the workspace"
   show_shortcuts: "Keyboard shortcuts"
   tree_up: "Previous row"

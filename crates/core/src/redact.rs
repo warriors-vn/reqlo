@@ -114,6 +114,77 @@ pub fn summary(left_out: usize) -> Option<String> {
     })
 }
 
+/// Puts back what an export blanked, from the copy already here: reading
+/// an exported folder back must not wipe the passwords and tokens it left
+/// out. Only empty fields are filled, so a value changed in the files wins.
+pub mod restore {
+    use super::CREDENTIAL_HEADERS;
+    use crate::model::{ApiRequest, Auth, Kv, RequestDefaults};
+
+    fn fill(incoming: &mut String, existing: &str) {
+        if incoming.is_empty() {
+            existing.clone_into(incoming);
+        }
+    }
+
+    fn fill_opt(incoming: &mut Option<String>, existing: &Option<String>) {
+        if incoming.as_deref().unwrap_or("").is_empty() && existing.as_deref().is_some_and(|e| !e.is_empty()) {
+            incoming.clone_from(existing);
+        }
+    }
+
+    pub fn auth(incoming: &mut Auth, existing: &Auth) {
+        if incoming.kind != existing.kind {
+            return;
+        }
+        fill_opt(&mut incoming.password, &existing.password);
+        fill_opt(&mut incoming.token, &existing.token);
+        fill_opt(&mut incoming.value, &existing.value);
+        if let (Some(a), Some(b)) = (&mut incoming.aws, &existing.aws) {
+            fill(&mut a.secret_key, &b.secret_key);
+            fill_opt(&mut a.session_token, &b.session_token);
+        }
+        if let (Some(a), Some(b)) = (&mut incoming.oauth2, &existing.oauth2) {
+            fill_opt(&mut a.client_secret, &b.client_secret);
+            if a.cached_token.is_none() {
+                a.cached_token.clone_from(&b.cached_token);
+            }
+        }
+    }
+
+    pub fn headers(incoming: &mut [Kv], existing: &[Kv]) {
+        for h in incoming.iter_mut().filter(|h| h.value.is_empty()) {
+            let key = h.key.trim().to_ascii_lowercase();
+            if !CREDENTIAL_HEADERS.contains(&key.as_str()) {
+                continue;
+            }
+            if let Some(old) = existing.iter().find(|o| o.key.trim().eq_ignore_ascii_case(&key) && !o.value.is_empty())
+            {
+                h.value.clone_from(&old.value);
+            }
+        }
+    }
+
+    pub fn variables(incoming: &mut [Kv], existing: &[Kv]) {
+        for v in incoming.iter_mut().filter(|v| v.is_secret() && v.value.is_empty()) {
+            if let Some(old) = existing.iter().find(|o| o.key == v.key && !o.value.is_empty()) {
+                v.value.clone_from(&old.value);
+            }
+        }
+    }
+
+    pub fn defaults(incoming: &mut RequestDefaults, existing: &RequestDefaults) {
+        auth(&mut incoming.auth, &existing.auth);
+        headers(&mut incoming.headers, &existing.headers);
+        variables(&mut incoming.variables, &existing.variables);
+    }
+
+    pub fn request(incoming: &mut ApiRequest, existing: &ApiRequest) {
+        auth(&mut incoming.auth, &existing.auth);
+        headers(&mut incoming.headers, &existing.headers);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

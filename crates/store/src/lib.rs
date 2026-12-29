@@ -108,6 +108,17 @@ pub struct WorkspaceData {
     pub environments: Vec<Environment>,
 }
 
+/// What [`Store::sync_collection`] changed.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Synced {
+    pub added: usize,
+    pub updated: usize,
+    pub removed: usize,
+    /// Whether the collection wasn't here before.
+    pub new_collection: bool,
+    pub workspace_id: String,
+}
+
 pub struct Store {
     conn: Connection,
     vault: Vault,
@@ -393,6 +404,141 @@ impl Store {
         Ok(())
     }
 
+    /// Reads a collection back from its exported folder. The collection
+    /// already here with the same id takes the folder's state: its folders
+    /// and requests are updated, the new ones added, and the ones whose
+    /// files were deleted removed. Secrets the export left out keep the
+    /// values they have here. A collection not here yet is added, keeping
+    /// its ids when nothing else uses them, so the next read matches it.
+    pub fn sync_collection(&self, data: &WorkspaceData, mut export: CollectionExport) -> Result<Synced> {
+        use reqlo_core::redact::restore;
+        let ws = data.workspace.id.clone();
+        let Some(existing) = data.collections.iter().find(|c| c.id == export.collection.id) else {
+            let taken = self.get::<Collection>(&export.collection.id)?.is_some()
+                || export
+                    .folders
+                    .iter()
+                    .try_fold(false, |t, f| Ok::<_, StoreError>(t || self.get::<Folder>(&f.id)?.is_some()))?
+                || export
+                    .requests
+                    .iter()
+                    .try_fold(false, |t, r| Ok::<_, StoreError>(t || self.get::<ApiRequest>(&r.id)?.is_some()))?;
+            let added = export.requests.len();
+            if taken {
+                let id = self.import(Export::Collection(export), &ws)?;
+                return Ok(Synced { added, updated: 0, removed: 0, new_collection: true, workspace_id: id });
+            }
+            let tx = self.conn.unchecked_transaction()?;
+            let c = &mut export.collection;
+            c.workspace_id.clone_from(&ws);
+            c.position = data.collections.iter().map(|c| c.position + 1.0).fold(0.0, f64::max);
+            self.put(c)?;
+            for f in &mut export.folders {
+                f.workspace_id.clone_from(&ws);
+                self.put(f)?;
+            }
+            for r in &mut export.requests {
+                r.workspace_id.clone_from(&ws);
+                self.put(r)?;
+            }
+            tx.commit()?;
+            return Ok(Synced { added, updated: 0, removed: 0, new_collection: true, workspace_id: ws });
+        };
+        let tx = self.conn.unchecked_transaction()?;
+        let c = &mut export.collection;
+        c.workspace_id.clone_from(&ws);
+        restore::defaults(&mut c.defaults, &existing.defaults);
+        if *c != *existing {
+            self.put(c)?;
+        }
+        let collection_id = c.id.clone();
+        let old_folders: HashMap<&str, &Folder> =
+            data.folders.iter().filter(|f| f.collection_id == collection_id).map(|f| (f.id.as_str(), f)).collect();
+        let old_requests: HashMap<&str, &ApiRequest> = data
+            .requests
+            .iter()
+            .filter(|r| r.collection_id.as_deref() == Some(&collection_id))
+            .map(|r| (r.id.as_str(), r))
+            .collect();
+        // A file written by hand has no id, and gets a new one each read:
+        // it is the one here of the same name in the same folder.
+        let mut renamed: HashMap<String, String> = HashMap::new();
+        let mut claimed: std::collections::HashSet<String> =
+            export.folders.iter().map(|f| f.id.clone()).filter(|id| old_folders.contains_key(id.as_str())).collect();
+        for f in &mut export.folders {
+            if let Some(parent) = f.parent_folder_id.as_mut()
+                && let Some(to) = renamed.get(parent)
+            {
+                parent.clone_from(to);
+            }
+            if old_folders.contains_key(f.id.as_str()) {
+                continue;
+            }
+            if let Some(old) = old_folders
+                .values()
+                .find(|o| o.name == f.name && o.parent_folder_id == f.parent_folder_id && !claimed.contains(&o.id))
+            {
+                claimed.insert(old.id.clone());
+                renamed.insert(std::mem::replace(&mut f.id, old.id.clone()), old.id.clone());
+            }
+        }
+        claimed
+            .extend(export.requests.iter().map(|r| r.id.clone()).filter(|id| old_requests.contains_key(id.as_str())));
+        for r in &mut export.requests {
+            if let Some(folder) = r.folder_id.as_mut()
+                && let Some(to) = renamed.get(folder)
+            {
+                folder.clone_from(to);
+            }
+            if old_requests.contains_key(r.id.as_str()) {
+                continue;
+            }
+            if let Some(old) = old_requests
+                .values()
+                .find(|o| o.name == r.name && o.folder_id == r.folder_id && !claimed.contains(&o.id))
+            {
+                claimed.insert(old.id.clone());
+                r.id.clone_from(&old.id);
+            }
+        }
+        for f in &mut export.folders {
+            f.workspace_id.clone_from(&ws);
+            if let Some(old) = old_folders.get(f.id.as_str()) {
+                restore::defaults(&mut f.defaults, &old.defaults);
+                if f == *old {
+                    continue;
+                }
+            }
+            self.put(f)?;
+        }
+        let mut removed = 0;
+        for id in old_folders.keys().filter(|id| !export.folders.iter().any(|f| f.id == **id)) {
+            self.delete::<Folder>(id)?;
+        }
+        let (mut added, mut updated) = (0, 0);
+        for r in &mut export.requests {
+            r.workspace_id.clone_from(&ws);
+            match old_requests.get(r.id.as_str()) {
+                Some(old) => {
+                    restore::request(r, old);
+                    if r == *old {
+                        continue;
+                    }
+                    updated += 1;
+                }
+                // A request in another collection here moves into this one.
+                None => added += 1,
+            }
+            self.put(r)?;
+        }
+        for id in old_requests.keys().filter(|id| !export.requests.iter().any(|r| r.id == **id)) {
+            self.delete::<ApiRequest>(id)?;
+            removed += 1;
+        }
+        tx.commit()?;
+        Ok(Synced { added, updated, removed, new_collection: false, workspace_id: ws })
+    }
+
     /// A collection with all its folders and requests.
     pub fn delete_collection(&self, data: &WorkspaceData, collection_id: &str) -> Result<()> {
         let tx = self.conn.unchecked_transaction()?;
@@ -646,6 +792,51 @@ mod tests {
         let store = Store::open(&path).unwrap();
         assert_eq!(store.get::<Workspace>(&ws.id).unwrap().unwrap().globals[0].value, "");
         assert_eq!(store.unreadable_secrets(), 1);
+    }
+
+    #[test]
+    fn syncs_a_collection_from_its_folder() {
+        use reqlo_core::model::{Auth, AuthType};
+        let store = Store::open_in_memory().unwrap();
+        let (ws, c, f, mut r) = sample();
+        r.auth = Auth { token: Some("hunter2".into()), ..Auth::of(AuthType::Bearer) };
+        let other = ApiRequest { id: new_id(), name: "Gone".into(), ..r.clone() };
+        for doc in [&r, &other] {
+            store.put(doc).unwrap();
+        }
+        store.put(&ws).unwrap();
+        store.put(&c).unwrap();
+        store.put(&f).unwrap();
+        let data = store.load(ws.clone()).unwrap();
+        let mut export = store.export_collection(&data, &c.id).unwrap();
+        reqlo_core::redact::Redactor::default().collection_export(&mut export);
+        // In the repo: one renamed, one deleted, one added.
+        export.requests.retain(|x| x.id == r.id);
+        export.requests[0].name = "Renamed".into();
+        export.requests.push(ApiRequest { id: new_id(), name: "New".into(), ..export.requests[0].clone() });
+        let synced = store.sync_collection(&data, export.clone()).unwrap();
+        assert_eq!((synced.added, synced.updated, synced.removed, synced.new_collection), (1, 1, 1, false));
+        let data = store.load(ws.clone()).unwrap();
+        assert_eq!(data.collections.len(), 1);
+        let renamed = data.requests.iter().find(|x| x.id == r.id).unwrap();
+        assert_eq!(renamed.name, "Renamed");
+        // The token the export left out is still here.
+        assert_eq!(renamed.auth.token.as_deref(), Some("hunter2"));
+        assert!(!data.requests.iter().any(|x| x.name == "Gone"));
+        // Again, unchanged: nothing to do; "New" came with a fresh id, as a
+        // file written without one does, and is matched by name.
+        export.requests[1].id = new_id();
+        let again = store.sync_collection(&data, export.clone()).unwrap();
+        assert_eq!((again.added, again.updated, again.removed), (0, 0, 0));
+        // Into another workspace: a new collection that keeps its ids.
+        let ws2 = Workspace::default();
+        store.put(&ws2).unwrap();
+        let data2 = store.load(ws2.clone()).unwrap();
+        let fresh = store.sync_collection(&data2, export).unwrap();
+        assert!(fresh.new_collection);
+        // Its ids are taken by the first workspace, so it got new ones.
+        assert_eq!(store.load(ws2).unwrap().requests.len(), 2);
+        assert_eq!(store.load(ws).unwrap().requests.len(), 2);
     }
 
     #[test]
