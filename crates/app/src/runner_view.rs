@@ -95,6 +95,17 @@ impl RunnerView {
         }
     }
 
+    /// Forgets the run shown, as for another workspace.
+    pub fn clear(&mut self, cx: &mut Context<Self>) {
+        self.label.clear();
+        self.rows.clear();
+        self.list.reset(0);
+        self.running = false;
+        self.stopped = None;
+        self.finished_at = None;
+        cx.notify();
+    }
+
     pub fn set_past(&mut self, past: Vec<reqlo_store::RunSummary>, cx: &mut Context<Self>) {
         self.past = past;
         cx.notify();

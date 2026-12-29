@@ -38,7 +38,7 @@ impl From<String> for Halt {
 }
 
 impl Workbench {
-    pub(super) fn restore_runner_options(&self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn restore_runner_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let saved = self.store.setting(OPTIONS_SETTING).ok().flatten().unwrap_or_default();
         let mut parts = saved.split(',');
         let delay = runner::parse_delay(parts.next().unwrap_or("0"));
@@ -49,8 +49,21 @@ impl Workbench {
     }
 
     /// Lists the workspace's kept runs in the Runner.
-    pub(super) fn refresh_runs(&self, cx: &mut Context<Self>) {
+    pub(super) fn refresh_runs(&mut self, cx: &mut Context<Self>) {
         let past = self.store.runs(&self.data.workspace.id).unwrap_or_default();
+        // Nothing run since the app opened: the latest kept run, so the
+        // Runner has something to show.
+        let latest = (self.run.is_none() && !self.runner.read(cx).has_run())
+            .then(|| past.first())
+            .flatten()
+            .and_then(|p| self.store.get::<runner::Record>(&p.id).ok().flatten());
+        if let Some(record) = latest {
+            self.last_run_target = Some(match record.kind.as_str() {
+                "Folder" => Main::Folder(record.target_id.clone()),
+                _ => Main::Collection(record.target_id.clone()),
+            });
+            self.runner.update(cx, |r, cx| r.show_record(record, cx));
+        }
         self.runner.update(cx, |r, cx| r.set_past(past, cx));
     }
 
@@ -78,11 +91,10 @@ impl Workbench {
                 }
                 match self.store.get::<runner::Record>(id) {
                     Ok(Some(record)) => {
-                        let target = match record.kind.as_str() {
+                        self.last_run_target = Some(match record.kind.as_str() {
                             "Folder" => Main::Folder(record.target_id.clone()),
                             _ => Main::Collection(record.target_id.clone()),
-                        };
-                        self.last_run_target = Some(target);
+                        });
                         self.runner.update(cx, |r, cx| r.show_record(record, cx));
                     }
                     Ok(None) => self.refresh_runs(cx),

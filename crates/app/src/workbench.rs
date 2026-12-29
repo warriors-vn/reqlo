@@ -1670,6 +1670,10 @@ impl Workbench {
         let Ok(Some(ws)) = self.store.get::<Workspace>(id) else { return };
         let _ = self.store.set_setting("activeWorkspace", Some(id));
         self.keep_cookies();
+        // A run belongs to the workspace it started in.
+        self.stop_run(None, cx);
+        self.runner.update(cx, |r, cx| r.clear(cx));
+        self.last_run_target = None;
         self.data.workspace = ws;
         self.load_cookies();
         self.active_env = self.store.setting(&format!("activeEnvironment:{id}")).ok().flatten();
