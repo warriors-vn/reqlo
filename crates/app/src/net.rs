@@ -152,6 +152,11 @@ impl Net {
         Self { runtime, client, proxy: ProxySettings::default(), certs: Vec::new(), cookies }
     }
 
+    /// Waits here for what a send gives back, off any GPUI executor.
+    pub fn wait<T>(&self, receiver: oneshot::Receiver<T>) -> Option<T> {
+        self.runtime.block_on(receiver).ok()
+    }
+
     pub fn proxy(&self) -> &ProxySettings {
         &self.proxy
     }

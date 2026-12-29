@@ -46,17 +46,21 @@ fn without_password(url: &str) -> String {
     }
 }
 
+/// The proxy choice saved in Settings.
+pub(crate) fn saved(store: &reqlo_store::Store) -> ProxySettings {
+    store
+        .setting(PROXY_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<ProxySettings>(&text).ok())
+        .unwrap_or_default()
+}
+
 impl Workbench {
     /// Sends through the saved proxy choice; a choice that no longer works
     /// falls back to the system's.
     pub(super) fn load_proxy(&mut self) {
-        let saved = self
-            .store
-            .setting(PROXY_SETTING)
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str::<ProxySettings>(&text).ok())
-            .unwrap_or_default();
+        let saved = saved(&self.store);
         if let Err(e) = self.net.set_proxy(saved) {
             eprintln!("reqlo: the saved proxy can't be used, so the system's is: {e}");
         }

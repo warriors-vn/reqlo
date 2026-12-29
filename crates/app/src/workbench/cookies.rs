@@ -13,18 +13,21 @@ fn setting_key(workspace_id: &str) -> String {
     format!("cookies:{workspace_id}")
 }
 
+/// A workspace's saved cookies.
+pub(crate) fn saved(store: &reqlo_store::Store, workspace_id: &str) -> Jar {
+    store
+        .setting(&setting_key(workspace_id))
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Jar>(&text).ok())
+        .unwrap_or_default()
+}
+
 impl Workbench {
     /// Puts the open workspace's saved cookies in the jar the client uses.
     pub(super) fn load_cookies(&self) {
         let id = &self.data.workspace.id;
-        let jar = self
-            .store
-            .setting(&setting_key(id))
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str::<Jar>(&text).ok())
-            .unwrap_or_default();
-        self.net.cookies.load(id, jar);
+        self.net.cookies.load(id, saved(&self.store, id));
     }
 
     /// Saves the jar if a response (or the dialog) changed it.

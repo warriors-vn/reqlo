@@ -28,15 +28,19 @@ fn file_name(path: &str) -> String {
     Path::new(path).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_owned())
 }
 
+/// The client certificates saved in Settings.
+pub(crate) fn saved(store: &reqlo_store::Store) -> Vec<ClientCert> {
+    store
+        .setting(CERTS_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|text| serde_json::from_str::<Vec<ClientCert>>(&text).ok())
+        .unwrap_or_default()
+}
+
 impl Workbench {
     pub(super) fn load_certs(&mut self) {
-        let saved = self
-            .store
-            .setting(CERTS_SETTING)
-            .ok()
-            .flatten()
-            .and_then(|text| serde_json::from_str::<Vec<ClientCert>>(&text).ok())
-            .unwrap_or_default();
+        let saved = saved(&self.store);
         if let Err(e) = self.net.set_certs(saved) {
             eprintln!("reqlo: the saved client certificates can't be used: {e}");
         }

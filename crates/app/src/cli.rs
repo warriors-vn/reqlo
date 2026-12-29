@@ -1,0 +1,599 @@
+//! `reqlo run`: the Collection Runner without the window, for a terminal or
+//! CI. It sends each request through the same steps as the Runner and
+//! exits 1 when any fails.
+
+use std::io::{IsTerminal as _, Write as _};
+use std::time::Duration;
+
+use reqlo_core::model::{ApiRequest, AssertionRule, Auth, Environment, OAuth2CachedToken};
+use reqlo_core::template::VarMap;
+use reqlo_core::{Ancestors, check, oauth2, resolve, runner, script};
+use reqlo_store::{Store, WorkspaceData};
+
+use crate::assertion_editor::Received;
+use crate::net::Net;
+use crate::workbench::{Main, post_script_context, pre_script_context, read_token, token_renewal};
+
+const USAGE: &str = "\
+Usage: reqlo run <collection> [options]
+
+Runs every request in a collection, or in one of its folders, the way the
+Runner does. Exits 0 when all pass, 1 when any fails, 2 when it can't run.
+
+Options:
+  -f, --folder <name>       Run only this folder of the collection
+  -w, --workspace <name>    The collection's workspace (default: the one open last)
+  -e, --env <name>          The environment (default: the one selected in the app;
+                            \"none\" for none)
+  -d, --data <file>         A CSV or JSON file: one iteration per row, its
+                            columns as variables
+  -n, --iterations <n>      Run this many times, without a data file
+      --delay <ms>          Wait between requests
+      --bail                Stop at the first failure
+      --junit <file>        Write a JUnit XML report
+      --json <file>         Write a JSON report
+  -h, --help                Show this
+
+The run is kept under Past runs in the app. What scripts and extracts set
+is used by the requests after it, but isn't saved to the environment.";
+
+#[derive(Default)]
+struct Options {
+    collection: String,
+    folder: Option<String>,
+    workspace: Option<String>,
+    env: Option<String>,
+    data: Option<String>,
+    iterations: Option<usize>,
+    delay: u64,
+    bail: bool,
+    junit: Option<String>,
+    json: Option<String>,
+}
+
+fn parse(args: &[String]) -> Result<Options, String> {
+    let mut o = Options::default();
+    let mut it = args.iter();
+    let mut positional = Vec::new();
+    while let Some(arg) = it.next() {
+        let (flag, inline) = match arg.split_once('=') {
+            Some((f, v)) if f.starts_with("--") => (f, Some(v.to_string())),
+            _ => (arg.as_str(), None),
+        };
+        let mut value =
+            || inline.clone().or_else(|| it.next().cloned()).ok_or_else(|| format!("{flag} needs a value."));
+        match flag {
+            "-f" | "--folder" => o.folder = Some(value()?),
+            "-w" | "--workspace" => o.workspace = Some(value()?),
+            "-e" | "--env" | "--environment" => o.env = Some(value()?),
+            "-d" | "--data" => o.data = Some(value()?),
+            "-n" | "--iterations" => {
+                let text = value()?;
+                match text.trim().parse::<usize>() {
+                    Ok(n) if (1..=runner::MAX_ITERATIONS).contains(&n) => o.iterations = Some(n),
+                    _ => return Err(format!("--iterations takes 1 to {}, not “{text}”.", runner::MAX_ITERATIONS)),
+                }
+            }
+            "--delay" => {
+                let text = value()?;
+                o.delay =
+                    text.trim().parse::<u64>().map_err(|_| format!("--delay takes milliseconds, not “{text}”."))?;
+                o.delay = o.delay.min(runner::MAX_DELAY_MS);
+            }
+            "--bail" => o.bail = true,
+            "--junit" => o.junit = Some(value()?),
+            "--json" => o.json = Some(value()?),
+            f if f.starts_with('-') && f.len() > 1 => return Err(format!("Unknown option {f}.")),
+            _ => positional.push(arg.clone()),
+        }
+    }
+    match positional.as_slice() {
+        [one] => o.collection = one.clone(),
+        [] => return Err("Name the collection to run.".into()),
+        [_, extra, ..] => return Err(format!("Unexpected “{extra}”: name one collection.")),
+    }
+    if o.data.is_some() && o.iterations.is_some() {
+        return Err("Use --data or --iterations, not both.".into());
+    }
+    Ok(o)
+}
+
+/// Runs the `reqlo run …` command line, returning the exit code.
+pub fn main(args: &[String]) -> i32 {
+    attach_console();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{USAGE}");
+        return 0;
+    }
+    let options = match parse(args) {
+        Ok(o) => o,
+        Err(e) => {
+            eprintln!("reqlo: {e}\n\n{USAGE}");
+            return 2;
+        }
+    };
+    match run(options) {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(e) => {
+            eprintln!("reqlo: {e}");
+            2
+        }
+    }
+}
+
+/// One thing to find by name or id, which must match just one.
+fn find<'a, T>(
+    items: &'a [T],
+    wanted: &str,
+    what: &str,
+    id: impl Fn(&T) -> &str,
+    name: impl Fn(&T) -> &str,
+) -> Result<&'a T, String> {
+    if let Some(item) = items.iter().find(|i| id(i) == wanted) {
+        return Ok(item);
+    }
+    let matches: Vec<&T> = items.iter().filter(|i| name(i).trim().eq_ignore_ascii_case(wanted.trim())).collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => {
+            let names: Vec<String> = items.iter().map(|i| format!("“{}”", name(i))).collect();
+            Err(match names.is_empty() {
+                true => format!("There's no {what} “{wanted}”, nor any {what}."),
+                false => format!("There's no {what} “{wanted}”. There are: {}.", names.join(", ")),
+            })
+        }
+        _ => Err(format!("{} {what}s are called “{wanted}”: use the id instead.", matches.len())),
+    }
+}
+
+struct Session {
+    store: Store,
+    data: WorkspaceData,
+    env: Option<Environment>,
+    net: Net,
+}
+
+fn run(options: Options) -> Result<bool, String> {
+    let path = Store::default_path();
+    let store = Store::open(&path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
+    let workspaces = store.workspaces().map_err(|e| e.to_string())?;
+    let workspace = match &options.workspace {
+        Some(w) => find(&workspaces, w, "workspace", |w| &w.id, |w| &w.name)?.clone(),
+        None => {
+            let last = store.setting("activeWorkspace").ok().flatten();
+            workspaces
+                .iter()
+                .find(|w| Some(&w.id) == last.as_ref())
+                .or(workspaces.first())
+                .cloned()
+                .ok_or("There's no workspace yet: open the app to make one.")?
+        }
+    };
+    let data = store.load(workspace).map_err(|e| e.to_string())?;
+    let collection = find(&data.collections, &options.collection, "collection", |c| &c.id, |c| &c.name)?.clone();
+    let folder = match &options.folder {
+        Some(f) => {
+            let folders: Vec<_> = data.folders.iter().filter(|x| x.collection_id == collection.id).cloned().collect();
+            Some(find(&folders, f, "folder", |x| &x.id, |x| &x.name)?.clone())
+        }
+        None => None,
+    };
+    let env = match options.env.as_deref() {
+        Some(e) if e.eq_ignore_ascii_case("none") => None,
+        Some(e) => Some(find(&data.environments, e, "environment", |x| &x.id, |x| &x.name)?.clone()),
+        None => {
+            let saved = store.setting(&format!("activeEnvironment:{}", data.workspace.id)).ok().flatten();
+            data.environments.iter().find(|e| Some(&e.id) == saved.as_ref()).cloned()
+        }
+    };
+    let passes: Vec<(Option<usize>, runner::Iteration)> = match (&options.data, options.iterations) {
+        (Some(file), _) => {
+            let text = std::fs::read_to_string(file).map_err(|e| format!("can't read {file}: {e}"))?;
+            let rows = runner::parse_data(file, &text)?;
+            rows.into_iter().enumerate().map(|(ix, row)| (Some(ix + 1), row)).collect()
+        }
+        (None, Some(n)) if n > 1 => (1..=n).map(|ix| (Some(ix), Vec::new())).collect(),
+        _ => vec![(None, Vec::new())],
+    };
+
+    let mut net = Net::new();
+    if let Err(e) = net.set_proxy(crate::workbench::proxy::saved(&store)) {
+        eprintln!("reqlo: the saved proxy can't be used, so the system's is: {e}");
+    }
+    if let Err(e) = net.set_certs(crate::workbench::certs::saved(&store)) {
+        eprintln!("reqlo: the saved client certificates can't be used: {e}");
+    }
+    net.cookies.load(&data.workspace.id, crate::workbench::cookies::saved(&store, &data.workspace.id));
+
+    let (requests, skipped) = runner::requests_in_order(
+        &collection.id,
+        folder.as_ref().map(|f| f.id.as_str()),
+        &data.requests,
+        &data.folders,
+    );
+    let requests: Vec<ApiRequest> = requests.into_iter().cloned().collect();
+    if requests.is_empty() {
+        return Err(format!("“{}” has no requests to run.", folder.as_ref().map_or(&collection.name, |f| &f.name)));
+    }
+    let (kind, label, target_id) = match &folder {
+        Some(f) => ("Folder", f.name.clone(), f.id.clone()),
+        None => ("Collection", collection.name.clone(), collection.id.clone()),
+    };
+    let iterations = if passes[0].0.is_some() { passes.len() } else { 0 };
+
+    let paint = Paint(std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none());
+    let env_name = env.as_ref().map_or("no environment".to_string(), |e| format!("“{}”", e.name));
+    println!("{} · {env_name}", paint.bold(&label));
+    if skipped > 0 {
+        println!("{}", paint.dim(&format!("{skipped} WebSocket request(s) left out")));
+    }
+
+    let mut session = Session { store, data, env, net };
+    let mut rows: Vec<runner::RecordRow> = Vec::new();
+    for (iteration, _) in &passes {
+        for r in &requests {
+            rows.push(runner::RecordRow {
+                request_id: r.id.clone(),
+                name: r.name.clone(),
+                method: method_of(r),
+                iteration: *iteration,
+                result: None,
+                passed: false,
+            });
+        }
+    }
+    let mut stopped = None;
+    let mut ix = 0;
+    'passes: for (iteration, values) in &passes {
+        if let Some(n) = iteration {
+            println!("\n{}", paint.dim(&format!("Iteration {n} of {}", passes.len())));
+        }
+        let pass = (iteration.unwrap_or(1), values.clone());
+        for r in &requests {
+            if ix > 0 && options.delay > 0 {
+                std::thread::sleep(Duration::from_millis(options.delay));
+            }
+            let (result, rules) =
+                session.run_one(&r.id, &pass).unwrap_or_else(|e| (runner::Result::failed(e), Vec::new()));
+            let passed = result.passed(&rules);
+            print_row(&paint, &rows[ix], &result, passed);
+            rows[ix].result = Some(result);
+            rows[ix].passed = passed;
+            ix += 1;
+            if options.bail && !passed && ix < rows.len() {
+                stopped = Some("Stopped at the first failure.".to_string());
+                break 'passes;
+            }
+        }
+    }
+
+    let record = runner::Record {
+        id: reqlo_core::model::new_id(),
+        workspace_id: session.data.workspace.id.clone(),
+        kind: kind.into(),
+        target_id,
+        label: label.clone(),
+        finished_at: reqlo_core::model::now_ms(),
+        iterations,
+        skipped,
+        stopped: stopped.clone(),
+        rows,
+    };
+    let (passed, failed) = record.counts();
+    let not_run = record.rows.len() - passed - failed;
+    println!();
+    if let Some(why) = &stopped {
+        println!("{}", paint.dim(why));
+    }
+    let mut summary = vec![paint.green(&format!("{passed} passed"))];
+    if failed > 0 {
+        summary.push(paint.red(&format!("{failed} failed")));
+    }
+    if not_run > 0 {
+        summary.push(paint.dim(&format!("{not_run} not run")));
+    }
+    println!("{}", summary.join(", "));
+
+    if let Ok(Some(before)) = session.store.run_before(&record) {
+        let changes = runner::compare(&before, &record);
+        for (row, change) in record.rows.iter().zip(changes) {
+            let Some(change) = change else { continue };
+            let what = match change {
+                runner::Change::Broke => paint.red("newly failing"),
+                runner::Change::Fixed => paint.green("fixed"),
+            };
+            println!("  {what}  {}", title(row));
+        }
+    }
+    if let Err(e) = session.store.add_run(&record) {
+        eprintln!("reqlo: the run wasn't kept: {e}");
+    }
+
+    let entries: Vec<runner::Entry> = record
+        .rows
+        .iter()
+        .map(|r| runner::Entry {
+            name: &r.name,
+            method: &r.method,
+            iteration: r.iteration,
+            outcome: r.result.as_ref().map(|res| (res, r.passed)),
+        })
+        .collect();
+    for (file, text) in [
+        (&options.junit, options.junit.as_ref().map(|_| runner::report_junit(&label, &entries))),
+        (&options.json, options.json.as_ref().map(|_| runner::report_json(&label, &entries))),
+    ] {
+        if let (Some(file), Some(text)) = (file, text) {
+            std::fs::write(file, text).map_err(|e| format!("can't write {file}: {e}"))?;
+        }
+    }
+    let _ = std::io::stdout().flush();
+    Ok(failed == 0 && not_run == 0)
+}
+
+fn method_of(r: &ApiRequest) -> String {
+    match r.protocol {
+        reqlo_core::model::Protocol::Websocket => "WS".into(),
+        reqlo_core::model::Protocol::Http => r.method.as_str().into(),
+    }
+}
+
+fn title(row: &runner::RecordRow) -> String {
+    let name = if row.name.trim().is_empty() { "Untitled request" } else { &row.name };
+    match row.iteration {
+        Some(n) => format!("{} {name} (#{n})", row.method),
+        None => format!("{} {name}", row.method),
+    }
+}
+
+fn print_row(paint: &Paint, row: &runner::RecordRow, result: &runner::Result, passed: bool) {
+    let name = if row.name.trim().is_empty() { "Untitled request" } else { &row.name };
+    let mark = if passed { paint.green("✓") } else { paint.red("✗") };
+    let status = result.status.map(|s| format!("{s} {}", result.status_text).trim().to_string());
+    let timing = status.map_or(String::new(), |s| format!("{s} · {} ms", result.duration_ms));
+    println!("  {mark} {:<7} {name}  {}", row.method, paint.dim(&timing));
+    if !passed {
+        println!("      {}", paint.red(&runner::failure(result)));
+    }
+    if let Some(note) = &result.note {
+        println!("      {}", paint.dim(note));
+    }
+}
+
+/// ANSI colors, when writing to a terminal.
+struct Paint(bool);
+
+impl Paint {
+    fn wrap(&self, code: &str, text: &str) -> String {
+        if self.0 { format!("\x1b[{code}m{text}\x1b[0m") } else { text.to_string() }
+    }
+    fn bold(&self, t: &str) -> String {
+        self.wrap("1", t)
+    }
+    fn dim(&self, t: &str) -> String {
+        self.wrap("2", t)
+    }
+    fn green(&self, t: &str) -> String {
+        self.wrap("32", t)
+    }
+    fn red(&self, t: &str) -> String {
+        self.wrap("31", t)
+    }
+}
+
+impl Session {
+    fn context(
+        &self,
+        id: &str,
+        (pass, values): &(usize, runner::Iteration),
+    ) -> Result<(ApiRequest, Ancestors, VarMap), String> {
+        let request = self.data.requests.iter().find(|r| r.id == id).cloned().ok_or("This request was deleted.")?;
+        if request.url.trim().is_empty() && !request.mock.enabled {
+            return Err("The request has no URL.".into());
+        }
+        let ancestors = Ancestors::of(
+            request.collection_id.as_deref(),
+            request.folder_id.as_deref(),
+            &self.data.collections,
+            &self.data.folders,
+        );
+        let mut vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.env.as_ref());
+        vars.insert(reqlo_core::template::ITERATION.to_string(), pass.to_string());
+        vars.extend(values.iter().cloned());
+        Ok((request, ancestors, vars))
+    }
+
+    /// Keeps what a script or extract set for the requests after it; false
+    /// when there's no environment to keep it in.
+    fn keep(&mut self, values: &[(String, String)]) -> bool {
+        match &mut self.env {
+            Some(env) => {
+                check::merge_variables(&mut env.variables, values);
+                true
+            }
+            None => values.is_empty(),
+        }
+    }
+
+    /// Keeps a renewed token where the auth holding it lives, as the app
+    /// does, so the next run needn't renew it again.
+    fn store_token(&mut self, owner: Main, token: OAuth2CachedToken) {
+        let set = |auth: &mut Auth| auth.oauth2.get_or_insert_default().cached_token = Some(token.clone());
+        let saved = match &owner {
+            Main::Request(id) => self.data.requests.iter_mut().find(|r| &r.id == id).map(|r| {
+                set(&mut r.auth);
+                self.store.put(&*r)
+            }),
+            Main::Folder(id) => self.data.folders.iter_mut().find(|f| &f.id == id).map(|f| {
+                set(&mut f.defaults.auth);
+                self.store.put(&*f)
+            }),
+            Main::Collection(id) => self.data.collections.iter_mut().find(|c| &c.id == id).map(|c| {
+                set(&mut c.defaults.auth);
+                self.store.put(&*c)
+            }),
+            _ => None,
+        };
+        if let Some(Err(e)) = saved {
+            eprintln!("reqlo: the renewed token wasn't saved: {e}");
+        }
+    }
+
+    /// One request of the run, through the Runner's steps.
+    fn run_one(
+        &mut self,
+        id: &str,
+        pass: &(usize, runner::Iteration),
+    ) -> Result<(runner::Result, Vec<AssertionRule>), String> {
+        // An expired OAuth token first.
+        let (request, ancestors, vars) = self.context(id, pass)?;
+        if !request.mock.enabled
+            && let Some(renewal) = token_renewal(&request, &ancestors, &vars)?
+        {
+            let (_flight, response) = self.net.send(oauth2::token_request(&renewal.token_url, &renewal.form));
+            let response = self.net.wait(response).ok_or("The token request was cancelled.")?;
+            let environment = self.env.as_ref().map(|e| e.id.clone());
+            let token = read_token(&response, environment.as_deref(), renewal.previous.as_ref())
+                .map_err(|e| format!("Couldn't renew the expired OAuth 2.0 token: {e}"))?;
+            self.store_token(renewal.owner, token);
+        }
+
+        // The pre-request script.
+        let (request, ancestors, mut vars) = self.context(id, pass)?;
+        let mut unkept: Vec<String> = Vec::new();
+        let mut script_headers = Vec::new();
+        let script = &request.pre_request_script;
+        if script.enabled && !script.source.trim().is_empty() {
+            let context = pre_script_context(&request, &ancestors, &vars)?;
+            let outcome = script::run_pre(&script.source, &context);
+            if let Some(e) = outcome.error {
+                return Err(format!("The pre-request script failed, so nothing was sent: {e}"));
+            }
+            vars.extend(outcome.environment.iter().cloned());
+            script_headers = outcome.headers;
+            if !self.keep(&outcome.environment) {
+                unkept.extend(outcome.environment.iter().map(|(k, _)| k.clone()));
+            }
+        }
+
+        // The request.
+        let mut prepared =
+            resolve::prepare_with(&request, &ancestors, &vars, reqlo_core::now_ms()).map_err(|e| e.to_string())?;
+        for (key, value) in script_headers {
+            resolve::set_header(&mut prepared.headers, &key, value);
+        }
+        if !prepared.missing_host.is_empty() && !request.mock.enabled {
+            let names = prepared.missing_host.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ");
+            let where_ = match &self.env {
+                Some(e) => format!("the “{}” environment", e.name),
+                None => "any environment (none is selected)".into(),
+            };
+            return Err(format!("{names} isn't defined in {where_}, so the URL has no host."));
+        }
+        let (_flight, response) = match request.mock.enabled {
+            true => self.net.mock(&request.mock, prepared.url.clone()),
+            false => self.net.send(prepared.clone()),
+        };
+        let response = self.net.wait(response).ok_or("The request was cancelled.")?;
+
+        // Extracts and checks.
+        if check::active_extracts(&request.extracts).next().is_some() {
+            let json = check::JsonBody::read(response.content_type(), &response.body);
+            if json != check::JsonBody::NotJson {
+                let extracted = check::extract(&request.extracts, &json);
+                if !self.keep(&extracted.values) {
+                    unkept.extend(extracted.values.iter().map(|(k, _)| k.clone()));
+                }
+            }
+        }
+        let received = Received::of(&response);
+        let mut result = runner::Result {
+            error: response.error.clone(),
+            status: received.status.filter(|s| *s > 0),
+            status_text: response.status_text.clone(),
+            ok: response.is_ok(),
+            duration_ms: received.duration_ms,
+            assertions: check::evaluate(&request.assertions, &received.observed()),
+            ..runner::Result::default()
+        };
+        let script = &request.post_response_script;
+        if script.enabled && !script.source.trim().is_empty() {
+            let (context, answer) = post_script_context(&prepared, &vars, &response);
+            let outcome = script::run_post(&script.source, &context, &answer);
+            result.tests = outcome.tests;
+            result.script_error = outcome.error.clone();
+            if outcome.error.is_none() && !self.keep(&outcome.environment) {
+                unkept.extend(outcome.environment.iter().map(|(k, _)| k.clone()));
+            }
+        }
+        unkept.dedup();
+        if !unkept.is_empty() {
+            result.note = Some(format!(
+                "{} {} kept: pick an environment with --env to keep what requests set.",
+                unkept.join(", "),
+                if unkept.len() == 1 { "wasn't" } else { "weren't" }
+            ));
+        }
+        Ok((result, request.assertions.clone()))
+    }
+}
+
+/// A release build on Windows has no console of its own: write to the one
+/// it was started from.
+#[cfg(windows)]
+fn attach_console() {
+    unsafe extern "system" {
+        fn AttachConsole(process: u32) -> i32;
+    }
+    const ATTACH_PARENT_PROCESS: u32 = u32::MAX;
+    // SAFETY: no pointers; failing leaves things as they were.
+    unsafe {
+        AttachConsole(ATTACH_PARENT_PROCESS);
+    }
+}
+
+#[cfg(not(windows))]
+fn attach_console() {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(text: &str) -> Vec<String> {
+        text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn options_are_read() {
+        let o =
+            parse(&args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --junit out.xml")).unwrap();
+        assert_eq!(o.collection, "Shop");
+        assert_eq!(o.folder.as_deref(), Some("Orders"));
+        assert_eq!(o.env.as_deref(), Some("Staging"));
+        assert_eq!(o.iterations, Some(3));
+        assert_eq!(o.delay, 50);
+        assert!(o.bail);
+        assert_eq!(o.junit.as_deref(), Some("out.xml"));
+    }
+
+    #[test]
+    fn bad_options_are_refused() {
+        assert!(parse(&args("")).is_err());
+        assert!(parse(&args("A B")).is_err());
+        assert!(parse(&args("A --iterations 0")).is_err());
+        assert!(parse(&args("A --env")).is_err());
+        assert!(parse(&args("A --what")).is_err());
+        assert!(parse(&args("A -n 2 -d rows.csv")).is_err());
+    }
+
+    #[test]
+    fn names_match_once_or_say_why_not() {
+        let items = [("1", "Shop"), ("2", "Admin"), ("3", "admin")];
+        let pick = |w: &str| find(&items, w, "collection", |i| i.0, |i| i.1).map(|i| i.0);
+        assert_eq!(pick("shop"), Ok("1"));
+        assert_eq!(pick("3"), Ok("3"));
+        assert!(pick("Admin").unwrap_err().contains("use the id"));
+        assert!(pick("Nope").unwrap_err().contains("“Shop”"));
+    }
+}

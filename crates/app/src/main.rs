@@ -3,6 +3,7 @@
 mod assertion_editor;
 mod assets;
 mod auth_editor;
+mod cli;
 mod code_view;
 mod curl_import;
 mod files;
@@ -24,6 +25,15 @@ use gpui_kit::*;
 use reqlo_store::Store;
 
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(String::as_str) {
+        Some("run") => std::process::exit(cli::main(&args[1..])),
+        Some("--version" | "-V") => {
+            println!("reqlo {}", env!("CARGO_PKG_VERSION"));
+            return;
+        }
+        _ => {}
+    }
     let path = Store::default_path();
     let store = match Store::open(&path) {
         Ok(s) => s,

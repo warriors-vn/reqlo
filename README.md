@@ -21,7 +21,7 @@ Features
 * **Import from cURL, Postman, Insomnia, OpenAPI, HAR or a Reqlo export**: anything that can't translate 1:1 is reported as a warning instead of dropped in silence.
 * **Export back out**: a collection exports as a Reqlo file, a Postman v2.1 collection, an OpenAPI 3.1 document, or a Git-friendly folder of plain files; history exports as HAR. Whatever the target format can't hold is listed.
 * **Request chaining**: extract a value from one response by JSON path and feed it into later requests.
-* **Collection Runner**: run every request in a collection or folder in order and see pass/fail, timing and checks for each step. Give it a CSV or JSON data file to run once per row, the row's columns filling in `{{variables}}`. Or just set Iterations to run it several times over; `{{$iteration}}` says which pass it is. The last 20 runs are kept under **Past runs**, each marking the requests that newly fail or got fixed since the run before, and any of them saves as a JSON report or as JUnit XML for CI.
+* **Collection Runner**: run every request in a collection or folder in order and see pass/fail, timing and checks for each step. Give it a CSV or JSON data file to run once per row, the row's columns filling in `{{variables}}`. Or just set Iterations to run it several times over; `{{$iteration}}` says which pass it is. The last 20 runs are kept under **Past runs**, each marking the requests that newly fail or got fixed since the run before, and any of them saves as a JSON report or as JUnit XML for CI. `reqlo run` does the same from a terminal (see below).
 * **Scripting, before and after**: a pre-request and a post-response script run in a sandboxed QuickJS engine. A post-response script gets the `response`, can write environment variables, and can declare checks with `test(name, fn)` and `expect()`.
 * **Assertions**: declarative pass/fail checks on status or JSON body, counted together with script tests.
 * **Auth**: Basic, Digest (MD5 or SHA-256, answered after the server's challenge), Bearer, API key (header or query), AWS Signature V4 (with a session token for temporary credentials), and OAuth 2.0 (authorization code with PKCE, or client credentials), with expired tokens renewed before a send.
@@ -59,6 +59,16 @@ Installation
 Download a build for Linux (`.deb`, `.rpm` or `.tar.gz`), Windows (`.zip`) or macOS (`.zip` with `Reqlo.app`) from the [releases page][release]. The macOS build is ad-hoc signed, not notarized.
 
 Data is stored in `reqlo/reqlo.db` under your data directory (`~/.local/share` on Linux).
+
+### Running from the command line
+
+`reqlo run` runs a collection the way the Runner does, without opening a window, so it fits a CI job or a terminal:
+
+```sh
+reqlo run "Shop API" --env Staging --data orders.csv --junit results.xml
+```
+
+It prints each request's result and exits 0 when all pass, 1 when any fails, and 2 when it can't run. `--folder` runs one folder, `--iterations` repeats the run, `--bail` stops at the first failure, and `--json` writes a JSON report. Run `reqlo run --help` for every option.
 
 Building from source
 --------------------

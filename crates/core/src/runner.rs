@@ -329,7 +329,8 @@ impl Entry<'_> {
 }
 
 /// Why a row failed: its first problem, or else the status that wasn't a success.
-fn failure(r: &Result) -> String {
+/// What went wrong, in a line.
+pub fn failure(r: &Result) -> String {
     r.problem()
         .or_else(|| r.status.map(|s| format!("Status {s} {}", r.status_text).trim().to_string()))
         .unwrap_or_else(|| "Failed.".into())

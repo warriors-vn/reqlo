@@ -1,14 +1,14 @@
 //! The main window: the collection tree on the left, the open request and its
 //! response on the right.
 
-mod certs;
-mod cookies;
+pub(crate) mod certs;
+pub(crate) mod cookies;
 pub mod keys;
 mod menu;
 mod onboarding;
 mod palette;
 mod preview;
-mod proxy;
+pub(crate) mod proxy;
 mod run;
 mod settings;
 mod tabs;
@@ -58,7 +58,7 @@ type Choice = SelectState<SearchableVec<SharedString>>;
 const NO_ENVIRONMENT: &str = "No environment";
 
 #[derive(Clone, PartialEq)]
-enum Main {
+pub(crate) enum Main {
     Empty,
     Request(String),
     Collection(String),
@@ -2561,7 +2561,7 @@ fn target_key(target: &Main) -> String {
 /// What didn't come across in an import or export, at most four lines.
 /// A token endpoint's answer as a token, keeping a refresh token the
 /// provider didn't repeat.
-fn read_token(
+pub(crate) fn read_token(
     response: &Response,
     environment: Option<&str>,
     previous: Option<&OAuth2CachedToken>,
@@ -2578,7 +2578,7 @@ fn read_token(
 
 /// What the pre-request script sees: the request as it would go out
 /// without it.
-fn pre_script_context(
+pub(crate) fn pre_script_context(
     request: &ApiRequest,
     ancestors: &Ancestors,
     vars: &reqlo_core::template::VarMap,
@@ -2598,7 +2598,7 @@ fn pre_script_context(
 }
 
 /// What the post-response script sees.
-fn post_script_context(
+pub(crate) fn post_script_context(
     prepared: &resolve::Prepared,
     vars: &reqlo_core::template::VarMap,
     response: &Response,
@@ -2623,17 +2623,17 @@ fn post_script_context(
 
 /// A token request to make before sending, because the one the request
 /// uses has expired.
-struct TokenRenewal {
+pub(crate) struct TokenRenewal {
     /// Where the auth that holds the token lives.
-    owner: Main,
-    token_url: String,
-    form: oauth2::Form,
-    previous: Option<OAuth2CachedToken>,
+    pub(crate) owner: Main,
+    pub(crate) token_url: String,
+    pub(crate) form: oauth2::Form,
+    pub(crate) previous: Option<OAuth2CachedToken>,
 }
 
 /// Whether the request's OAuth token must be renewed first, and how; an
 /// error when it can't be.
-fn token_renewal(
+pub(crate) fn token_renewal(
     request: &ApiRequest,
     ancestors: &Ancestors,
     vars: &reqlo_core::template::VarMap,
