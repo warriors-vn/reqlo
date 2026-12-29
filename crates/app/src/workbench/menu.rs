@@ -10,6 +10,7 @@ use gpui_kit::{prelude::*, *};
 use super::{Main, Workbench};
 use crate::assets::Ph;
 use reqlo_core::model::Protocol;
+use rust_i18n::t;
 
 impl Workbench {
     /// The actions a row's menu offers, the same as its hover buttons plus
@@ -74,6 +75,14 @@ impl Workbench {
         }
         if container {
             menu = menu.item(item("Run every request", IconName::Play.into(), Workbench::start_run));
+        }
+        if let Main::Collection(id) = target {
+            let on = wb.mock_running(id);
+            let label = if on { t!("mock.stop") } else { t!("mock.start") }.into_owned();
+            let (this, id) = (this.clone(), id.clone());
+            menu = menu.item(PopupMenuItem::new(label).icon(IconName::Globe).on_click(move |_, window, cx| {
+                let _ = this.update(cx, |wb, cx| wb.toggle_mock(id.clone(), window, cx));
+            }));
         }
         if matches!(target, Main::Collection(_)) {
             menu = menu.item(item("Export…", IconName::ArrowUp.into(), |wb, target, window, cx| {

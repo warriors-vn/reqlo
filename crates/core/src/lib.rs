@@ -24,6 +24,7 @@ pub mod json_filter;
 pub mod json_table;
 pub mod json_text;
 pub mod kv_text;
+pub mod mock_server;
 pub mod model;
 pub mod oauth2;
 pub mod openapi;

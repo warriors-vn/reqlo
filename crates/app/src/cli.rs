@@ -173,6 +173,83 @@ pub fn main(args: &[String], send: bool) -> i32 {
     }
 }
 
+const MOCK_USAGE: &str = "\
+Usage: reqlo mock <collection> [options]
+
+Serves a collection's mocks on 127.0.0.1 until stopped (Ctrl-C), matching
+each request's method and path, and prints every request it answers.
+
+Options:
+  -w, --workspace <name>    The collection's workspace (default: the one open last)
+  -p, --port <port>         The port to try first (default: 4010; the next free
+                            one is taken when it's in use)
+  -h, --help                Show this";
+
+/// Runs `reqlo mock …`, returning the exit code.
+pub fn mock(args: &[String]) -> i32 {
+    attach_console();
+    if args.iter().any(|a| a == "-h" || a == "--help") {
+        println!("{MOCK_USAGE}");
+        return 0;
+    }
+    match serve_mocks(args) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("reqlo: {e}\n\n{MOCK_USAGE}");
+            2
+        }
+    }
+}
+
+fn serve_mocks(args: &[String]) -> Result<(), String> {
+    let (mut collection, mut workspace, mut port) = (None, None, 4010u16);
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value."));
+        match arg.as_str() {
+            "-w" | "--workspace" => workspace = Some(value(arg)?),
+            "-p" | "--port" => port = value(arg)?.parse().map_err(|_| "--port needs a number from 0 to 65535.")?,
+            a if a.starts_with('-') => return Err(format!("Unknown option {a}.")),
+            a if collection.is_none() => collection = Some(a.to_owned()),
+            a => return Err(format!("One collection at a time, so {a} is one too many.")),
+        }
+    }
+    let collection = collection.ok_or("Which collection? Give its name.")?;
+    let options = Options { target: collection.clone(), workspace, ..Options::default() };
+    let session = Session::open(&options)?;
+    let c = find(&session.data.collections, &collection, "collection", |c| &c.id, |c| &c.name)?;
+    let routes = reqlo_core::mock_server::routes(
+        session.data.requests.iter().filter(|r| r.collection_id.as_deref() == Some(c.id.as_str())),
+    );
+    if routes.is_empty() {
+        return Err(format!("No request in “{}” has a mock. Turn one on in a request's Mock tab first.", c.name));
+    }
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    let listener = runtime.block_on(crate::mock_server::bind(port))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    println!("Serving the mocks of “{}” on http://127.0.0.1:{port}", c.name);
+    for r in &routes {
+        println!("  {:<7} {}  ({})", r.method, r.path, r.name);
+    }
+    let _ = std::io::stdout().flush();
+    let shared = std::sync::Arc::new(std::sync::RwLock::new(routes));
+    runtime.block_on(crate::mock_server::serve(listener, shared, |hit| {
+        println!(
+            "{} {:<7} {} {}",
+            hit.status,
+            hit.method,
+            hit.target,
+            hit.route.map(|r| format!("→ {r}")).unwrap_or_default()
+        );
+        let _ = std::io::stdout().flush();
+    }));
+    Ok(())
+}
+
 /// One thing to find by name or id, which must match just one.
 fn find<'a, T>(
     items: &'a [T],

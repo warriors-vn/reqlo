@@ -525,6 +525,9 @@ assert:
   all_passed: "All %{n} assertions passed on the last response."
   some_passed: "%{passed} of %{n} assertions passed on the last response."
 count:
+  routes:
+    one: "1 route"
+    other: "%{n} routes"
   requests:
     one: "1 request"
     other: "%{n} requests"
@@ -581,3 +584,17 @@ curl:
 window:
   already_open: "Reqlo is already open"
   second: "Changes made in one window aren't shown in the other, and saving from the older one can overwrite them. Keep one open, and reopen this one to see the latest."
+mock:
+  start: "Serve its mocks on localhost"
+  stop: "Stop the mock server"
+  badge: "Mock :%{port}"
+  badge_hint: "The mock server: its address, routes and the requests it answered"
+  title: "Mock server"
+  title_of: "Mock server · %{name}"
+  stopped: "The mock server isn't running."
+  no_mocks: "No request in this collection has a mock. Turn one on in a request's Mock tab first."
+  no_hits: "No requests yet. Call the address above from another app."
+  miss: "no mock"
+  copy_url: "Copy the address"
+  log: "Requests answered"
+  hint: "Answers on this computer only, matching each request's method and path. A {{variable}} or :name segment matches anything and fills {{name}} in the body. Send X-Reqlo-Example: <name> to pick a saved example. Edits apply at once."

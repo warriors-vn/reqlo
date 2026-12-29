@@ -300,6 +300,23 @@ impl Net {
         Ok((InFlight { abort: task.abort_handle(), live: None }, rx))
     }
 
+    /// Starts a mock server on `port` (or the next free one), answering with
+    /// `routes`; each answered request arrives on the receiver. Gives the
+    /// port it took.
+    pub fn start_mock(
+        &self,
+        port: u16,
+        routes: crate::mock_server::Routes,
+    ) -> Result<(u16, InFlight, futures_channel::mpsc::UnboundedReceiver<crate::mock_server::Hit>), String> {
+        let listener = self.runtime.block_on(crate::mock_server::bind(port))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let (tx, rx) = futures_channel::mpsc::unbounded();
+        let task = self.runtime.spawn(crate::mock_server::serve(listener, routes, move |hit| {
+            let _ = tx.unbounded_send(hit);
+        }));
+        Ok((port, InFlight { abort: task.abort_handle(), live: None }, rx))
+    }
+
     /// Opens a WebSocket; its events arrive on the connection's receiver
     /// until `Closed`.
     pub fn connect_ws(&self, mut target: WsTarget) -> WsConnection {

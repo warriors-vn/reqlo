@@ -8,6 +8,7 @@ mod env_compare;
 mod env_files;
 pub mod keys;
 mod menu;
+mod mock;
 mod onboarding;
 mod palette;
 mod picks;
@@ -99,6 +100,8 @@ pub struct Workbench {
     history: Entity<HistoryView>,
     runner: Entity<RunnerView>,
     run: Option<run::Run>,
+    /// The collection served on localhost, if any.
+    mock: Option<mock::Running>,
     /// Counts runs, so a stopped one's late answers are ignored.
     run_generation: u64,
     /// The request the run is waiting on.
@@ -252,6 +255,7 @@ impl Workbench {
             runner,
             run: None,
             run_generation: 0,
+            mock: None,
             run_flight: None,
             last_run_target: None,
             tabs: Vec::new(),
@@ -2561,6 +2565,7 @@ impl Workbench {
                                 .on_click(cx.listener(|this, _, window, cx| this.open(Main::Runner, window, cx))),
                         )
                     })
+                    .children(self.mock_button(cx))
                     .child(
                         Button::new("globals")
                             .ghost()
@@ -3005,6 +3010,7 @@ enum TreeItem {
 
 impl Render for Workbench {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_mock();
         // gpui ignores hover after keyboard input until the mouse moves, and
         // files dragged in from another app bring no mouse move with them:
         // type in a field, then drag a file in, and nothing would take the

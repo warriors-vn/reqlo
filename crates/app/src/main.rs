@@ -13,6 +13,7 @@ mod gql_complete;
 mod history_view;
 mod i18n;
 mod kv_editor;
+mod mock_server;
 mod net;
 mod request_editor;
 mod response_view;
@@ -34,6 +35,7 @@ fn main() {
     match args.first().map(String::as_str) {
         Some("run") => std::process::exit(cli::main(&args[1..], false)),
         Some("send") => std::process::exit(cli::main(&args[1..], true)),
+        Some("mock") => std::process::exit(cli::mock(&args[1..])),
         Some("--version" | "-V") => {
             println!("reqlo {}", env!("CARGO_PKG_VERSION"));
             return;

@@ -87,6 +87,14 @@ reqlo send "Get user" --env Staging --var id=42 | jq .name
 
 `-i` adds the status line and headers, and `-o` writes the body to a file. It exits 1 when the request fails its checks or the server can't be reached. Sends and runs from the command line show up in the app's History and Past runs.
 
+`reqlo mock` serves a collection's mocks on localhost, for a frontend or another service to call while the real API isn't there (the collection's menu in the app does the same, with a log of what it answered):
+
+```sh
+reqlo mock "Shop API" --port 4010
+```
+
+Each request with a mock answers its method and path; a `{{id}}` or `:id` segment matches anything and fills `{{id}}` in the body, and an `X-Reqlo-Example: <name>` header picks a saved example.
+
 Building from source
 --------------------
 
