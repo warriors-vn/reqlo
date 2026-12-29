@@ -6,7 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::export::CollectionExport;
 use crate::inherit::Ancestors;
-use crate::model::{ApiKeyLocation, ApiRequest, Auth, AuthType, BodyType, FormDataKind, Kv, Protocol};
+use crate::model::{ApiKeyLocation, ApiRequest, Auth, AuthType, BodyType, FormDataKind, Kv, MockExample, Protocol};
 
 pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
     let mut warnings = Vec::new();
@@ -127,7 +127,37 @@ fn request(e: &CollectionExport, r: &ApiRequest, warnings: &mut Vec<String>) -> 
     if !r.docs.trim().is_empty() {
         req.insert("description".into(), json!(r.docs));
     }
-    json!({ "name": name(r), "request": Value::Object(req) })
+    let mut examples = r.mock.examples.clone();
+    if examples.is_empty() && !r.mock.body.trim().is_empty() {
+        examples.push(MockExample {
+            name: crate::status_name(r.mock.status),
+            status: r.mock.status,
+            content_type: r.mock.content_type.clone(),
+            body: r.mock.body.clone(),
+            ..MockExample::default()
+        });
+    }
+    let responses: Vec<Value> = examples
+        .iter()
+        .map(|e| {
+            let mut response = json!({
+                "name": if e.name.trim().is_empty() { crate::status_name(e.status) } else { e.name.clone() },
+                "code": e.status,
+                "status": crate::http_reason(e.status),
+                "header": [],
+                "body": e.body,
+            });
+            if !e.content_type.trim().is_empty() {
+                response["header"] = json!([{ "key": "Content-Type", "value": e.content_type.trim() }]);
+            }
+            response
+        })
+        .collect();
+    let mut item = json!({ "name": name(r), "request": Value::Object(req) });
+    if !responses.is_empty() {
+        item["response"] = Value::Array(responses);
+    }
+    item
 }
 
 fn rows(list: &[Kv]) -> Vec<Value> {
@@ -269,7 +299,11 @@ mod tests {
             {"name": "Users", "description": {"content": "People."}, "item": [
               {"name": "Get", "request": {"method": "GET", "description": "Needs `id`.", "url": {"raw": "https://api.shop/users/:id?full=1",
                 "query": [{"key": "full", "value": "1"}, {"key": "off", "value": "1", "disabled": true}],
-                "variable": [{"key": "id", "value": "42"}]}}},
+                "variable": [{"key": "id", "value": "42"}]}},
+               "response": [
+                 {"name": "Found", "code": 200, "header": [{"key": "Content-Type", "value": "application/json"}], "body": "{\"id\":42}"},
+                 {"name": "Missing", "code": 404, "_postman_previewlanguage": "json", "body": "{}"}
+               ]},
               {"name": "Empty", "item": []}
             ]},
             {"name": "Upload", "request": {"method": "POST", "url": "{{base}}/f", "auth": {"type": "noauth"},
@@ -292,6 +326,18 @@ mod tests {
         assert_eq!(again.folders.iter().find(|f| f.name == "Users").map(|f| f.docs.as_str()), Some("People."));
         assert_eq!(again.requests.iter().find(|r| r.name == "Get").map(|r| r.docs.as_str()), Some("Needs `id`."));
         assert_eq!(again.collection.defaults.auth.token.as_deref(), Some("{{tok}}"));
+        let get = again.requests.iter().find(|r| r.name == "Get").unwrap();
+        let examples: Vec<(&str, u16, &str, &str)> = get
+            .mock
+            .examples
+            .iter()
+            .map(|e| (e.name.as_str(), e.status, e.content_type.as_str(), e.body.as_str()))
+            .collect();
+        assert_eq!(
+            examples,
+            [("Found", 200, "application/json", "{\"id\":42}"), ("Missing", 404, "application/json", "{}")]
+        );
+        assert_eq!((get.mock.status, get.mock.body.as_str(), get.mock.enabled), (200, "{\"id\":42}", false));
         assert_eq!(again.folders.len(), 2);
         let strip = |r: &ApiRequest| {
             (

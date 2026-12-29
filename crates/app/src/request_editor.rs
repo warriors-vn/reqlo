@@ -114,6 +114,8 @@ pub struct RequestEditor {
     mock_status: Entity<InputState>,
     mock_content_type: Entity<InputState>,
     mock_delay: Entity<InputState>,
+    /// The name of the example the mock is.
+    mock_name: Entity<InputState>,
     mock_body: Entity<EditorState>,
     /// Milliseconds; empty for none.
     timeout: Entity<InputState>,
@@ -269,6 +271,7 @@ impl RequestEditor {
         let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
         let mock_delay = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
+        let mock_name = cx.new(|cx| InputState::new(window, cx).placeholder("Example name"));
         let timeout = cx.new(|cx| InputState::new(window, cx).placeholder("No timeout"));
         let mock_body = code_editor(window, cx);
         let ws_drafts = cx.new(|cx| {
@@ -350,7 +353,9 @@ impl RequestEditor {
                 }
             }),
         ];
-        for input in [&subprotocols, &mock_status, &mock_content_type, &mock_delay, &timeout, &operation_name] {
+        for input in
+            [&subprotocols, &mock_status, &mock_content_type, &mock_delay, &mock_name, &timeout, &operation_name]
+        {
             subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -418,6 +423,7 @@ impl RequestEditor {
             mock_status,
             mock_content_type,
             mock_delay,
+            mock_name,
             mock_body,
             timeout,
             ws_drafts,
@@ -557,6 +563,8 @@ impl RequestEditor {
         self.mock_content_type.update(cx, |s, cx| s.set_value(mock.content_type.clone(), window, cx));
         let delay = if mock.delay_ms > 0 { mock.delay_ms.to_string() } else { String::new() };
         self.mock_delay.update(cx, |s, cx| s.set_value(delay, window, cx));
+        let name = mock.active_example().map(|e| e.name.clone()).unwrap_or_default();
+        self.mock_name.update(cx, |s, cx| s.set_value(name, window, cx));
         let language = crate::response_view::language_for_type(&mock.content_type, &mock.body);
         self.mock_body.update(cx, |s, cx| {
             s.set_highlighter(language, cx);
@@ -565,8 +573,9 @@ impl RequestEditor {
         self.loading = was_loading;
     }
 
-    /// Makes `response` the request's mock, keeping whether it's on and its
-    /// delay. Shows the Mock tab, where the result is.
+    /// Saves `response` as a new example and makes it the request's mock,
+    /// keeping whether it's on and its delay. Shows the Mock tab, where the
+    /// result is.
     pub fn save_as_mock(
         &mut self,
         status: u16,
@@ -575,10 +584,8 @@ impl RequestEditor {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let mock = &mut self.request.mock;
-        mock.status = status;
-        mock.content_type = content_type;
-        mock.body = body;
+        self.collect(cx);
+        self.request.mock.add_example(status, content_type, body);
         self.load_mock(window, cx);
         self.tab = TabKind::Mock;
         self.changed(cx);
@@ -747,6 +754,14 @@ impl RequestEditor {
         r.mock.content_type = self.mock_content_type.read(cx).value().trim().to_owned();
         r.mock.delay_ms = reqlo_core::runner::parse_delay(&self.mock_delay.read(cx).value());
         r.mock.body = self.mock_body.read(cx).value().to_string();
+        let example_name = self.mock_name.read(cx).value().trim().to_owned();
+        let active = r.mock.active.clone();
+        if let Some(e) = r.mock.examples.iter_mut().find(|e| e.id == active)
+            && !example_name.is_empty()
+        {
+            e.name = example_name;
+        }
+        r.mock.sync_active();
         r.timeout_ms = self.timeout.read(cx).value().trim().parse().unwrap_or(0);
         r.pre_request_script.source = self.pre_script.read(cx).value().to_string();
         r.post_response_script.source = self.post_script.read(cx).value().to_string();
@@ -1247,15 +1262,93 @@ impl RequestEditor {
                             })),
                     ),
             )
+            .child(self.render_examples(cx))
             .child(
                 h_flex()
                     .gap_3()
+                    .when(self.request.mock.active_example().is_some(), |el| {
+                        el.child(field("Example", &self.mock_name, 180.))
+                    })
                     .child(field("Status", &self.mock_status, 100.))
                     .child(div().flex_1().child(field("Content-Type", &self.mock_content_type, 360.)))
                     .child(field("Delay (ms)", &self.mock_delay, 120.)),
             )
             .child(div().text_xs().text_color(muted).child("Body"))
             .child(div().flex_1().min_h(px(160.)).child(Editor::new(&self.mock_body).h_full()))
+            .into_any_element()
+    }
+
+    /// The saved responses the mock can be: pick one to make it the mock.
+    fn render_examples(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let mock = &self.request.mock;
+        let chips = mock.examples.iter().enumerate().map(|(ix, e)| {
+            let id = e.id.clone();
+            let active = e.id == mock.active;
+            let name = if e.name.trim().is_empty() { reqlo_core::status_name(e.status) } else { e.name.clone() };
+            Button::new(("mock-example", ix))
+                .xsmall()
+                .map(|b| if active { b.primary() } else { b.outline() })
+                .label(name)
+                .tooltip(if active { "The mock answers with this one" } else { "Answer with this one" })
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.collect(cx);
+                    this.request.mock.select(&id);
+                    this.load_mock(window, cx);
+                    this.changed(cx);
+                }))
+        });
+        let remove = mock.active_example().map(|e| {
+            let id = e.id.clone();
+            Button::new("remove-mock-example")
+                .xsmall()
+                .ghost()
+                .icon(IconName::Delete)
+                .tooltip("Delete this example")
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.collect(cx);
+                    this.request.mock.remove_example(&id);
+                    this.load_mock(window, cx);
+                    this.changed(cx);
+                }))
+        });
+        h_flex()
+            .gap_2()
+            .flex_wrap()
+            .items_center()
+            .child(div().text_xs().text_color(muted).child("Examples"))
+            .when(mock.examples.is_empty(), |el| {
+                el.child(
+                    div().text_xs().text_color(muted).child(
+                        "None yet. Save a response with Save as mock, or keep this one, to switch between several.",
+                    ),
+                )
+            })
+            .children(chips)
+            .child(
+                Button::new("add-mock-example")
+                    .xsmall()
+                    .ghost()
+                    .icon(IconName::Plus)
+                    .label(if mock.active_example().is_some() { "New example" } else { "Keep as example" })
+                    .tooltip(if mock.active_example().is_some() {
+                        "Start another example, with an empty body"
+                    } else {
+                        "Save the mock below as an example, to switch back to later"
+                    })
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.collect(cx);
+                        let mock = &mut this.request.mock;
+                        if mock.active_example().is_some() {
+                            mock.add_example(200, mock.content_type.clone(), String::new());
+                        } else {
+                            mock.keep_as_example();
+                        }
+                        this.load_mock(window, cx);
+                        this.changed(cx);
+                    })),
+            )
+            .children(remove)
             .into_any_element()
     }
 

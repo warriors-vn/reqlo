@@ -458,11 +458,142 @@ pub struct MockConfig {
     pub content_type: String,
     pub body: String,
     pub delay_ms: u64,
+    /// Saved responses to pick the mock from: a 200, a 404, an empty list.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub examples: Vec<MockExample>,
+    /// The example the mock is, which edits to the mock change too; empty
+    /// for a mock that isn't one of them.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub active: String,
 }
 
 impl Default for MockConfig {
     fn default() -> Self {
-        Self { enabled: false, status: 200, content_type: "application/json".into(), body: String::new(), delay_ms: 0 }
+        Self {
+            enabled: false,
+            status: 200,
+            content_type: "application/json".into(),
+            body: String::new(),
+            delay_ms: 0,
+            examples: Vec::new(),
+            active: String::new(),
+        }
+    }
+}
+
+/// One saved response a request's mock can answer with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MockExample {
+    pub id: String,
+    pub name: String,
+    pub status: u16,
+    pub content_type: String,
+    pub body: String,
+}
+
+impl Default for MockExample {
+    fn default() -> Self {
+        Self {
+            id: new_id(),
+            name: String::new(),
+            status: 200,
+            content_type: "application/json".into(),
+            body: String::new(),
+        }
+    }
+}
+
+impl MockConfig {
+    pub fn active_example(&self) -> Option<&MockExample> {
+        self.examples.iter().find(|e| e.id == self.active)
+    }
+
+    /// Keeps a mock with a body that isn't an example yet as one, so adding
+    /// or picking another doesn't lose it.
+    fn keep(&mut self) {
+        if !self.body.trim().is_empty() {
+            self.keep_as_example();
+        }
+    }
+
+    /// Saves the mock as an example, when it isn't one yet.
+    pub fn keep_as_example(&mut self) {
+        if self.active_example().is_none() {
+            let name = self.unused_name(&status_name(self.status));
+            let example = MockExample {
+                name,
+                status: self.status,
+                content_type: self.content_type.clone(),
+                body: self.body.clone(),
+                ..MockExample::default()
+            };
+            self.active = example.id.clone();
+            self.examples.push(example);
+        }
+    }
+
+    /// `base`, or `base 2`, `base 3`… when an example has that name.
+    fn unused_name(&self, base: &str) -> String {
+        let taken = |n: &str| self.examples.iter().any(|e| e.name == n);
+        if !taken(base) {
+            return base.to_owned();
+        }
+        (2..).map(|i| format!("{base} {i}")).find(|n| !taken(n)).unwrap_or_default()
+    }
+
+    /// Saves a response as a new example and makes it the mock.
+    /// The same response saved again picks the example it already is.
+    pub fn add_example(&mut self, status: u16, content_type: String, body: String) {
+        self.keep();
+        let same = |e: &&MockExample| e.status == status && e.content_type == content_type && e.body == body;
+        if !body.is_empty()
+            && let Some(id) = self.examples.iter().find(same).map(|e| e.id.clone())
+        {
+            return self.select(&id);
+        }
+        let example = MockExample {
+            name: self.unused_name(&status_name(status)),
+            status,
+            content_type,
+            body,
+            ..MockExample::default()
+        };
+        self.examples.push(example);
+        let id = self.examples.last().map(|e| e.id.clone()).unwrap_or_default();
+        self.select(&id);
+    }
+
+    /// Makes the example `id` the mock.
+    pub fn select(&mut self, id: &str) {
+        self.keep();
+        if let Some(e) = self.examples.iter().find(|e| e.id == id) {
+            self.status = e.status;
+            self.content_type = e.content_type.clone();
+            self.body = e.body.clone();
+            self.active = e.id.clone();
+        }
+    }
+
+    /// Writes the mock's fields back into the example it is.
+    pub fn sync_active(&mut self) {
+        let (status, content_type, body) = (self.status, self.content_type.clone(), self.body.clone());
+        if let Some(e) = self.examples.iter_mut().find(|e| e.id == self.active) {
+            (e.status, e.content_type, e.body) = (status, content_type, body);
+        }
+    }
+
+    /// Drops the example `id`; when it was the mock, the first left becomes
+    /// the mock.
+    pub fn remove_example(&mut self, id: &str) {
+        self.examples.retain(|e| e.id != id);
+        if self.active == id {
+            self.active.clear();
+            match self.examples.first().map(|e| e.id.clone()) {
+                Some(first) => self.select(&first),
+                None => self.body.clear(),
+            }
+        }
     }
 }
 
@@ -718,4 +849,78 @@ pub struct HistoryEntry {
     pub response_body_truncated: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error_message: Option<String>,
+}
+
+/// The reason phrase for the common status codes (history keeps only
+/// the code, a mock only sets the code).
+pub fn http_reason(status: u16) -> &'static str {
+    match status {
+        200 => "OK",
+        201 => "Created",
+        202 => "Accepted",
+        204 => "No Content",
+        301 => "Moved Permanently",
+        302 => "Found",
+        304 => "Not Modified",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        405 => "Method Not Allowed",
+        409 => "Conflict",
+        422 => "Unprocessable Entity",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
+        _ => "",
+    }
+}
+
+/// `200 OK`, or the bare code when it has no common phrase.
+pub fn status_name(status: u16) -> String {
+    match http_reason(status) {
+        "" => status.to_string(),
+        reason => format!("{status} {reason}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn examples_keep_the_mock_and_pick_another() {
+        let mut mock = MockConfig { body: "{\"ok\":true}".into(), ..MockConfig::default() };
+        mock.add_example(404, "application/json".into(), "{\"error\":\"gone\"}".into());
+        // The mock that was there is kept as an example of its own.
+        let names: Vec<&str> = mock.examples.iter().map(|e| e.name.as_str()).collect();
+        assert_eq!(names, ["200 OK", "404 Not Found"]);
+        assert_eq!((mock.status, mock.body.as_str()), (404, "{\"error\":\"gone\"}"));
+
+        let first = mock.examples[0].id.clone();
+        mock.select(&first);
+        assert_eq!((mock.status, mock.body.as_str()), (200, "{\"ok\":true}"));
+        mock.body = "{\"ok\":1}".into();
+        mock.sync_active();
+        assert_eq!(mock.examples[0].body, "{\"ok\":1}");
+        assert_eq!(mock.examples[1].body, "{\"error\":\"gone\"}");
+
+        let count = mock.examples.len();
+        mock.add_example(404, "application/json".into(), "{\"error\":\"gone\"}".into());
+        assert_eq!((mock.examples.len(), mock.status), (count, 404));
+        mock.add_example(200, "text/plain".into(), "hi".into());
+        assert_eq!(mock.examples[2].name, "200 OK 2");
+        mock.remove_example(&mock.active.clone());
+        assert_eq!(mock.active, first);
+        assert_eq!(mock.body, "{\"ok\":1}");
+    }
+
+    #[test]
+    fn a_mock_without_examples_saves_as_before() {
+        let mock = MockConfig::default();
+        let text = serde_json::to_string(&mock).unwrap();
+        assert!(!text.contains("examples") && !text.contains("active"), "{text}");
+    }
 }

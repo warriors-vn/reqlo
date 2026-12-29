@@ -10,7 +10,7 @@ use crate::export::Export;
 use crate::import::{array, collection, kv, looks_like_json, str_at, text};
 use crate::model::{
     ApiKeyLocation, ApiRequest, Auth, AuthType, AwsSigV4, BodyDrafts, BodyType, Collection, Folder, FormDataKind,
-    FormDataRow, GraphqlBody, HttpMethod, Kv, RequestDefaults, ScriptConfig, new_id,
+    FormDataRow, GraphqlBody, HttpMethod, Kv, MockConfig, MockExample, RequestDefaults, ScriptConfig, new_id,
 };
 
 pub fn looks_like(v: &Value) -> bool {
@@ -93,10 +93,42 @@ fn walk(ctx: &mut Ctx, items: &[Value], parent: Option<String>) {
             ctx.folders.push(folder);
             walk(ctx, children, Some(id));
         } else if let Some(request) = item.get("request") {
-            let r = convert_request(ctx, name, request, item.get("event"), parent.clone(), index);
+            let mut r = convert_request(ctx, name, request, item.get("event"), parent.clone(), index);
+            r.mock = convert_examples(array(item, "response"));
             ctx.requests.push(r);
         }
     }
+}
+
+/// Saved example responses become the request's mock examples, the first
+/// one the mock (left off).
+fn convert_examples(responses: &[Value]) -> MockConfig {
+    let mut mock = MockConfig::default();
+    for response in responses {
+        let headers = kv_rows(array(response, "header"));
+        let content_type = headers
+            .iter()
+            .find(|h| h.key.eq_ignore_ascii_case("content-type"))
+            .map(|h| h.value.clone())
+            .unwrap_or_else(|| match str_at(response, "_postman_previewlanguage") {
+                "json" => "application/json".into(),
+                "html" => "text/html".into(),
+                "xml" => "application/xml".into(),
+                _ => "text/plain".into(),
+            });
+        let status = response.get("code").and_then(Value::as_u64).and_then(|c| u16::try_from(c).ok()).unwrap_or(200);
+        mock.examples.push(MockExample {
+            name: str_at(response, "name").trim().into(),
+            status,
+            content_type,
+            body: text(response.get("body").unwrap_or(&Value::Null)),
+            ..MockExample::default()
+        });
+    }
+    if let Some(first) = mock.examples.first().map(|e| e.id.clone()) {
+        mock.select(&first);
+    }
+    mock
 }
 
 /// A description is a string, or `{content, type}`.

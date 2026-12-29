@@ -1088,30 +1088,12 @@ impl Workbench {
     ) {
         let ResponseEvent::SaveAsMock { status, content_type, body } = event;
         let Main::Request(id) = &self.main else { return };
-        let Some(request) = self.request(id) else { return };
-        let (status, content_type, body) = (*status, content_type.clone(), body.clone());
-        let saved = &request.mock.body;
-        let unchanged = saved.trim().is_empty() || saved == &body;
-        let editor = self.editor.clone();
-        let save = move |window: &mut Window, cx: &mut App| {
-            editor.update(cx, |e, cx| e.save_as_mock(status, content_type.clone(), body.clone(), window, cx));
-        };
-        if unchanged {
-            return save(window, cx);
+        if self.request(id).is_none() {
+            return;
         }
-        let name = if request.name.is_empty() { "this request".to_owned() } else { format!("“{}”", request.name) };
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let save = save.clone();
-            alert
-                .confirm()
-                .title("Replace the mock?")
-                .description(format!("The mock body saved for {name} will be replaced with this response."))
-                .ok_text("Replace")
-                .on_ok(move |_, window, cx| {
-                    save(window, cx);
-                    true
-                })
-        });
+        // Saved as one more example, so nothing is replaced.
+        let (status, content_type, body) = (*status, content_type.clone(), body.clone());
+        self.editor.update(cx, |e, cx| e.save_as_mock(status, content_type, body, window, cx));
     }
 
     /// Shows the body of the send `live` belongs to as it arrives, while that
