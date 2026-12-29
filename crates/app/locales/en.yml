@@ -2,6 +2,7 @@
 # from another file shows this. See src/i18n.rs to add a language.
 _version: 1
 common:
+  cancel: Cancel
   import: Import
   export: Export
   compare: Compare
@@ -123,3 +124,59 @@ preview:
   none: None
   missing: missing
   url: URL
+request:
+  example: Example
+  name: "Request name"
+  example_name: "Example name"
+  no_timeout: "No timeout"
+  operation_name: "Operation name"
+  fetch_schema: "Fetch schema"
+  fetch_schema_hint: "Ask the endpoint for its schema, to complete fields"
+  fetching: "Fetching…"
+  schema_loaded: "Schema loaded"
+  retry_fetch: "Retry fetch"
+  timeout: "Timeout"
+  timeout_hint: "Cancel this request if it hasn't finished within this many milliseconds."
+  no_redirects: "No redirects"
+  no_tls: "No TLS check"
+  format: "Format"
+  format_hint: "Indent the JSON"
+  wrap: "Wrap"
+  drop_file: "Drop a file here to send it as the whole body, or"
+  remove_file: "Remove the file"
+  inherited: "Inherited from the collection and folders"
+  from_last: "From the last response"
+  not_found: "Not found in the last response"
+  no_output: "Ran without output."
+  from_script: "From the post-response script"
+  mock_this: "Mock this request"
+  delete_example: "Delete this example"
+  examples: "Examples"
+  clean: "Clean"
+  clean_hint: "Trim blank space around the query"
+  code: "Code"
+  send: "Send"
+  no_timeout_set: "No timeout set"
+  redirects_on: "Redirects are followed. Click to stop at the 3xx response instead."
+  redirects_off: "Redirects aren't followed: the 3xx response is shown as is. Click to follow them."
+  tls_on: "Server certificates are checked. Click to accept any, for a server with a self-signed one."
+  tls_off: "Any server certificate is accepted, even a self-signed one. Click to check it again."
+  no_wrap: "Don't wrap long lines"
+  wrap_lines: "Wrap long lines"
+  choose_file: "Choose file"
+  mock_active: "The mock answers with this one"
+  mock_use: "Answer with this one"
+  no_examples: "None yet. Save a response with Save as mock, or keep this one, to switch between several."
+  new_example: "New example"
+  keep_example: "Keep as example"
+  new_example_hint: "Start another example, with an empty body"
+  keep_example_hint: "Save the mock below as an example, to switch back to later"
+  no_body: "This request has no body."
+  code_hint: "Copy this request as code: cURL, fetch, Axios, Python, Go, Rust, Java, C# or PHP"
+  show_panel: "Show the request panel"
+  hide_panel: "Hide the request panel"
+  delay: "Delay (ms)"
+  schema_types: "%{n} types. Click to fetch again."
+  times_out: "Times out after %{after}"
+  attach_failed: "Couldn't attach %{path}: %{error}"
+  error: "Error: %{error}"

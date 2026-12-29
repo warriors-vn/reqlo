@@ -1,6 +1,7 @@
 # Tiếng Việt. Key nào chưa có ở đây sẽ hiện bản tiếng Anh trong en.yml.
 _version: 1
 common:
+  cancel: Huỷ
   import: Import
   export: Xuất
   compare: So sánh
@@ -122,3 +123,59 @@ preview:
   none: Không có
   missing: thiếu
   url: URL
+request:
+  example: Ví dụ
+  name: "Tên request"
+  example_name: "Tên ví dụ"
+  no_timeout: "Không giới hạn"
+  operation_name: "Tên operation"
+  fetch_schema: "Lấy schema"
+  fetch_schema_hint: "Hỏi endpoint lấy schema để gợi ý trường"
+  fetching: "Đang lấy…"
+  schema_loaded: "Đã có schema"
+  retry_fetch: "Lấy lại"
+  timeout: "Thời gian chờ"
+  timeout_hint: "Huỷ request nếu sau ngần này mili giây vẫn chưa xong."
+  no_redirects: "Không theo redirect"
+  no_tls: "Bỏ kiểm tra TLS"
+  format: "Định dạng"
+  format_hint: "Thụt lề JSON"
+  wrap: "Xuống dòng"
+  drop_file: "Thả file vào đây để gửi làm toàn bộ body, hoặc"
+  remove_file: "Bỏ file"
+  inherited: "Thừa hưởng từ collection và thư mục"
+  from_last: "Từ response gần nhất"
+  not_found: "Không có trong response gần nhất"
+  no_output: "Đã chạy, không có output."
+  from_script: "Từ script sau response"
+  mock_this: "Mock request này"
+  delete_example: "Xoá ví dụ này"
+  examples: "Ví dụ"
+  clean: "Dọn"
+  clean_hint: "Bỏ khoảng trắng quanh query"
+  code: "Code"
+  send: "Gửi"
+  no_timeout_set: "Chưa đặt thời gian chờ"
+  redirects_on: "Đang theo redirect. Bấm để dừng ở response 3xx."
+  redirects_off: "Không theo redirect: response 3xx hiện nguyên. Bấm để theo."
+  tls_on: "Đang kiểm tra chứng chỉ server. Bấm để chấp nhận mọi chứng chỉ, cho server tự ký."
+  tls_off: "Đang chấp nhận mọi chứng chỉ server, kể cả tự ký. Bấm để kiểm tra lại."
+  no_wrap: "Không xuống dòng dòng dài"
+  wrap_lines: "Xuống dòng dòng dài"
+  choose_file: "Chọn file"
+  mock_active: "Mock đang trả lời bằng ví dụ này"
+  mock_use: "Trả lời bằng ví dụ này"
+  no_examples: "Chưa có. Lưu một response bằng Save as mock, hoặc giữ ví dụ này, để đổi qua lại giữa nhiều ví dụ."
+  new_example: "Ví dụ mới"
+  keep_example: "Giữ làm ví dụ"
+  new_example_hint: "Bắt đầu một ví dụ khác, body trống"
+  keep_example_hint: "Lưu mock bên dưới làm ví dụ, để sau đổi lại được"
+  no_body: "Request này không có body."
+  code_hint: "Copy request này thành code: cURL, fetch, Axios, Python, Go, Rust, Java, C# hoặc PHP"
+  show_panel: "Hiện khung request"
+  hide_panel: "Ẩn khung request"
+  delay: "Độ trễ (ms)"
+  schema_types: "%{n} kiểu. Bấm để lấy lại."
+  times_out: "Hết giờ sau %{after}"
+  attach_failed: "Không đính kèm được %{path}: %{error}"
+  error: "Lỗi: %{error}"

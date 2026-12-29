@@ -14,6 +14,7 @@ use gpui_kit::component::{
     tab::{Tab, TabBar},
     v_flex,
 };
+use rust_i18n::t;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -264,15 +265,15 @@ impl RequestEditor {
         let body_types: Vec<SharedString> = BodyType::ALL.iter().map(|b| b.label().into()).collect();
         let body_type =
             cx.new(|cx| SelectState::new(SearchableVec::new(body_types), Some(IndexPath::new(0)), window, cx));
-        let name = cx.new(|cx| InputState::new(window, cx).placeholder("Request name"));
+        let name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.name").into_owned()));
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(HTTP_URL_HINT));
         let url_suggest = cx.new(|cx| VarSuggest::new(url.clone(), cx));
         let subprotocols = cx.new(|cx| InputState::new(window, cx).placeholder("graphql-transport-ws, json"));
         let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
         let mock_delay = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
-        let mock_name = cx.new(|cx| InputState::new(window, cx).placeholder("Example name"));
-        let timeout = cx.new(|cx| InputState::new(window, cx).placeholder("No timeout"));
+        let mock_name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.example_name").into_owned()));
+        let timeout = cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.no_timeout").into_owned()));
         let mock_body = code_editor(window, cx);
         let ws_drafts = cx.new(|cx| {
             KvEditor::new("ws-drafts", &[], "Subscribe", "{\"type\":\"subscribe\"}", window, cx)
@@ -288,7 +289,8 @@ impl RequestEditor {
         let provider = GqlCompletions { schema: gql_schema.clone() };
         body_text.update(cx, |s, _| s.lsp_mut().completion_provider = Some(Rc::new(provider)));
         let graphql_vars = code_editor(window, cx);
-        let operation_name = cx.new(|cx| InputState::new(window, cx).placeholder("Operation name"));
+        let operation_name =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.operation_name").into_owned()));
         let auth = cx.new(|cx| AuthEditor::new(true, window, cx));
         let extracts = cx.new(|cx| {
             KvEditor::new("extracts", &[], "data.token", "TOKEN", window, cx).columns("JSON path", "Variable")
@@ -460,12 +462,16 @@ impl RequestEditor {
     fn schema_button(&self, cx: &mut Context<Self>) -> AnyElement {
         let button = Button::new("fetch-schema").ghost().xsmall().icon(Ph::TreeStructure);
         let button = match self.schemas.get(&self.request.id) {
-            None => button.label("Fetch schema").tooltip("Ask the endpoint for its schema, to complete fields"),
-            Some(SchemaState::Loading) => button.label("Fetching…").loading(true).disabled(true),
-            Some(SchemaState::Ready(s)) => {
-                button.label("Schema loaded").tooltip(format!("{} types. Click to fetch again.", s.user_type_count()))
+            None => button
+                .label(t!("request.fetch_schema").into_owned())
+                .tooltip(t!("request.fetch_schema_hint").into_owned()),
+            Some(SchemaState::Loading) => {
+                button.label(t!("request.fetching").into_owned()).loading(true).disabled(true)
             }
-            Some(SchemaState::Failed(why)) => button.label("Retry fetch").tooltip(why.clone()),
+            Some(SchemaState::Ready(s)) => button
+                .label(t!("request.schema_loaded").into_owned())
+                .tooltip(t!("request.schema_types", n = s.user_type_count()).into_owned()),
+            Some(SchemaState::Failed(why)) => button.label(t!("request.retry_fetch").into_owned()).tooltip(why.clone()),
         };
         button.on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::FetchSchema))).into_any_element()
     }
@@ -790,21 +796,16 @@ impl RequestEditor {
                     .icon(Icon::new(Ph::Timer))
                     .when_some(label.clone(), |b, l| b.label(l))
                     .tooltip(match label {
-                        Some(l) => format!("Times out after {l}"),
-                        None => "No timeout set".into(),
+                        Some(l) => t!("request.times_out", after = l).into_owned(),
+                        None => t!("request.no_timeout_set").into_owned(),
                     }),
             )
             .content(move |_, _, _| {
                 v_flex()
                     .w(px(240.))
                     .gap_2()
-                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Timeout"))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child("Cancel this request if it hasn't finished within this many milliseconds."),
-                    )
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("request.timeout").into_owned()))
+                    .child(div().text_xs().text_color(muted).child(t!("request.timeout_hint").into_owned()))
                     .child(Input::new(&input).small().id("timeout-ms"))
             })
             .into_any_element()
@@ -816,11 +817,11 @@ impl RequestEditor {
         Button::new("follow-redirects")
             .small()
             .icon(Icon::new(Ph::Route))
-            .map(|b| if follow { b.ghost() } else { b.outline().label("No redirects") })
+            .map(|b| if follow { b.ghost() } else { b.outline().label(t!("request.no_redirects").into_owned()) })
             .tooltip(if follow {
-                "Redirects are followed. Click to stop at the 3xx response instead."
+                t!("request.redirects_on").into_owned()
             } else {
-                "Redirects aren't followed: the 3xx response is shown as is. Click to follow them."
+                t!("request.redirects_off").into_owned()
             })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.request.follow_redirects = Some(!follow);
@@ -838,14 +839,10 @@ impl RequestEditor {
                 if verify {
                     b.ghost().icon(Icon::new(Ph::ShieldCheck))
                 } else {
-                    b.outline().icon(Icon::new(Ph::ShieldSlash)).label("No TLS check")
+                    b.outline().icon(Icon::new(Ph::ShieldSlash)).label(t!("request.no_tls").into_owned())
                 }
             })
-            .tooltip(if verify {
-                "Server certificates are checked. Click to accept any, for a server with a self-signed one."
-            } else {
-                "Any server certificate is accepted, even a self-signed one. Click to check it again."
-            })
+            .tooltip(if verify { t!("request.tls_on").into_owned() } else { t!("request.tls_off").into_owned() })
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.request.verify_tls = if verify { Some(false) } else { None };
                 this.changed(cx);
@@ -905,9 +902,10 @@ impl RequestEditor {
                 self.request.body_drafts.binary.file = Some(f);
                 self.changed(cx);
             }
-            Err(e) => {
-                window.push_notification(Notification::error(format!("Couldn't attach {}: {e}", path.display())), cx)
-            }
+            Err(e) => window.push_notification(
+                Notification::error(t!("request.attach_failed", path = path.display(), error = e).into_owned()),
+                cx,
+            ),
         }
     }
 
@@ -920,9 +918,9 @@ impl RequestEditor {
             .ghost()
             .xsmall()
             .icon(Ph::Sparkle)
-            .label("Format")
+            .label(t!("request.format").into_owned())
             .disabled(formatted.is_none())
-            .tooltip("Indent the JSON")
+            .tooltip(t!("request.format_hint").into_owned())
             .on_click(cx.listener(move |_, _, window, cx| {
                 let text = editor.read(cx).value();
                 if let Some(formatted) = reqlo_core::json_text::format(&text) {
@@ -939,9 +937,13 @@ impl RequestEditor {
                 .ghost()
                 .xsmall()
                 .icon(Ph::Wrap)
-                .label("Wrap")
+                .label(t!("request.wrap").into_owned())
                 .selected(self.wrap)
-                .tooltip(if self.wrap { "Don't wrap long lines" } else { "Wrap long lines" })
+                .tooltip(if self.wrap {
+                    t!("request.no_wrap").into_owned()
+                } else {
+                    t!("request.wrap_lines").into_owned()
+                })
                 .on_click(cx.listener(|this, _, window, cx| {
                     this.wrap = !this.wrap;
                     let wrap = this.wrap;
@@ -969,7 +971,7 @@ impl RequestEditor {
                 }),
             )
         };
-        let choose = |label: &'static str| {
+        let choose = |label: String| {
             Button::new("choose-binary")
                 .small()
                 .icon(IconName::FolderOpen)
@@ -988,8 +990,8 @@ impl RequestEditor {
                     .border_dashed()
                     .border_color(border),
             )
-            .child(div().text_sm().text_color(muted).child("Drop a file here to send it as the whole body, or"))
-            .child(choose("Choose file"))
+            .child(div().text_sm().text_color(muted).child(t!("request.drop_file").into_owned()))
+            .child(choose(t!("request.choose_file").into_owned()))
             .into_any_element();
         };
         let problem = file::problem(f);
@@ -1020,14 +1022,21 @@ impl RequestEditor {
                     .child(div().text_xs().text_color(muted).truncate().child(detail))
                     .when_some(problem, |el, p| el.child(div().text_xs().text_color(danger).child(p))),
             )
-            .child(choose(if problem.is_some() { "Choose file" } else { "Replace" }))
+            .child(choose(if problem.is_some() {
+                t!("request.choose_file").into_owned()
+            } else {
+                t!("page.replace").into_owned()
+            }))
             .child(
-                Button::new("remove-binary").ghost().small().icon(IconName::Close).tooltip("Remove the file").on_click(
-                    cx.listener(|this, _, _, cx| {
+                Button::new("remove-binary")
+                    .ghost()
+                    .small()
+                    .icon(IconName::Close)
+                    .tooltip(t!("request.remove_file").into_owned())
+                    .on_click(cx.listener(|this, _, _, cx| {
                         this.request.body_drafts.binary.file = None;
                         this.changed(cx);
-                    }),
-                ),
+                    })),
             )
             .into_any_element()
     }
@@ -1037,7 +1046,7 @@ impl RequestEditor {
         v_flex().when(!rows.is_empty(), |el| {
             el.mt_3()
                 .gap_1()
-                .child(div().text_xs().text_color(muted).child("Inherited from the collection and folders"))
+                .child(div().text_xs().text_color(muted).child(t!("request.inherited").into_owned()))
                 .children(rows.iter().map(|kv| {
                     h_flex()
                         .gap_2()
@@ -1074,7 +1083,7 @@ impl RequestEditor {
                     .id("extract-preview")
                     .mt_3()
                     .gap_1()
-                    .child(div().text_xs().text_color(muted).child("From the last response"))
+                    .child(div().text_xs().text_color(muted).child(t!("request.from_last").into_owned()))
                     .children(rows.into_iter().map(|r| {
                         let found = check::resolve_path(value, &r.path).map(check::stringify);
                         h_flex()
@@ -1090,7 +1099,7 @@ impl RequestEditor {
                                 Some(v) => {
                                     div().flex_1().truncate().font_family(theme.mono_font_family.clone()).child(v)
                                 }
-                                None => div().flex_1().text_color(danger).child("Not found in the last response"),
+                                None => div().flex_1().text_color(danger).child(t!("request.not_found").into_owned()),
                             })
                             .child(div().w(px(28.)))
                     }))
@@ -1144,10 +1153,14 @@ impl RequestEditor {
                     };
                     div().text_color(color).child(log.text.clone())
                 }))
-                .children(run.error.as_ref().map(|e| div().text_color(danger).child(format!("Error: {e}"))))
+                .children(
+                    run.error
+                        .as_ref()
+                        .map(|e| div().text_color(danger).child(t!("request.error", error = e).into_owned())),
+                )
                 .children(tests)
                 .when(run.logs.is_empty() && run.error.is_none() && run.tests.is_empty(), |el| {
-                    el.child(div().text_color(muted).child("Ran without output."))
+                    el.child(div().text_color(muted).child(t!("request.no_output").into_owned()))
                 })
         });
         v_flex()
@@ -1192,7 +1205,7 @@ impl RequestEditor {
             v_flex()
                 .mt_4()
                 .gap_1()
-                .child(div().text_xs().text_color(muted).child("From the post-response script"))
+                .child(div().text_xs().text_color(muted).child(t!("request.from_script").into_owned()))
                 .children(run.tests.iter().map(|t| {
                     h_flex()
                         .gap_2()
@@ -1220,7 +1233,7 @@ impl RequestEditor {
         let theme = cx.theme();
         let (muted, border, radius) = (theme.muted_foreground, theme.border, theme.radius);
         let enabled = self.request.mock.enabled;
-        let field = |label: &'static str, input: &Entity<InputState>, width: f32| {
+        let field = |label: String, input: &Entity<InputState>, width: f32| {
             v_flex()
                 .gap_1()
                 .w(px(width))
@@ -1244,7 +1257,12 @@ impl RequestEditor {
                             .flex_1()
                             .min_w_0()
                             .gap_0p5()
-                            .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child("Mock this request"))
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(t!("request.mock_this").into_owned()),
+                            )
                             .child(div().text_xs().text_color(muted).child(
                                 "Send answers with the response below instead of calling the network, so the \
                                  Extract and Tests rules and the post-response script can be tried offline. Only \
@@ -1267,11 +1285,11 @@ impl RequestEditor {
                 h_flex()
                     .gap_3()
                     .when(self.request.mock.active_example().is_some(), |el| {
-                        el.child(field("Example", &self.mock_name, 180.))
+                        el.child(field(t!("request.example").into_owned(), &self.mock_name, 180.))
                     })
-                    .child(field("Status", &self.mock_status, 100.))
-                    .child(div().flex_1().child(field("Content-Type", &self.mock_content_type, 360.)))
-                    .child(field("Delay (ms)", &self.mock_delay, 120.)),
+                    .child(field("Status".into(), &self.mock_status, 100.))
+                    .child(div().flex_1().child(field("Content-Type".into(), &self.mock_content_type, 360.)))
+                    .child(field(t!("request.delay").into_owned(), &self.mock_delay, 120.)),
             )
             .child(div().text_xs().text_color(muted).child("Body"))
             .child(div().flex_1().min_h(px(160.)).child(Editor::new(&self.mock_body).h_full()))
@@ -1290,7 +1308,11 @@ impl RequestEditor {
                 .xsmall()
                 .map(|b| if active { b.primary() } else { b.outline() })
                 .label(name)
-                .tooltip(if active { "The mock answers with this one" } else { "Answer with this one" })
+                .tooltip(if active {
+                    t!("request.mock_active").into_owned()
+                } else {
+                    t!("request.mock_use").into_owned()
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.collect(cx);
                     this.request.mock.select(&id);
@@ -1304,7 +1326,7 @@ impl RequestEditor {
                 .xsmall()
                 .ghost()
                 .icon(IconName::Delete)
-                .tooltip("Delete this example")
+                .tooltip(t!("request.delete_example").into_owned())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     this.collect(cx);
                     this.request.mock.remove_example(&id);
@@ -1316,13 +1338,9 @@ impl RequestEditor {
             .gap_2()
             .flex_wrap()
             .items_center()
-            .child(div().text_xs().text_color(muted).child("Examples"))
+            .child(div().text_xs().text_color(muted).child(t!("request.examples").into_owned()))
             .when(mock.examples.is_empty(), |el| {
-                el.child(
-                    div().text_xs().text_color(muted).child(
-                        "None yet. Save a response with Save as mock, or keep this one, to switch between several.",
-                    ),
-                )
+                el.child(div().text_xs().text_color(muted).child(t!("request.no_examples").into_owned()))
             })
             .children(chips)
             .child(
@@ -1330,11 +1348,15 @@ impl RequestEditor {
                     .xsmall()
                     .ghost()
                     .icon(IconName::Plus)
-                    .label(if mock.active_example().is_some() { "New example" } else { "Keep as example" })
-                    .tooltip(if mock.active_example().is_some() {
-                        "Start another example, with an empty body"
+                    .label(if mock.active_example().is_some() {
+                        t!("request.new_example").into_owned()
                     } else {
-                        "Save the mock below as an example, to switch back to later"
+                        t!("request.keep_example").into_owned()
+                    })
+                    .tooltip(if mock.active_example().is_some() {
+                        t!("request.new_example_hint").into_owned()
+                    } else {
+                        t!("request.keep_example_hint").into_owned()
                     })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.collect(cx);
@@ -1391,9 +1413,9 @@ impl RequestEditor {
 
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let note = |text: &'static str| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
+        let note = |text: String| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
         let body = match self.request.body_type {
-            BodyType::None => note("This request has no body."),
+            BodyType::None => note(t!("request.no_body").into_owned()),
             BodyType::Json | BodyType::Xml | BodyType::Raw => {
                 let (lang, check) = match self.request.body_type {
                     BodyType::Json => ("JSON", Some(json_check(&self.body_text, "Valid JSON", "Invalid JSON", cx))),
@@ -1409,8 +1431,8 @@ impl RequestEditor {
                     .ghost()
                     .xsmall()
                     .icon(Ph::Broom)
-                    .label("Clean")
-                    .tooltip("Trim blank space around the query")
+                    .label(t!("request.clean").into_owned())
+                    .tooltip(t!("request.clean_hint").into_owned())
                     .on_click(cx.listener(|this, _, window, cx| {
                         let text = this.body_text.read(cx).value().to_string();
                         if text.trim() != text {
@@ -1568,10 +1590,8 @@ impl Render for RequestEditor {
                             Button::new("show-code")
                                 .small()
                                 .ghost()
-                                .label("Code")
-                                .tooltip(
-                                    "Copy this request as code: cURL, fetch, Axios, Python, Go, Rust, Java, C# or PHP",
-                                )
+                                .label(t!("request.code").into_owned())
+                                .tooltip(t!("request.code_hint").into_owned())
                                 .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::ShowCode))),
                         )
                     })
@@ -1590,13 +1610,13 @@ impl Render for RequestEditor {
                     } else if self.sending {
                         Button::new("cancel")
                             .small()
-                            .label("Cancel")
+                            .label(t!("common.cancel").into_owned())
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::Cancel)))
                     } else {
                         Button::new("send")
                             .primary()
                             .small()
-                            .label("Send")
+                            .label(t!("request.send").into_owned())
                             .on_click(cx.listener(|_, _, _, cx| cx.emit(RequestEvent::Send)))
                     }),
             )
@@ -1643,7 +1663,11 @@ impl Render for RequestEditor {
                             .ghost()
                             .xsmall()
                             .icon(if collapsed { IconName::ChevronDown } else { IconName::ChevronUp })
-                            .tooltip(if collapsed { "Show the request panel" } else { "Hide the request panel" })
+                            .tooltip(if collapsed {
+                                t!("request.show_panel").into_owned()
+                            } else {
+                                t!("request.hide_panel").into_owned()
+                            })
                             .on_click(cx.listener(move |_, _, _, cx| cx.emit(RequestEvent::Collapse(!collapsed)))),
                     ),
             )
