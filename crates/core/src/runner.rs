@@ -219,6 +219,154 @@ impl Result {
     }
 }
 
+/// One row of a run, for a report: what was sent and, when it got that
+/// far, what came of it and whether it passed.
+pub struct Entry<'a> {
+    pub name: &'a str,
+    pub method: &'a str,
+    pub iteration: Option<usize>,
+    pub outcome: Option<(&'a Result, bool)>,
+}
+
+impl Entry<'_> {
+    fn title(&self) -> String {
+        let name = if self.name.trim().is_empty() { "Untitled request" } else { self.name };
+        match self.iteration {
+            Some(n) => format!("#{n} {} {name}", self.method),
+            None => format!("{} {name}", self.method),
+        }
+    }
+}
+
+/// Why a row failed: its first problem, or else the status that wasn't a success.
+fn failure(r: &Result) -> String {
+    r.problem()
+        .or_else(|| r.status.map(|s| format!("Status {s} {}", r.status_text).trim().to_string()))
+        .unwrap_or_else(|| "Failed.".into())
+}
+
+fn counts(entries: &[Entry]) -> (usize, usize, usize) {
+    let passed = entries.iter().filter(|e| matches!(e.outcome, Some((_, true)))).count();
+    let failed = entries.iter().filter(|e| matches!(e.outcome, Some((_, false)))).count();
+    (passed, failed, entries.len() - passed - failed)
+}
+
+/// A run as JSON: a summary, then each request with its status, timing,
+/// checks and what went wrong.
+pub fn report_json(title: &str, entries: &[Entry]) -> String {
+    let (passed, failed, not_run) = counts(entries);
+    let requests: Vec<serde_json::Value> = entries
+        .iter()
+        .map(|e| {
+            let mut item = serde_json::json!({ "name": e.name, "method": e.method });
+            if let Some(n) = e.iteration {
+                item["iteration"] = n.into();
+            }
+            match e.outcome {
+                None => item["result"] = "not run".into(),
+                Some((r, ok)) => {
+                    item["result"] = if ok { "passed" } else { "failed" }.into();
+                    if let Some(status) = r.status {
+                        item["status"] = status.into();
+                        item["statusText"] = r.status_text.clone().into();
+                        item["durationMs"] = r.duration_ms.into();
+                    }
+                    let checks: Vec<serde_json::Value> = r
+                        .assertions
+                        .iter()
+                        .map(|a| serde_json::json!({ "name": a.message, "passed": a.passed }))
+                        .chain(r.tests.iter().map(|t| {
+                            let mut c = serde_json::json!({ "name": t.name, "passed": t.passed });
+                            if !t.message.is_empty() {
+                                c["message"] = t.message.clone().into();
+                            }
+                            c
+                        }))
+                        .collect();
+                    if !checks.is_empty() {
+                        item["checks"] = checks.into();
+                    }
+                    if !ok {
+                        item["problem"] = failure(r).into();
+                    }
+                }
+            }
+            item
+        })
+        .collect();
+    let report = serde_json::json!({
+        "run": title,
+        "summary": { "total": entries.len(), "passed": passed, "failed": failed, "notRun": not_run },
+        "requests": requests,
+    });
+    serde_json::to_string_pretty(&report).unwrap_or_default() + "\n"
+}
+
+/// A run as JUnit XML, which CI servers read: a test case per request, a
+/// failure for one that didn't pass, skipped for one the run never reached.
+pub fn report_junit(title: &str, entries: &[Entry]) -> String {
+    let (_, failed, not_run) = counts(entries);
+    let seconds = |ms: u64| format!("{:.3}", ms as f64 / 1000.0);
+    let total_ms: u64 = entries.iter().filter_map(|e| e.outcome).map(|(r, _)| r.duration_ms).sum();
+    let head =
+        format!(r#"tests="{}" failures="{failed}" skipped="{not_run}" time="{}""#, entries.len(), seconds(total_ms));
+    let title = xml_escape(title);
+    let mut out = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<testsuites name=\"{title}\" {head}>\n  <testsuite name=\"{title}\" {head}>\n"
+    );
+    for e in entries {
+        let time = e.outcome.map_or(0, |(r, _)| r.duration_ms);
+        out.push_str(&format!(
+            "    <testcase classname=\"{title}\" name=\"{}\" time=\"{}\"",
+            xml_escape(&e.title()),
+            seconds(time)
+        ));
+        match e.outcome {
+            Some((_, true)) => out.push_str("/>\n"),
+            None => out.push_str(">\n      <skipped/>\n    </testcase>\n"),
+            Some((r, false)) => {
+                let problem = failure(r);
+                let mut details: Vec<String> = Vec::new();
+                if let Some(status) = r.status {
+                    details.push(format!("{status} {}", r.status_text).trim().to_string());
+                }
+                details.extend(r.assertions.iter().filter(|a| !a.passed).map(|a| format!("✗ {}", a.message)));
+                details.extend(r.tests.iter().filter(|t| !t.passed).map(|t| {
+                    if t.message.is_empty() {
+                        format!("✗ {}", t.name)
+                    } else {
+                        format!("✗ {}: {}", t.name, t.message)
+                    }
+                }));
+                out.push_str(&format!(
+                    ">\n      <failure message=\"{}\">{}</failure>\n    </testcase>\n",
+                    xml_escape(&problem),
+                    xml_escape(&details.join("\n"))
+                ));
+            }
+        }
+    }
+    out.push_str("  </testsuite>\n</testsuites>\n");
+    out
+}
+
+fn xml_escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            // XML 1.0 has no way to write the other control characters.
+            c if (c as u32) < 0x20 && !matches!(c, '\n' | '\r' | '\t') => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -289,6 +437,69 @@ mod tests {
         assert!(parse_data("d.csv", "a,b\n").unwrap_err().contains("no rows"));
         assert!(parse_data("d.csv", "a\n\"open").unwrap_err().contains("quoted"));
         assert!(parse_data("d.csv", "").unwrap_err().contains("no rows"));
+    }
+
+    fn sample() -> (Result, Result) {
+        let ok = Result {
+            status: Some(200),
+            status_text: "OK".into(),
+            ok: true,
+            duration_ms: 120,
+            tests: vec![TestResult { name: "has id".into(), passed: true, message: String::new() }],
+            ..Result::default()
+        };
+        let bad = Result {
+            status: Some(500),
+            status_text: "Internal Server Error".into(),
+            duration_ms: 1500,
+            assertions: vec![check::Outcome {
+                rule_id: "r".into(),
+                passed: false,
+                message: "Status is 500, expected 200".into(),
+            }],
+            ..Result::default()
+        };
+        (ok, bad)
+    }
+
+    #[test]
+    fn a_run_reports_as_json() {
+        let (ok, bad) = sample();
+        let entries = [
+            Entry { name: "List", method: "GET", iteration: Some(1), outcome: Some((&ok, true)) },
+            Entry { name: "Make", method: "POST", iteration: Some(1), outcome: Some((&bad, false)) },
+            Entry { name: "", method: "GET", iteration: Some(2), outcome: None },
+        ];
+        let json: serde_json::Value = serde_json::from_str(&report_json("Shop", &entries)).unwrap();
+        assert_eq!(json["summary"], serde_json::json!({"total": 3, "passed": 1, "failed": 1, "notRun": 1}));
+        assert_eq!(json["requests"][0]["checks"][0]["name"], "has id");
+        assert_eq!(json["requests"][1]["status"], 500);
+        assert_eq!(json["requests"][1]["problem"], "Status is 500, expected 200");
+        assert_eq!(json["requests"][2]["result"], "not run");
+        let plain = Result { status: Some(503), status_text: "Unavailable".into(), ..Result::default() };
+        let one = [Entry { name: "x", method: "GET", iteration: None, outcome: Some((&plain, false)) }];
+        assert!(report_junit("t", &one).contains(r#"<failure message="Status 503 Unavailable">"#));
+        assert_eq!(json["requests"][2]["iteration"], 2);
+    }
+
+    #[test]
+    fn a_run_reports_as_junit() {
+        let (ok, bad) = sample();
+        let entries = [
+            Entry { name: "List <all>", method: "GET", iteration: None, outcome: Some((&ok, true)) },
+            Entry { name: "Make", method: "POST", iteration: None, outcome: Some((&bad, false)) },
+            Entry { name: "Later", method: "GET", iteration: None, outcome: None },
+        ];
+        let xml = report_junit("A & B", &entries);
+        assert!(
+            xml.contains(r#"<testsuite name="A &amp; B" tests="3" failures="1" skipped="1" time="1.620">"#),
+            "{xml}"
+        );
+        assert!(xml.contains(r#"<testcase classname="A &amp; B" name="GET List &lt;all&gt;" time="0.120"/>"#), "{xml}");
+        assert!(xml.contains(
+            "<failure message=\"Status is 500, expected 200\">500 Internal Server Error\n✗ Status is 500, expected 200</failure>"
+        ));
+        assert!(xml.contains("name=\"GET Later\" time=\"0.000\">\n      <skipped/>"));
     }
 
     #[test]

@@ -7,6 +7,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Input, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -18,6 +19,14 @@ pub enum RunnerEvent {
     Stop,
     /// Open this request.
     Open(String),
+    /// Save the run's results as a report.
+    Export(Report),
+}
+
+#[derive(Clone, Copy)]
+pub enum Report {
+    Json,
+    Junit,
 }
 
 #[derive(Clone)]
@@ -140,6 +149,31 @@ impl RunnerView {
         self.running = true;
         self.stopped = None;
         cx.notify();
+    }
+
+    /// The run's results as a report, with a file name for it.
+    pub fn report(&self, format: Report) -> (String, String) {
+        let entries: Vec<runner::Entry> = self
+            .rows
+            .iter()
+            .map(|row| runner::Entry {
+                name: &row.name,
+                method: &row.badge.0,
+                iteration: row.iteration,
+                outcome: match &row.state {
+                    RowState::Done { result, passed } => Some((result, *passed)),
+                    _ => None,
+                },
+            })
+            .collect();
+        let stem: String =
+            self.label.chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+        let stem = stem.trim_matches('-');
+        let stem = if stem.is_empty() { "run" } else { stem };
+        match format {
+            Report::Json => (format!("{stem}-run.json"), runner::report_json(&self.label, &entries)),
+            Report::Junit => (format!("{stem}-junit.xml"), runner::report_junit(&self.label, &entries)),
+        }
     }
 
     pub fn set_row(&mut self, ix: usize, state: RowState, cx: &mut Context<Self>) {
@@ -350,6 +384,27 @@ impl Render for RunnerView {
                                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.label.clone()))
                                     .child(div().text_sm().text_color(muted).child(count)),
                             )
+                            .when(!self.running && !done.is_empty(), |el| {
+                                let view = cx.entity().downgrade();
+                                el.child(
+                                    Button::new("run-export")
+                                        .small()
+                                        .outline()
+                                        .icon(IconName::ArrowDown)
+                                        .label("Export")
+                                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                                            let item = |label: &'static str, format: Report| {
+                                                let view = view.clone();
+                                                PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                                                    let _ =
+                                                        view.update(cx, |_, cx| cx.emit(RunnerEvent::Export(format)));
+                                                })
+                                            };
+                                            menu.item(item("JSON report", Report::Json))
+                                                .item(item("JUnit XML (for CI)", Report::Junit))
+                                        }),
+                                )
+                            })
                             .child(if self.running {
                                 Button::new("run-stop")
                                     .small()

@@ -60,6 +60,10 @@ impl Workbench {
                 }
             }
             RunnerEvent::Stop => self.stop_run(Some("Stopped.".into()), cx),
+            RunnerEvent::Export(format) => {
+                let (name, contents) = self.runner.read(cx).report(*format);
+                self.save_export(name, Ok(contents), None, window, cx);
+            }
             RunnerEvent::Open(id) => {
                 if self.request(id).is_some() {
                     self.open(Main::Request(id.clone()), window, cx);

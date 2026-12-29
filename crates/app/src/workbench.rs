@@ -1769,7 +1769,7 @@ impl Workbench {
     }
 
     /// Asks where to save, writes the file and says how it went.
-    fn save_export(
+    pub(super) fn save_export(
         &mut self,
         name: String,
         contents: Result<String, String>,
