@@ -156,9 +156,40 @@ fn walk(ctx: &mut Ctx, parent: &str, folder_id: Option<String>) {
 }
 
 /// `{{ _.name }}` and `{{ name }}` as Reqlo writes them.
-fn template(s: &str) -> String {
+/// Insomnia's `{% uuid %}` and `{% now %}` tags as Reqlo's dynamic
+/// variables; other tags have no match and stay as they are.
+fn tags(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     let mut rest = s;
+    while let Some(open) = rest.find("{%") {
+        out.push_str(&rest[..open]);
+        let Some(close) = rest[open..].find("%}").map(|i| i + open) else {
+            out.push_str(&rest[open..]);
+            return out;
+        };
+        let inner = rest[open + 2..close].trim();
+        let mut words = inner.split_whitespace();
+        let arg = |w: Option<&str>| w.map(|a| a.trim_matches(|c| c == '\'' || c == '"').to_string());
+        let name = match (words.next(), arg(words.next()).as_deref()) {
+            (Some("uuid"), None | Some("v4")) => Some("$guid"),
+            (Some("now"), Some("unix")) => Some("$timestamp"),
+            (Some("now"), None | Some("iso-8601")) => Some("$isoTimestamp"),
+            _ => None,
+        };
+        match name {
+            Some(name) => out.push_str(&format!("{{{{{name}}}}}")),
+            None => out.push_str(&rest[open..close + 2]),
+        }
+        rest = &rest[close + 2..];
+    }
+    out.push_str(rest);
+    out
+}
+
+fn template(s: &str) -> String {
+    let s = tags(s);
+    let mut out = String::with_capacity(s.len());
+    let mut rest = s.as_str();
     while let Some(open) = rest.find("{{") {
         out.push_str(&rest[..open]);
         let after = &rest[open + 2..];
@@ -452,6 +483,10 @@ mod tests {
     #[test]
     fn rewrites_insomnia_templates() {
         assert_eq!(template("{{ _.base }}/a/{{id}}?q={{ _.q-1 }}"), "{{base}}/a/{{id}}?q={{q-1}}");
-        assert_eq!(template("{% uuid 'v4' %} {{ bad name }} {{ open"), "{% uuid 'v4' %} {{ bad name }} {{ open");
+        assert_eq!(template("{% uuid 'v4' %} {{ bad name }} {{ open"), "{{$guid}} {{ bad name }} {{ open");
+        assert_eq!(
+            template("{% now 'unix' %}|{% now 'iso-8601' %}|{% now 'millis' %}|{% faker 'x' %}|{% open"),
+            "{{$timestamp}}|{{$isoTimestamp}}|{% now 'millis' %}|{% faker 'x' %}|{% open"
+        );
     }
 }
