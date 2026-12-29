@@ -509,6 +509,9 @@ pub struct Collection {
     pub name: String,
     pub position: f64,
     pub defaults: RequestDefaults,
+    /// Notes in Markdown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub docs: String,
     pub created_at: Millis,
 }
 
@@ -520,6 +523,7 @@ impl Default for Collection {
             name: "New collection".into(),
             position: 0.0,
             defaults: RequestDefaults::default(),
+            docs: String::new(),
             created_at: now_ms(),
         }
     }
@@ -535,6 +539,9 @@ pub struct Folder {
     pub name: String,
     pub position: f64,
     pub defaults: RequestDefaults,
+    /// Notes in Markdown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub docs: String,
     pub created_at: Millis,
 }
 
@@ -548,6 +555,7 @@ impl Default for Folder {
             name: "New folder".into(),
             position: 0.0,
             defaults: RequestDefaults::default(),
+            docs: String::new(),
             created_at: now_ms(),
         }
     }
@@ -588,6 +596,9 @@ pub struct ApiRequest {
     pub verify_tls: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
+    /// Notes in Markdown.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub docs: String,
     pub created_at: Millis,
     pub updated_at: Millis,
 }
@@ -621,6 +632,7 @@ impl Default for ApiRequest {
             follow_redirects: None,
             verify_tls: None,
             favorite: None,
+            docs: String::new(),
             created_at: now,
             updated_at: now,
         }

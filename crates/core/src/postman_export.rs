@@ -25,6 +25,9 @@ pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
             "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
         }),
     );
+    if !e.collection.docs.trim().is_empty() {
+        collection["info"]["description"] = json!(e.collection.docs);
+    }
     collection.insert("item".into(), Value::Array(items(e, None, &mut warnings)));
     if let Some(auth) = default_auth(&e.collection.defaults.auth) {
         collection.insert("auth".into(), auth);
@@ -55,6 +58,9 @@ fn items(e: &CollectionExport, parent: Option<&str>, warnings: &mut Vec<String>)
         let mut item = Map::new();
         item.insert("name".into(), json!(f.name));
         item.insert("item".into(), Value::Array(items(e, Some(&f.id), warnings)));
+        if !f.docs.trim().is_empty() {
+            item.insert("description".into(), json!(f.docs));
+        }
         if let Some(a) = default_auth(&f.defaults.auth) {
             item.insert("auth".into(), a);
         }
@@ -117,6 +123,9 @@ fn request(e: &CollectionExport, r: &ApiRequest, warnings: &mut Vec<String>) -> 
         warnings.push(format!("“{}”: OAuth 2.0 settings weren't exported; Postman's differ.", name(r)));
     } else if let Some(a) = auth(&r.auth) {
         req.insert("auth".into(), a);
+    }
+    if !r.docs.trim().is_empty() {
+        req.insert("description".into(), json!(r.docs));
     }
     json!({ "name": name(r), "request": Value::Object(req) })
 }
@@ -253,12 +262,12 @@ mod tests {
     #[test]
     fn round_trips_through_the_importer() {
         let source = r#"{
-          "info": {"name": "Shop", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+          "info": {"name": "Shop", "description": "**Shop** API", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
           "auth": {"type": "bearer", "bearer": [{"key": "token", "value": "{{tok}}"}]},
           "variable": [{"key": "base", "value": "https://api.shop"}],
           "item": [
-            {"name": "Users", "item": [
-              {"name": "Get", "request": {"method": "GET", "url": {"raw": "https://api.shop/users/:id?full=1",
+            {"name": "Users", "description": {"content": "People."}, "item": [
+              {"name": "Get", "request": {"method": "GET", "description": "Needs `id`.", "url": {"raw": "https://api.shop/users/:id?full=1",
                 "query": [{"key": "full", "value": "1"}, {"key": "off", "value": "1", "disabled": true}],
                 "variable": [{"key": "id", "value": "42"}]}}},
               {"name": "Empty", "item": []}
@@ -279,6 +288,9 @@ mod tests {
 
         let (Export::Collection(again), _) = crate::postman::parse(&doc) else { panic!() };
         assert_eq!(again.collection.name, "Shop");
+        assert_eq!(again.collection.docs, "**Shop** API");
+        assert_eq!(again.folders.iter().find(|f| f.name == "Users").map(|f| f.docs.as_str()), Some("People."));
+        assert_eq!(again.requests.iter().find(|r| r.name == "Get").map(|r| r.docs.as_str()), Some("Needs `id`."));
         assert_eq!(again.collection.defaults.auth.token.as_deref(), Some("{{tok}}"));
         assert_eq!(again.folders.len(), 2);
         let strip = |r: &ApiRequest| {

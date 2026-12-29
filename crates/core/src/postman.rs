@@ -65,6 +65,7 @@ pub fn parse(v: &Value) -> (Export, Vec<String>) {
         id: ctx.collection_id.clone(),
         name: name.into(),
         defaults: RequestDefaults { auth, variables, ..RequestDefaults::default() },
+        docs: description(info.get("description")),
         ..Collection::default()
     };
     (collection(collection_doc, ctx.folders, ctx.requests), ctx.warnings)
@@ -85,6 +86,7 @@ fn walk(ctx: &mut Ctx, items: &[Value], parent: Option<String>) {
                     auth: convert_auth(item.get("auth"), &mut ctx.warnings, name),
                     ..RequestDefaults::default()
                 },
+                docs: description(item.get("description")),
                 ..Folder::default()
             };
             let id = folder.id.clone();
@@ -94,6 +96,15 @@ fn walk(ctx: &mut Ctx, items: &[Value], parent: Option<String>) {
             let r = convert_request(ctx, name, request, item.get("event"), parent.clone(), index);
             ctx.requests.push(r);
         }
+    }
+}
+
+/// A description is a string, or `{content, type}`.
+fn description(v: Option<&Value>) -> String {
+    match v {
+        Some(Value::String(s)) => s.trim().into(),
+        Some(Value::Object(o)) => o.get("content").and_then(Value::as_str).unwrap_or("").trim().into(),
+        _ => String::new(),
     }
 }
 
@@ -154,6 +165,7 @@ fn convert_request(
         auth,
         pre_request_script: convert_script(events, "prerequest"),
         post_response_script: convert_script(events, "test"),
+        docs: description(request.get("description")),
         ..ApiRequest::default()
     }
 }

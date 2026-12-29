@@ -67,7 +67,11 @@ pub fn build(e: &CollectionExport) -> (Value, Vec<String>) {
     let mut doc = Map::new();
     doc.insert("openapi".into(), json!("3.1.0"));
     let title = if e.collection.name.trim().is_empty() { "Reqlo collection" } else { e.collection.name.as_str() };
-    doc.insert("info".into(), json!({ "title": title, "version": "1.0.0" }));
+    let mut info = json!({ "title": title, "version": "1.0.0" });
+    if !e.collection.docs.trim().is_empty() {
+        info["description"] = json!(e.collection.docs);
+    }
+    doc.insert("info".into(), info);
     if !servers.is_empty() {
         doc.insert("servers".into(), servers.iter().map(|url| json!({ "url": url })).collect());
     }
@@ -104,6 +108,9 @@ fn operation(r: &ApiRequest, name: &str, split: &SplitUrl, ancestors: &Ancestors
     let mut op = Map::new();
     op.insert("summary".into(), json!(name));
     op.insert("operationId".into(), json!(operation_id(r, &split.path)));
+    if !r.docs.trim().is_empty() {
+        op.insert("description".into(), json!(r.docs));
+    }
     if !parameters.is_empty() {
         op.insert("parameters".into(), Value::Array(parameters));
     }
@@ -271,9 +278,9 @@ mod tests {
 
     #[test]
     fn round_trips_through_the_importer() {
-        let spec = r#"{"openapi":"3.0.3","info":{"title":"Pets"},"servers":[{"url":"https://pets.example/v1"}],
+        let spec = r#"{"openapi":"3.0.3","info":{"title":"Pets","description":"All pets."},"servers":[{"url":"https://pets.example/v1"}],
           "paths":{"/pets/{petId}":{"parameters":[{"name":"petId","in":"path","required":true,"example":"p1"}],
-            "get":{"summary":"Get pet","parameters":[{"name":"verbose","in":"query","required":true,"example":"1"}]},
+            "get":{"summary":"Get pet","description":"One **pet**.","parameters":[{"name":"verbose","in":"query","required":true,"example":"1"}]},
             "post":{"summary":"Update pet","requestBody":{"content":{"application/json":{"example":{"name":"Rex"}}}}}}}}"#;
         let (Export::Collection(first), _) = crate::openapi::parse(&serde_json::from_str(spec).unwrap()) else {
             panic!()
@@ -292,6 +299,8 @@ mod tests {
         );
 
         let (Export::Collection(again), _) = crate::openapi::parse(&doc) else { panic!() };
+        assert_eq!(again.collection.docs, "All pets.");
+        assert_eq!(again.requests[0].docs, "One **pet**.");
         let names: Vec<_> = again.requests.iter().map(|r| (r.name.as_str(), r.method, r.url.as_str())).collect();
         assert_eq!(
             names,

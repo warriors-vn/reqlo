@@ -6,6 +6,7 @@ mod auth_editor;
 mod cli;
 mod code_view;
 mod curl_import;
+mod docs_view;
 mod files;
 mod form_editor;
 mod gql_complete;

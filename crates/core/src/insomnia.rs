@@ -143,6 +143,7 @@ fn walk(ctx: &mut Ctx, parent: &str, folder_id: Option<String>) {
                 parent_folder_id: folder_id.clone(),
                 name: name_or(child, "Untitled folder"),
                 position: index as f64,
+                docs: str_at(child, "description").trim().into(),
                 ..Folder::default()
             };
             let id = folder.id.clone();
@@ -248,6 +249,7 @@ fn convert_request(ctx: &mut Ctx, r: &Value, folder_id: Option<String>, position
         body_drafts,
         auth,
         name,
+        docs: str_at(r, "description").trim().into(),
         ..ApiRequest::default()
     }
 }

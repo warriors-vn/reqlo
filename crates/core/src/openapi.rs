@@ -355,6 +355,7 @@ pub fn parse(doc: &Value) -> (Export, Vec<String>) {
                     body_type,
                     body_drafts,
                     auth,
+                    docs: str_at(op, "description").trim().into(),
                     ..ApiRequest::default()
                 });
             }
@@ -371,6 +372,7 @@ pub fn parse(doc: &Value) -> (Export, Vec<String>) {
         id: collection_id,
         name: if title.is_empty() { "Imported from OpenAPI".into() } else { title.into() },
         defaults: RequestDefaults { auth: collection_auth, variables, ..RequestDefaults::default() },
+        docs: str_at(doc.get("info").unwrap_or(&Value::Null), "description").trim().into(),
         ..Collection::default()
     };
     (collection(collection_doc, folders, requests), ctx.warnings)

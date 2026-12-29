@@ -42,6 +42,7 @@ use crate::assets::Ph;
 use crate::auth_editor::{AuthEditor, AuthEvent, TokenBusy};
 use crate::code_view::CodeView;
 use crate::curl_import::CurlImport;
+use crate::docs_view::{DocsEvent, DocsView};
 use crate::history_view::{HistoryEvent, HistoryView, saved_response};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::net::{InFlight, Net, Response};
@@ -142,6 +143,8 @@ pub struct Workbench {
     variables: Entity<KvEditor>,
     default_headers: Entity<KvEditor>,
     default_auth: Entity<AuthEditor>,
+    /// A collection's or folder's notes.
+    docs: Entity<DocsView>,
     loading_settings: bool,
     sidebar_hidden: bool,
     request_collapsed: bool,
@@ -187,6 +190,7 @@ impl Workbench {
         let variables = cx.new(|cx| KvEditor::new("variables", &[], "Variable", "Value", window, cx));
         let default_headers = cx.new(|cx| KvEditor::new("default-headers", &[], "Header", "Value", window, cx));
         let default_auth = cx.new(|cx| AuthEditor::new(false, window, cx));
+        let docs = cx.new(|cx| DocsView::new(window, cx));
 
         let subs = vec![
             cx.subscribe_in(&editor, window, Self::on_request_event),
@@ -224,6 +228,7 @@ impl Workbench {
                 this.save_settings(window, cx)
             }),
             cx.subscribe_in(&default_auth, window, Self::on_auth_event),
+            cx.subscribe_in(&docs, window, |this, _, _: &DocsEvent, window, cx| this.save_settings(window, cx)),
         ];
 
         let mut this = Self {
@@ -267,6 +272,7 @@ impl Workbench {
             variables,
             default_headers,
             default_auth,
+            docs,
             loading_settings: false,
             sidebar_hidden: false,
             request_collapsed: false,
@@ -439,12 +445,12 @@ impl Workbench {
             }
             Main::Collection(id) => {
                 if let Some(c) = self.data.collections.iter().find(|c| &c.id == id).cloned() {
-                    self.load_settings(&c.name, &c.defaults.variables, Some(&c.defaults), window, cx);
+                    self.load_settings(&c.name, &c.defaults.variables, Some((&c.defaults, &c.docs)), window, cx);
                 }
             }
             Main::Folder(id) => {
                 if let Some(f) = self.data.folders.iter().find(|f| &f.id == id).cloned() {
-                    self.load_settings(&f.name, &f.defaults.variables, Some(&f.defaults), window, cx);
+                    self.load_settings(&f.name, &f.defaults.variables, Some((&f.defaults, &f.docs)), window, cx);
                 }
             }
             Main::Environment(id) => {
@@ -470,14 +476,15 @@ impl Workbench {
         &mut self,
         name: &str,
         variables: &[Kv],
-        defaults: Option<&RequestDefaults>,
+        defaults: Option<(&RequestDefaults, &str)>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let name = name.to_owned();
         self.title.update(cx, |s, cx| s.set_value(name, window, cx));
         self.variables.update(cx, |s, cx| s.set_items(variables, window, cx));
-        if let Some(d) = defaults {
+        if let Some((d, docs)) = defaults {
+            self.docs.update(cx, |s, cx| s.load(docs, window, cx));
             self.default_headers.update(cx, |s, cx| s.set_items(&d.headers, window, cx));
             self.default_auth.update(cx, |s, cx| s.set_auth(&d.auth, None, window, cx));
         }
@@ -491,6 +498,7 @@ impl Workbench {
         let variables = self.variables.read(cx).items(cx);
         let headers = self.default_headers.read(cx).items(cx);
         let auth = self.default_auth.read(cx).auth();
+        let docs = self.docs.read(cx).text(cx);
         let update_defaults = |d: &mut RequestDefaults| {
             d.variables = variables.clone();
             d.headers = headers.clone();
@@ -500,6 +508,7 @@ impl Workbench {
             Main::Collection(id) => {
                 if let Some(c) = self.data.collections.iter_mut().find(|c| c.id == id) {
                     c.name = name;
+                    c.docs = docs;
                     update_defaults(&mut c.defaults);
                     let c = c.clone();
                     self.persist(&c, window, cx);
@@ -508,6 +517,7 @@ impl Workbench {
             Main::Folder(id) => {
                 if let Some(f) = self.data.folders.iter_mut().find(|f| f.id == id) {
                     f.name = name;
+                    f.docs = docs;
                     update_defaults(&mut f.defaults);
                     let f = f.clone();
                     self.persist(&f, window, cx);
@@ -2568,6 +2578,8 @@ impl Workbench {
                     .child(self.default_headers.clone())
                     .child(section("Auth"))
                     .child(self.default_auth.clone())
+                    .child(section("Docs"))
+                    .child(self.docs.clone())
             })
             .when(!container, |el| el.child(section("Request preview")).child(self.render_request_preview(cx)))
             .into_any_element()

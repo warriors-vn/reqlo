@@ -1,6 +1,6 @@
 //! The open request: method, URL, and its Params / Headers / Body / Auth /
-//! Extract / Scripts / Tests / Mock tabs; for a WebSocket, Params / Headers / Auth /
-//! Message.
+//! Extract / Scripts / Tests / Mock / Docs tabs; for a WebSocket, Params / Headers /
+//! Auth / Message / Docs.
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, IndexPath, Selectable as _, Sizable as _, WindowExt as _,
@@ -34,6 +34,7 @@ use reqlo_core::url_query;
 use crate::assertion_editor::{AssertionEditor, AssertionEvent, Received};
 
 use crate::auth_editor::{AuthEditor, AuthEvent};
+use crate::docs_view::{DocsEvent, DocsView};
 use crate::form_editor::{FormEditor, FormEvent};
 use crate::kv_editor::{KvEditor, KvEvent};
 use crate::theme::{format_bytes, request_badge};
@@ -53,9 +54,10 @@ enum TabKind {
     Tests,
     Mock,
     Message,
+    Docs,
 }
 
-const TABS: [TabKind; 8] = [
+const TABS: [TabKind; 9] = [
     TabKind::Params,
     TabKind::Headers,
     TabKind::Body,
@@ -64,10 +66,11 @@ const TABS: [TabKind; 8] = [
     TabKind::Scripts,
     TabKind::Tests,
     TabKind::Mock,
+    TabKind::Docs,
 ];
 
 /// A handshake has no body, and nothing to extract from or test.
-const WS_TABS: [TabKind; 4] = [TabKind::Params, TabKind::Headers, TabKind::Auth, TabKind::Message];
+const WS_TABS: [TabKind; 5] = [TabKind::Params, TabKind::Headers, TabKind::Auth, TabKind::Message, TabKind::Docs];
 
 /// The method list's last entry, which makes the request a WebSocket.
 const WS_CHOICE: &str = "WS";
@@ -106,6 +109,7 @@ pub struct RequestEditor {
     assertions: Entity<AssertionEditor>,
     pre_script: Entity<EditorState>,
     post_script: Entity<EditorState>,
+    docs: Entity<DocsView>,
     subprotocols: Entity<InputState>,
     mock_status: Entity<InputState>,
     mock_content_type: Entity<InputState>,
@@ -302,7 +306,13 @@ impl RequestEditor {
             cx,
         );
 
+        let docs = cx.new(|cx| DocsView::new(window, cx));
+
         let mut subs = vec![
+            cx.subscribe(&docs, |this, docs, _: &DocsEvent, cx| {
+                this.request.docs = docs.read(cx).text(cx);
+                this.changed(cx);
+            }),
             cx.subscribe_in(
                 &method,
                 window,
@@ -403,6 +413,7 @@ impl RequestEditor {
             assertions,
             pre_script,
             post_script,
+            docs,
             subprotocols,
             mock_status,
             mock_content_type,
@@ -519,6 +530,7 @@ impl RequestEditor {
         self.pre_script.update(cx, |s, cx| s.set_value(pre, window, cx));
         self.post_script.update(cx, |s, cx| s.set_value(post, window, cx));
         self.load_mock(window, cx);
+        self.docs.update(cx, |d, cx| d.load(&request.docs, window, cx));
         let timeout = if request.timeout_ms > 0 { request.timeout_ms.to_string() } else { String::new() };
         self.timeout.update(cx, |s, cx| s.set_value(timeout, window, cx));
         let protocols = request.websocket.subprotocols.join(", ");
@@ -1399,6 +1411,7 @@ impl Render for RequestEditor {
             }
             TabKind::Mock => self.render_mock(cx),
             TabKind::Message => self.render_message(cx),
+            TabKind::Docs => self.docs.clone().into_any_element(),
         };
         let extract_n = check::active_extracts(&self.request.extracts).count();
         let mut results: Vec<bool> =
@@ -1514,6 +1527,8 @@ impl Render for RequestEditor {
                                         TabKind::Tests => tests_label.clone(),
                                         TabKind::Mock if self.request.mock.enabled => "Mock · On".into(),
                                         TabKind::Mock => "Mock".into(),
+                                        TabKind::Docs if !self.request.docs.trim().is_empty() => "Docs ·".into(),
+                                        TabKind::Docs => "Docs".into(),
                                         TabKind::Message => {
                                             format!("Message{}", count(self.request.websocket.message_drafts.len()))
                                         }
