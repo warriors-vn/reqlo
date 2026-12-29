@@ -2,6 +2,7 @@
 //! connection's state and a log of the messages each way, a composer, and
 //! the request's saved messages as one-click sends.
 
+use rust_i18n::t;
 use std::collections::{HashMap, VecDeque};
 
 use futures_util::StreamExt as _;
@@ -34,13 +35,13 @@ pub enum WsStatus {
 }
 
 impl WsStatus {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            WsStatus::Idle => "Not connected",
-            WsStatus::Connecting => "Connecting…",
-            WsStatus::Open => "Connected",
-            WsStatus::Closing => "Closing…",
-            WsStatus::Closed => "Disconnected",
+            WsStatus::Idle => t!("ws.idle").into_owned(),
+            WsStatus::Connecting => t!("ws.connecting").into_owned(),
+            WsStatus::Open => t!("ws.open").into_owned(),
+            WsStatus::Closing => t!("ws.closing").into_owned(),
+            WsStatus::Closed => t!("ws.closed").into_owned(),
         }
     }
 
@@ -124,12 +125,12 @@ pub struct WsConsole {
 
 impl WsConsole {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("Filter messages"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("ws.filter").into_owned()));
         let composer = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(1, 6)
                 .submit_on_enter(true)
-                .placeholder("Message to send. Enter sends, Shift+Enter adds a line.")
+                .placeholder(t!("ws.compose").into_owned())
         });
         let subs = vec![
             cx.subscribe_in(&search, window, |_, _, e: &InputEvent, _, cx| {
@@ -326,12 +327,16 @@ impl WsConsole {
         };
         if total == 0 {
             let detail = match status {
-                WsStatus::Open => "Send a message below, or wait for the server to push one.",
-                _ if self.has_url => "Press Connect to open the connection.",
-                _ => "Enter a WebSocket URL above (ws:// or wss://), then press Connect.",
+                WsStatus::Open => t!("ws.open_hint").into_owned(),
+                _ if self.has_url => t!("ws.connect_hint").into_owned(),
+                _ => t!("ws.url_hint").into_owned(),
             };
-            let title = if status == WsStatus::Connecting { "Connecting…" } else { "No messages yet" };
-            return empty(title.into(), detail.into());
+            let title = if status == WsStatus::Connecting {
+                t!("ws.connecting").into_owned()
+            } else {
+                t!("ws.empty").into_owned()
+            };
+            return empty(title, detail);
         }
         let needle = self.search.read(cx).value().trim().to_lowercase();
         let shown: Vec<&Entry> = session
@@ -497,7 +502,7 @@ impl Render for WsConsole {
                 .py_2()
                 .border_t_1()
                 .border_color(border)
-                .child(div().text_xs().text_color(muted).child("Saved"))
+                .child(div().text_xs().text_color(muted).child(t!("ws.saved").into_owned()))
                 .children(self.drafts.iter().enumerate().map(|(ix, draft)| {
                     let body = draft.body.clone();
                     let name = if draft.name.trim().is_empty() { "Untitled".to_owned() } else { draft.name.clone() };
@@ -525,7 +530,7 @@ impl Render for WsConsole {
                 Button::new("ws-send")
                     .primary()
                     .small()
-                    .label("Send")
+                    .label(t!("request.send").into_owned())
                     .disabled(!is_open)
                     .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
             );

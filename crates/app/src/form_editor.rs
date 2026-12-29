@@ -1,6 +1,7 @@
 //! The multipart form-data table: like the key/value table, but each row is
 //! either text or files picked from disk.
 
+use rust_i18n::t;
 use std::path::PathBuf;
 
 use gpui_kit::component::{
@@ -82,7 +83,9 @@ impl FormEditor {
     }
 
     fn push_row(&mut self, row: FormDataRow, window: &mut Window, cx: &mut Context<Self>) {
-        let key = cx.new(|cx| InputState::new(window, cx).placeholder("Field").default_value(row.key.clone()));
+        let key = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("form.field").into_owned()).default_value(row.key.clone())
+        });
         let value = cx.new(|cx| InputState::new(window, cx).placeholder("Value").default_value(row.value.clone()));
         for input in [&key, &value] {
             self._subscriptions.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
@@ -224,7 +227,11 @@ impl FormEditor {
                     .ghost()
                     .xsmall()
                     .icon(IconName::FolderOpen)
-                    .label(if row.files.iter().all(|f| file::problem(f).is_some()) { "Choose files" } else { "Add" })
+                    .label(if row.files.iter().all(|f| file::problem(f).is_some()) {
+                        t!("form.choose").into_owned()
+                    } else {
+                        t!("certs.add").into_owned()
+                    })
                     .on_click(cx.listener(move |this, _, window, cx| this.choose(row_id.clone(), window, cx))),
             )
             .into_any_element()
@@ -295,8 +302,8 @@ impl Render for FormEditor {
                                     FormDataKind::File => "File",
                                 })
                                 .tooltip(match next {
-                                    FormDataKind::Text => "Make this a text field",
-                                    FormDataKind::File => "Make this a file field",
+                                    FormDataKind::Text => t!("form.to_text").into_owned(),
+                                    FormDataKind::File => t!("form.to_file").into_owned(),
                                 })
                                 .on_click(
                                     cx.listener(move |this, _, window, cx| this.set_kind(&toggle_id, next, window, cx)),
@@ -310,7 +317,7 @@ impl Render for FormEditor {
                                 .ghost()
                                 .xsmall()
                                 .icon(IconName::Close)
-                                .tooltip("Remove")
+                                .tooltip(t!("certs.remove").into_owned())
                                 .tab_stop(false)
                                 .on_click(cx.listener(move |this, _, window, cx| this.remove(&id, window, cx))),
                         )
@@ -335,13 +342,6 @@ impl Render for FormEditor {
                     .child(div().w(px(28.))),
             )
             .children(rows)
-            .child(
-                div()
-                    .px_1()
-                    .pt_1()
-                    .text_xs()
-                    .text_color(muted)
-                    .child("Drop files on a row to attach them; on the last row to add a field."),
-            )
+            .child(div().px_1().pt_1().text_xs().text_color(muted).child(t!("form.drop").into_owned()))
     }
 }

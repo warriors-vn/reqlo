@@ -12,6 +12,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::kv_text::{self, TextRow};
 use reqlo_core::model::{Kv, new_id};
+use rust_i18n::t;
 
 use crate::assets::Ph;
 use crate::var_suggest::VarSuggest;
@@ -262,7 +263,11 @@ impl Render for KvEditor {
                                 .ghost()
                                 .xsmall()
                                 .icon(if as_text { Ph::TextAlignLeft } else { Ph::Rows })
-                                .tooltip(if as_text { "Edit as text" } else { "Edit as rows" })
+                                .tooltip(if as_text {
+                                    t!("kv.as_text").into_owned()
+                                } else {
+                                    t!("kv.as_rows").into_owned()
+                                })
                                 .on_click(cx.listener(|this, _, window, cx| this.toggle_text(window, cx))),
                         )
                     })),
@@ -310,7 +315,7 @@ impl Render for KvEditor {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Close)
-                                    .tooltip("Remove")
+                                    .tooltip(t!("certs.remove").into_owned())
                                     .tab_stop(false)
                                     .on_click(cx.listener(move |this, _, window, cx| this.remove(ix, window, cx))),
                             )

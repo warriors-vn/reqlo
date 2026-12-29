@@ -11,6 +11,7 @@ use gpui_kit::component::{
 use gpui_kit::{prelude::*, *};
 use reqlo_core::model::{ApiKeyLocation, Auth, AuthType, OAuth2CachedToken, OAuth2Config, OAuth2GrantType};
 use reqlo_core::oauth2::{self, TokenState};
+use rust_i18n::t;
 
 use crate::var_suggest::VarSuggest;
 
@@ -87,28 +88,28 @@ impl AuthEditor {
                 cx,
             )
         });
-        let input = |placeholder: &'static str, masked: bool, window: &mut Window, cx: &mut Context<Self>| {
+        let input = |placeholder: String, masked: bool, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(masked))
         };
-        let username = input("Username", false, window, cx);
-        let password = input("Password", true, window, cx);
-        let token = input("Token, e.g. {{token}}", true, window, cx);
-        let key = input("Name, e.g. X-API-Key", false, window, cx);
-        let value = input("Value", true, window, cx);
+        let username = input(t!("auth.username").into_owned(), false, window, cx);
+        let password = input(t!("auth.password").into_owned(), true, window, cx);
+        let token = input("Token, e.g. {{token}}".into(), true, window, cx);
+        let key = input("Name, e.g. X-API-Key".into(), false, window, cx);
+        let value = input("Value".into(), true, window, cx);
         let grant = cx.new(|cx| {
             let labels: Vec<SharedString> = GRANTS.iter().map(|(_, l)| SharedString::from(*l)).collect();
             SelectState::new(SearchableVec::new(labels), Some(IndexPath::new(0)), window, cx)
         });
-        let auth_url = input("https://id.example.com/oauth/authorize", false, window, cx);
-        let token_url = input("https://id.example.com/oauth/token", false, window, cx);
-        let client_id = input("{{clientId}}", false, window, cx);
-        let client_secret = input("{{clientSecret}}", true, window, cx);
-        let scope = input("read write", false, window, cx);
-        let aws_access = input("{{awsAccessKey}}", false, window, cx);
-        let aws_secret = input("{{awsSecretKey}}", true, window, cx);
-        let aws_region = input("us-east-1", false, window, cx);
-        let aws_service = input("s3, execute-api, dynamodb…", false, window, cx);
-        let aws_session = input("Only for temporary credentials", true, window, cx);
+        let auth_url = input("https://id.example.com/oauth/authorize".into(), false, window, cx);
+        let token_url = input("https://id.example.com/oauth/token".into(), false, window, cx);
+        let client_id = input("{{clientId}}".into(), false, window, cx);
+        let client_secret = input("{{clientSecret}}".into(), true, window, cx);
+        let scope = input("read write".into(), false, window, cx);
+        let aws_access = input("{{awsAccessKey}}".into(), false, window, cx);
+        let aws_secret = input("{{awsSecretKey}}".into(), true, window, cx);
+        let aws_region = input("us-east-1".into(), false, window, cx);
+        let aws_service = input("s3, execute-api, dynamodb…".into(), false, window, cx);
+        let aws_session = input(t!("auth.session_hint").into_owned(), true, window, cx);
 
         let mut subs = vec![
             cx.subscribe_in(&kind, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
@@ -293,10 +294,10 @@ impl AuthEditor {
 impl AuthEditor {
     /// A labelled input that completes `{{variables}}`; `masked` ones get a
     /// show/hide toggle.
-    fn field(&self, label: &'static str, input: &Entity<InputState>, masked: bool, cx: &App) -> Div {
+    fn field(&self, label: impl Into<SharedString>, input: &Entity<InputState>, masked: bool, cx: &App) -> Div {
         let field = Input::new(input).small().when(masked, |i| i.mask_toggle());
         let suggest = self.suggest.iter().find(|s| s.read(cx).input() == input);
-        v_flex().gap_1().child(div().text_xs().text_color(cx.theme().muted_foreground).child(label)).child(
+        v_flex().gap_1().child(div().text_xs().text_color(cx.theme().muted_foreground).child(label.into())).child(
             match suggest {
                 Some(suggest) => VarSuggest::wrap(suggest, field, cx),
                 None => div().child(field),
@@ -316,33 +317,33 @@ impl Render for AuthEditor {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().text_sm().child("Type"))
+                    .child(div().text_sm().child(t!("auth.type").into_owned()))
                     .child(div().w(px(200.)).child(Select::new(&self.kind).small().id("auth-type"))),
             )
             .child(match self.auth.kind {
                 AuthType::Inherit => note(match &self.inherited_from {
                     Some(from) => format!("Uses the auth configured on “{from}”."),
-                    None => "Nothing above this request configures auth, so none is sent.".into(),
+                    None => t!("auth.inherit_none").into_owned(),
                 })
                 .into_any_element(),
-                AuthType::None => note("No Authorization header is sent.".into()).into_any_element(),
+                AuthType::None => note(t!("auth.none").into_owned()).into_any_element(),
                 AuthType::Basic | AuthType::Digest => v_flex()
                     .gap_2()
-                    .child(self.field("Username", &self.username, false, cx))
-                    .child(self.field("Password", &self.password, true, cx))
+                    .child(self.field(t!("auth.username").into_owned(), &self.username, false, cx))
+                    .child(self.field(t!("auth.password").into_owned(), &self.password, true, cx))
                     .into_any_element(),
                 AuthType::Bearer => self.field("Token", &self.token, true, cx).into_any_element(),
                 AuthType::AwsSigV4 => v_flex()
                     .gap_2()
-                    .child(self.field("Access key", &self.aws_access, false, cx))
-                    .child(self.field("Secret key", &self.aws_secret, true, cx))
+                    .child(self.field(t!("auth.access_key").into_owned(), &self.aws_access, false, cx))
+                    .child(self.field(t!("auth.secret_key").into_owned(), &self.aws_secret, true, cx))
                     .child(
                         h_flex()
                             .gap_2()
                             .child(div().flex_1().child(self.field("Region", &self.aws_region, false, cx)))
                             .child(div().flex_1().child(self.field("Service", &self.aws_service, false, cx))),
                     )
-                    .child(self.field("Session token", &self.aws_session, true, cx))
+                    .child(self.field(t!("auth.session_token").into_owned(), &self.aws_session, true, cx))
                     .into_any_element(),
                 AuthType::ApiKey => v_flex()
                     .gap_2()
@@ -351,7 +352,7 @@ impl Render for AuthEditor {
                     .child(
                         h_flex()
                             .gap_2()
-                            .child(div().text_sm().child("Add to"))
+                            .child(div().text_sm().child(t!("auth.add_to").into_owned()))
                             .child(div().w(px(160.)).child(Select::new(&self.add_to).small().id("auth-add-to"))),
                     )
                     .into_any_element(),
@@ -367,24 +368,19 @@ impl AuthEditor {
         let o = self.oauth2();
         let now = reqlo_core::now_ms();
         let (status, color) = match oauth2::token_state(o.cached_token.as_ref(), self.environment_id.as_deref(), now) {
-            TokenState::Missing => ("No access token yet.".to_owned(), muted),
+            TokenState::Missing => (t!("auth.no_token").into_owned().to_owned(), muted),
             TokenState::Expired => {
                 let renews = o.grant_type == OAuth2GrantType::ClientCredentials
                     || o.cached_token.as_ref().is_some_and(|t| t.refresh_token.is_some());
-                let text = if renews {
-                    "The token has expired; Reqlo gets a new one on the next send."
-                } else {
-                    "The token has expired. Get a new one to keep sending it."
-                };
+                let text =
+                    if renews { t!("auth.expired_renews").into_owned() } else { t!("auth.expired").into_owned() };
                 (text.to_owned(), theme.warning)
             }
-            TokenState::OtherEnvironment => {
-                ("Fetched while another environment was selected; it is still sent.".to_owned(), theme.warning)
-            }
+            TokenState::OtherEnvironment => (t!("auth.other_env").into_owned().to_owned(), theme.warning),
             TokenState::Valid { expires_at } => (
                 match expires_at {
-                    Some(at) => format!("Valid token, expires at {}.", clock(at)),
-                    None => "Valid token; the provider gave no expiry.".to_owned(),
+                    Some(at) => t!("auth.valid_until", at = clock(at)).into_owned(),
+                    None => t!("auth.valid_forever").into_owned().to_owned(),
                 },
                 theme.success,
             ),
@@ -397,14 +393,14 @@ impl AuthEditor {
             Some(busy) => h_flex()
                 .gap_2()
                 .child(Button::new("oauth-busy").small().loading(true).label(match busy {
-                    TokenBusy::Fetching => "Getting token…",
-                    TokenBusy::SigningIn => "Waiting for the browser…",
+                    TokenBusy::Fetching => t!("auth.getting").into_owned(),
+                    TokenBusy::SigningIn => t!("auth.waiting_browser").into_owned(),
                 }))
                 .child(
                     Button::new("oauth-cancel")
                         .small()
                         .ghost()
-                        .label("Cancel")
+                        .label(t!("common.cancel").into_owned())
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AuthEvent::CancelToken))),
                 ),
             None => h_flex()
@@ -413,7 +409,7 @@ impl AuthEditor {
                     Button::new("get-token")
                         .small()
                         .primary()
-                        .label("Get new access token")
+                        .label(t!("auth.get_token").into_owned())
                         .on_click(cx.listener(|_, _, _, cx| cx.emit(AuthEvent::GetToken))),
                 )
                 .when(has_token, |el| {
@@ -421,7 +417,7 @@ impl AuthEditor {
                         Button::new("clear-token")
                             .small()
                             .ghost()
-                            .label("Forget token")
+                            .label(t!("auth.forget").into_owned())
                             .on_click(cx.listener(|this, _, _, cx| this.set_token(None, cx))),
                     )
                 }),
@@ -452,7 +448,7 @@ impl AuthEditor {
             .child(
                 h_flex()
                     .gap_2()
-                    .child(div().text_sm().child("Grant"))
+                    .child(div().text_sm().child(t!("auth.grant").into_owned()))
                     .child(div().w(px(200.)).child(Select::new(&self.grant).small().id("oauth-grant"))),
             )
             .when(code_grant, |el| {
@@ -460,7 +456,7 @@ impl AuthEditor {
                     self.field("Auth URL", &self.auth_url, false, cx),
                     v_flex()
                         .gap_1()
-                        .child(div().text_xs().text_color(muted).child("Redirect URI (register it with the provider)"))
+                        .child(div().text_xs().text_color(muted).child(t!("auth.redirect").into_owned()))
                         .child(
                             h_flex()
                                 .gap_1()
@@ -480,7 +476,7 @@ impl AuthEditor {
                                         .xsmall()
                                         .ghost()
                                         .icon(IconName::Copy)
-                                        .tooltip("Copy")
+                                        .tooltip(t!("auth.copy").into_owned())
                                         .on_click(move |_, _, cx| {
                                             cx.write_to_clipboard(ClipboardItem::new_string(redirect.clone()))
                                         }),
