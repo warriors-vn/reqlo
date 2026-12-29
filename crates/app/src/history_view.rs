@@ -80,6 +80,7 @@ pub fn saved_response(entry: &HistoryEntry) -> Response {
         duration: Duration::from_secs_f64(entry.duration_ms.max(0.0) / 1000.0),
         error: entry.error_message.clone(),
         mocked: false,
+        timing: None,
     }
 }
 

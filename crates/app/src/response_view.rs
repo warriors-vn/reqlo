@@ -6,6 +6,7 @@ use gpui_kit::component::{
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState, Search},
     notification::Notification,
+    popover::Popover,
     spinner::Spinner,
     tab::{Tab, TabBar},
     v_flex,
@@ -433,7 +434,10 @@ impl Render for ResponseView {
             );
         }
         status_line = status_line
-            .child(div().text_color(muted).child(format_duration(r.duration)))
+            .child(match r.timing {
+                Some(timing) => render_timing(r.duration, timing, cx),
+                None => div().text_color(muted).child(format_duration(r.duration)).into_any_element(),
+            })
             .child(div().text_color(muted).child(format_bytes(r.size)))
             .when(r.truncated, |el| el.child(div().text_color(theme.warning).child("Body truncated for display")))
             .when(r.mocked, |el| {
@@ -742,6 +746,79 @@ fn fxhash(bytes: &[u8]) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     bytes.hash(&mut h);
     h.finish()
+}
+
+/// A phase's length: tenths of a millisecond below ten, where a local
+/// connect lands.
+fn format_phase(d: std::time::Duration) -> String {
+    let ms = d.as_secs_f64() * 1000.0;
+    if ms < 10.0 { format!("{ms:.1} ms") } else { format_duration(d) }
+}
+
+/// The duration, opening where it went: a waterfall of the send's phases.
+fn render_timing(total: std::time::Duration, timing: reqlo_http::Timing, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let muted = theme.muted_foreground;
+    let colors = [theme.chart_1, theme.chart_2, theme.chart_3, theme.chart_4, theme.chart_5];
+    let phases: Vec<(&str, std::time::Duration, Hsla)> = [
+        ("DNS lookup", timing.dns),
+        ("TCP connect", timing.tcp),
+        ("TLS handshake", timing.tls),
+        ("Waiting (TTFB)", Some(timing.waiting)),
+        ("Download", Some(timing.download)),
+    ]
+    .into_iter()
+    .zip(colors)
+    .filter_map(|((name, d), color)| d.map(|d| (name, d, color)))
+    .collect();
+    let sum: f32 = phases.iter().map(|(_, d, _)| d.as_secs_f32()).sum::<f32>().max(f32::EPSILON);
+    let note = if timing.reused {
+        "Sent over a connection already open, so there was no lookup, connect or handshake."
+    } else if timing.tls.is_none() {
+        "A new connection, without TLS."
+    } else {
+        "A new connection."
+    };
+    const BAR: f32 = 160.;
+    Popover::new("timing-popover")
+        .trigger(Button::new("timing").xsmall().ghost().label(format_duration(total)).tooltip("Where the time went"))
+        .content(move |_, _, _| {
+            let mut start = 0f32;
+            let rows = phases.iter().map(|(name, d, color)| {
+                let share = d.as_secs_f32() / sum;
+                let offset = start * BAR;
+                start += share;
+                h_flex()
+                    .gap_3()
+                    .text_xs()
+                    .child(div().w(px(100.)).child(name.to_string()))
+                    .child(
+                        div().w(px(BAR)).h(px(8.)).relative().child(
+                            div()
+                                .absolute()
+                                .top_0()
+                                .left(px(offset))
+                                .h_full()
+                                .w(px((share * BAR).max(2.)))
+                                .rounded_sm()
+                                .bg(*color),
+                        ),
+                    )
+                    .child(div().w(px(64.)).text_right().text_color(muted).child(format_phase(*d)))
+            });
+            v_flex()
+                .gap_2()
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .text_sm()
+                        .child(div().font_weight(FontWeight::SEMIBOLD).child("Timing"))
+                        .child(div().text_color(muted).child(format_duration(total))),
+                )
+                .children(rows)
+                .child(div().w(px(348.)).text_xs().text_color(muted).child(note))
+        })
+        .into_any_element()
 }
 
 #[cfg(test)]

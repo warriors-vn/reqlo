@@ -16,6 +16,10 @@ use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue,
 use reqwest::{Method, Url, redirect};
 use serde::{Deserialize, Serialize};
 
+mod timing;
+use timing::Recorder;
+pub use timing::Timing;
+
 /// Matches what browsers allow before giving up on a redirect loop.
 pub const MAX_REDIRECTS: usize = 20;
 
@@ -120,6 +124,29 @@ impl ClientCert {
 
     /// Reads and parses the files, saying in a sentence what's wrong.
     pub fn identity(&self) -> Result<reqwest::Identity, String> {
+        let pem = self.pem()?;
+        reqwest::Identity::from_pem(&pem)
+            .map_err(|e| format!("The certificate and key can't be used together: {}", chain_text(&e)))
+    }
+
+    /// The chain and key, for the TLS setup.
+    fn tls_identity(
+        &self,
+    ) -> Result<(Vec<rustls::pki_types::CertificateDer<'static>>, rustls::pki_types::PrivateKeyDer<'static>), String>
+    {
+        use rustls::pki_types::pem::PemObject;
+        self.identity()?;
+        let pem = self.pem()?;
+        let chain = rustls::pki_types::CertificateDer::pem_slice_iter(&pem)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("The certificate can't be read: {e}"))?;
+        let key = rustls::pki_types::PrivateKeyDer::from_pem_slice(&pem)
+            .map_err(|e| format!("The private key can't be read: {e}"))?;
+        Ok((chain, key))
+    }
+
+    /// The certificate's file, and the key's after it, checked to be PEM.
+    fn pem(&self) -> Result<Vec<u8>, String> {
         let read = |path: &str, what: &str| {
             std::fs::read(path.trim()).map_err(|e| format!("Couldn't read the client {what} {}: {e}", path.trim()))
         };
@@ -143,8 +170,7 @@ impl ClientCert {
         if !text.contains("PRIVATE KEY-----") {
             return Err("No private key found. Choose the key's file, or one with both in it.".into());
         }
-        reqwest::Identity::from_pem(&pem)
-            .map_err(|e| format!("The certificate and key can't be used together: {}", chain_text(&e)))
+        Ok(pem)
     }
 }
 
@@ -194,7 +220,8 @@ fn build(
     verify_tls: bool,
     cookies: Option<Arc<dyn CookieStore>>,
     proxy: &ProxySettings,
-    identity: Option<reqwest::Identity>,
+    identity: Option<(Vec<rustls::pki_types::CertificateDer<'static>>, rustls::pki_types::PrivateKeyDer<'static>)>,
+    recorder: &Arc<Recorder>,
 ) -> Result<reqwest::Client, SendError> {
     let mut defaults = HeaderMap::new();
     defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
@@ -206,9 +233,8 @@ fn build(
     if let Some(cookies) = cookies {
         builder = builder.cookie_provider(Arc::new(Shared(cookies)));
     }
-    if let Some(identity) = identity {
-        builder = builder.identity(identity);
-    }
+    let tls = timing::tls_config(verify_tls, identity, recorder.clone())
+        .map_err(|e| SendError::Other(format!("Couldn't set up TLS: {e}")))?;
     match proxy.mode {
         ProxyMode::System => {}
         ProxyMode::Off => builder = builder.no_proxy(),
@@ -224,7 +250,9 @@ fn build(
         .user_agent(user_agent)
         .default_headers(defaults)
         .redirect(policy)
-        .tls_danger_accept_invalid_certs(!verify_tls)
+        .use_preconfigured_tls(tls)
+        .dns_resolver(Arc::new(timing::TimedResolver(recorder.clone())))
+        .connector_layer(timing::TimedConnect(recorder.clone()))
         .build()
         .map_err(|e| SendError::Other(format!("Couldn't start the HTTP client: {e}")))
 }
@@ -301,6 +329,8 @@ pub struct HttpClient {
     /// Clients that show a certificate, built on first use: by the
     /// certificate's place in `certs`, redirect mode and certificate check.
     with_cert: Arc<Mutex<HashMap<CertClient, reqwest::Client>>>,
+    /// How every client's connections were made, for `Timing`.
+    recorder: Arc<Recorder>,
 }
 
 impl HttpClient {
@@ -323,15 +353,17 @@ impl HttpClient {
         proxy: ProxySettings,
         certs: Vec<ClientCert>,
     ) -> Result<Self, SendError> {
+        let recorder = Arc::new(Recorder::default());
         Ok(Self {
-            following: build(user_agent, true, true, cookies.clone(), &proxy, None)?,
-            manual: build(user_agent, false, true, cookies.clone(), &proxy, None)?,
+            following: build(user_agent, true, true, cookies.clone(), &proxy, None, &recorder)?,
+            manual: build(user_agent, false, true, cookies.clone(), &proxy, None, &recorder)?,
             unchecked: Arc::default(),
             user_agent: user_agent.to_owned(),
             cookies,
             proxy,
             certs: certs.into(),
             with_cert: Arc::default(),
+            recorder,
         })
     }
 
@@ -344,7 +376,7 @@ impl HttpClient {
                 return Ok(client.clone());
             }
             let cert = &self.certs[ix];
-            let identity = cert.identity().map_err(|e| {
+            let identity = cert.tls_identity().map_err(|e| {
                 SendError::Other(format!("The client certificate for {} can't be used. {e}", cert.host))
             })?;
             let client = build(
@@ -354,6 +386,7 @@ impl HttpClient {
                 self.cookies.clone(),
                 &self.proxy,
                 Some(identity),
+                &self.recorder,
             )?;
             built.insert((ix, follow_redirects, verify_tls), client.clone());
             return Ok(client);
@@ -363,7 +396,7 @@ impl HttpClient {
         }
         let pair = self.unchecked.get_or_init(|| {
             let build = |follow| {
-                build(&self.user_agent, follow, false, self.cookies.clone(), &self.proxy, None)
+                build(&self.user_agent, follow, false, self.cookies.clone(), &self.proxy, None, &self.recorder)
                     .map_err(|e| e.to_string())
             };
             Ok([build(true)?, build(false)?])
@@ -377,12 +410,14 @@ impl HttpClient {
     /// Sends `request`, calling `on_head` once the status and headers are in
     /// and `on_chunk` for each piece of the body as it arrives, so a stream
     /// (SSE, long-poll) shows up live. Dropping the future cancels the send.
+    /// Says where the time went.
     pub async fn send(
         &self,
         request: OutgoingRequest,
         on_head: impl FnOnce(ResponseHead),
         mut on_chunk: impl FnMut(Bytes),
-    ) -> Result<(), SendError> {
+    ) -> Result<Timing, SendError> {
+        let start = std::time::Instant::now();
         let url = Url::parse(&request.url).map_err(|_| SendError::InvalidUrl(request.url.clone()))?;
         if url.scheme() != "http" && url.scheme() != "https" {
             return Err(SendError::UnsupportedScheme(url.scheme().to_owned()));
@@ -442,6 +477,7 @@ impl HttpClient {
             }
         }
 
+        let head_at = std::time::Instant::now();
         let mut head_headers = Vec::with_capacity(response.headers().len());
         for (name, value) in response.headers() {
             head_headers.push((name.as_str().to_owned(), String::from_utf8_lossy(value.as_bytes()).into_owned()));
@@ -460,7 +496,7 @@ impl HttpClient {
                 on_chunk(chunk);
             }
         }
-        Ok(())
+        Ok(self.recorder.timing(url.host_str().unwrap_or_default(), start, head_at, std::time::Instant::now()))
     }
 }
 

@@ -6478,6 +6478,8 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tokio-tungstenite",
+ "tower-layer",
+ "tower-service",
 ]
 
 [[package]]

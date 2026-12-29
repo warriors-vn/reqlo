@@ -31,6 +31,8 @@ pub struct Response {
     pub error: Option<String>,
     /// The request's saved mock answered, not the network.
     pub mocked: bool,
+    /// Where the time went, for a send that finished.
+    pub timing: Option<reqlo_http::Timing>,
 }
 
 impl Response {
@@ -239,7 +241,10 @@ impl Net {
                 response.headers = h.headers;
                 response.url = h.url;
             }
-            response.error = outcome.err();
+            match outcome {
+                Ok(timing) => response.timing = Some(timing),
+                Err(e) => response.error = Some(e),
+            }
             response.truncated = size > body.len();
             response.size = size;
             response.body = body;

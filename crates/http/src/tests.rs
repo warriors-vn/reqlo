@@ -462,6 +462,11 @@ async fn a_client_certificate_goes_to_the_hosts_it_is_for() {
     };
 
     assert_eq!(send(vec![cert.clone()]).await.unwrap(), "hello, client");
+    // A new connection: looked up, connected, then the handshake.
+    let client = HttpClient::configured("reqlo-test", None, ProxySettings::default(), vec![cert.clone()]).unwrap();
+    let timing = client.send(OutgoingRequest { verify_tls: false, ..request(&url) }, |_| {}, |_| {}).await.unwrap();
+    assert!(!timing.reused, "{timing:?}");
+    assert!(timing.dns.is_some() && timing.tcp.is_some() && timing.tls.is_some(), "{timing:?}");
     // In one file, and for every port.
     let both = dir.join("both.pem");
     let pem = std::fs::read_to_string(&cert.cert).unwrap() + &std::fs::read_to_string(&cert.key).unwrap();
@@ -560,4 +565,14 @@ async fn a_digest_login_sends_the_body_again_and_hashes_it_for_auth_int() {
     let seen = seen.lock().unwrap().clone();
     assert_eq!(seen.iter().map(|s| s.body.as_slice()).collect::<Vec<_>>(), [b"{\"a\":1}".as_slice(); 2]);
     assert!(seen[1].header("authorization")[0].contains("qop=auth-int"));
+}
+
+#[tokio::test]
+async fn plain_http_has_no_handshake() {
+    let (base, _) = serve(|_, _| reply("200 OK", &[], "hi")).await;
+    let client = HttpClient::new("reqlo-test").unwrap();
+    let timing = client.send(request(&format!("{base}/a")), |_| {}, |_| {}).await.unwrap();
+    // An IP address isn't looked up.
+    assert_eq!((timing.dns, timing.tls), (None, None), "{timing:?}");
+    assert!(timing.tcp.is_some() && !timing.reused, "{timing:?}");
 }
