@@ -223,3 +223,55 @@ response:
   cant_draw: "Reqlo can't draw %{what} here. Your browser can."
   receiving: "Receiving… %{size} so far"
   events_cut: "Showing the first %{shown} of %{total} events."
+notice:
+  history_load_failed: "Couldn't load the history: %{error}"
+  pick: "Pick a request on the left, or create one."
+  not_all: "Some things didn't come across"
+  import_curl: "Import cURL"
+  need_url: "Enter a URL to send the request to."
+  no_introspect_url: "This request has no URL to introspect."
+  cancelled: "The request was cancelled."
+  need_ws_url: "Enter a WebSocket URL to connect to."
+  need_env_extract: "Select an environment to save the values this request extracts."
+  curl_replaced: "Request replaced from the pasted cURL command."
+  restored_draft: "That request was deleted, so a copy was restored to Drafts."
+  no_history: "No history to export yet."
+  save_failed: "Couldn't save: %{error}"
+  load_failed: "Couldn't load the workspace: %{error}"
+  server_said: "The server responded with %{status} %{text}."
+  schema_loaded: "Schema loaded: %{n} types."
+  renew_failed: "Couldn't renew the expired OAuth 2.0 token: %{error}"
+  pre_script_failed: "The pre-request script failed, so nothing was sent: %{error}"
+  post_script_failed: "The post-response script failed: %{error}"
+  script_no_env: "The script set %{names}, but no environment is selected to save to."
+  saved_vars: "Saved %{saved} to “%{name}”."
+  too_large_extract: "The response is too large to extract %{missing} from."
+  not_found_extract: "Couldn't find %{missing} in the response."
+  saved_some_vars: "Saved %{saved} to “%{name}”, but couldn't find %{missing} in the response."
+  curl_files:
+    one: "Choose its file in the Body tab; cURL only gave the name."
+    other: "Choose its %{n} files in the Body tab; cURL only gave the names."
+  copied_as: "Copied as %{lang}."
+  delete_failed: "Couldn't delete: %{error}"
+  history_update_failed: "Couldn't update the history: %{error}"
+  read_failed: "Couldn't read %{path}: %{error}"
+  and_more: "…and %{n} more."
+import:
+  workspace: workspace “%{name}”
+  collection: collection “%{name}”
+  postman: Postman collection “%{name}”
+  insomnia: Insomnia collection “%{name}”
+  har: HAR capture
+  api: API “%{name}”
+  done: Imported the %{what}%{count}.
+  failed: "Import failed: %{error}"
+export:
+  title: Export “%{name}”
+  reqlo: Everything, for importing back into Reqlo.
+  postman: Folders, requests, auth and variables; no scripts.
+  openapi: Paths, parameters and example bodies, as a starting spec.
+  git: Git folder
+  git_hint: A folder with one JSON file per request, to commit and review as diffs.
+  secrets_left_out: "Passwords, tokens and secret variables are left out; {{variables}} stay."
+  done: Exported to %{path}.
+  files_done: Exported %{n} files to %{path}.

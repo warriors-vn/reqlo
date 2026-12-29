@@ -336,14 +336,14 @@ impl Workbench {
 
     fn persist<T: reqlo_store::Doc>(&self, doc: &T, window: &mut Window, cx: &mut App) {
         if let Err(e) = self.store.put(doc) {
-            self.notify_error(format!("Couldn't save: {e}"), window, cx);
+            self.notify_error(t!("notice.save_failed", error = e).into_owned(), window, cx);
         }
     }
 
     fn reload(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.store.load(self.data.workspace.clone()) {
             Ok(data) => self.data = data,
-            Err(e) => self.notify_error(format!("Couldn't load the workspace: {e}"), window, cx),
+            Err(e) => self.notify_error(t!("notice.load_failed", error = e).into_owned(), window, cx),
         }
         if !self.active_env.as_ref().is_some_and(|id| self.data.environments.iter().any(|e| &e.id == id)) {
             self.active_env = None;
@@ -599,7 +599,7 @@ impl Workbench {
         }
         let request = self.editor.update(cx, |e, cx| e.collect(cx));
         if request.url.trim().is_empty() && !request.mock.enabled {
-            self.notify_error("Enter a URL to send the request to.", window, cx);
+            self.notify_error(t!("notice.need_url").into_owned(), window, cx);
             return;
         }
         self.persist(&request, window, cx);
@@ -645,7 +645,7 @@ impl Workbench {
         let mut request = self.editor.update(cx, |e, cx| e.collect(cx));
         let id = request.id.clone();
         if request.url.trim().is_empty() {
-            return self.schema_failed(&id, "This request has no URL to introspect.".into(), window, cx);
+            return self.schema_failed(&id, t!("notice.no_introspect_url").into_owned(), window, cx);
         }
         request.method = reqlo_core::model::HttpMethod::Post;
         request.body_type = reqlo_core::model::BodyType::Graphql;
@@ -667,16 +667,18 @@ impl Workbench {
             drop(flight);
             let _ = this.update_in(cx, |this, window, cx| {
                 let result = match response {
-                    Err(_) => Err("The request was cancelled.".to_owned()),
+                    Err(_) => Err(t!("notice.cancelled").into_owned().to_owned()),
                     Ok(r) => match &r.error {
                         Some(e) => Err(e.clone()),
-                        None if !r.is_ok() => Err(format!("The server responded with {} {}.", r.status, r.status_text)),
+                        None if !r.is_ok() => {
+                            Err(t!("notice.server_said", status = r.status, text = r.status_text).into_owned())
+                        }
                         None => Schema::from_response(&String::from_utf8_lossy(&r.body)),
                     },
                 };
                 match result {
                     Ok(schema) => {
-                        let note = format!("Schema loaded: {} types.", schema.user_type_count());
+                        let note = t!("notice.schema_loaded", n = schema.user_type_count()).into_owned();
                         this.editor.update(cx, |e, cx| e.set_schema(&id, SchemaState::Ready(Rc::new(schema)), cx));
                         window.push_notification(Notification::success(note), cx);
                     }
@@ -913,7 +915,7 @@ impl Workbench {
                         this.store_token(owner, token, window, cx);
                         then(this, window, cx);
                     }
-                    Err(e) => this.notify_error(format!("Couldn't renew the expired OAuth 2.0 token: {e}"), window, cx),
+                    Err(e) => this.notify_error(t!("notice.renew_failed", error = e).into_owned(), window, cx),
                 }
             });
         })
@@ -945,7 +947,7 @@ impl Workbench {
             return;
         }
         if request.url.trim().is_empty() {
-            return self.notify_error("Enter a WebSocket URL to connect to.", window, cx);
+            return self.notify_error(t!("notice.need_ws_url").into_owned(), window, cx);
         }
         self.persist(&request, window, cx);
         let ancestors = self.ancestors_of(&request);
@@ -993,7 +995,7 @@ impl Workbench {
             self.in_flight = None;
             self.editor.update(cx, |e, cx| e.set_sending(false, cx));
             self.response.update(cx, |r, cx| r.set_sending(false, cx));
-            return self.notify_error(format!("The pre-request script failed, so nothing was sent: {e}"), window, cx);
+            return self.notify_error(t!("notice.pre_script_failed", error = e).into_owned(), window, cx);
         }
         vars.extend(environment.iter().cloned());
         if let Some(note) = self.save_script_variables(&environment, window, cx) {
@@ -1015,9 +1017,7 @@ impl Workbench {
         }
         let names = values.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
         let Some(env_id) = self.active_env.clone() else {
-            return Some(Notification::warning(format!(
-                "The script set {names}, but no environment is selected to save to."
-            )));
+            return Some(Notification::warning(t!("notice.script_no_env", names = names).into_owned()));
         };
         let env = self.data.environments.iter_mut().find(|e| e.id == env_id)?;
         check::merge_variables(&mut env.variables, values);
@@ -1196,8 +1196,10 @@ impl Workbench {
             let outcome = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 if let Some(e) = &outcome.error {
-                    window
-                        .push_notification(Notification::warning(format!("The post-response script failed: {e}")), cx);
+                    window.push_notification(
+                        Notification::warning(t!("notice.post_script_failed", error = e).into_owned()),
+                        cx,
+                    );
                 } else if let Some(note) = this.save_script_variables(&outcome.environment, window, cx) {
                     window.push_notification(note, cx);
                 }
@@ -1235,7 +1237,7 @@ impl Workbench {
             return None;
         }
         let Some(env_id) = self.active_env.clone() else {
-            return Some(Notification::warning("Select an environment to save the values this request extracts."));
+            return Some(Notification::warning(t!("notice.need_env_extract").into_owned()));
         };
         let extracted = check::extract(&request.extracts, &json);
         let env = self.data.environments.iter_mut().find(|e| e.id == env_id)?;
@@ -1251,14 +1253,14 @@ impl Workbench {
         let saved = extracted.values.iter().map(|(k, _)| k.as_str()).collect::<Vec<_>>().join(", ");
         let missing = extracted.failed.join(", ");
         let note = match (saved.is_empty(), missing.is_empty()) {
-            (_, true) => Notification::info(format!("Saved {saved} to “{name}”.")),
+            (_, true) => Notification::info(t!("notice.saved_vars", saved = saved, name = name).into_owned()),
             _ if json == check::JsonBody::TooLarge => {
-                Notification::warning(format!("The response is too large to extract {missing} from."))
+                Notification::warning(t!("notice.too_large_extract", missing = missing).into_owned())
             }
-            (true, false) => Notification::warning(format!("Couldn't find {missing} in the response.")),
-            (false, false) => Notification::warning(format!(
-                "Saved {saved} to “{name}”, but couldn't find {missing} in the response."
-            )),
+            (true, false) => Notification::warning(t!("notice.not_found_extract", missing = missing).into_owned()),
+            (false, false) => Notification::warning(
+                t!("notice.saved_some_vars", saved = saved, name = name, missing = missing).into_owned(),
+            ),
         };
         Some(note)
     }
@@ -1338,20 +1340,22 @@ impl Workbench {
             .count();
         self.replace_request(after, window, cx);
 
-        let mut message = "Request replaced from the pasted cURL command.".to_string();
+        let mut message = t!("notice.curl_replaced").into_owned().to_string();
         if files > 0 {
-            let s = if files == 1 { "" } else { "s" };
-            message.push_str(&format!(" Choose its {files} file{s} in the Body tab; cURL only gave the name{s}."));
+            message.push(' ');
+            message.push_str(&plural("notice.curl_files", files));
         }
         let this = cx.entity().downgrade();
         let note = Notification::info(message).action(move |_, _, cx| {
             let this = this.clone();
             let before = before.clone();
-            Button::new("undo-curl").small().label("Undo").on_click(cx.listener(move |note, _, window, cx| {
-                let before = before.clone();
-                let _ = this.update(cx, |this, cx| this.replace_request(before, window, cx));
-                note.dismiss(window, cx);
-            }))
+            Button::new("undo-curl").small().label(t!("common.undo").into_owned()).on_click(cx.listener(
+                move |note, _, window, cx| {
+                    let before = before.clone();
+                    let _ = this.update(cx, |this, cx| this.replace_request(before, window, cx));
+                    note.dismiss(window, cx);
+                },
+            ))
         });
         window.push_notification(note, cx);
     }
@@ -1381,7 +1385,7 @@ impl Workbench {
         let lang = self.code_lang.get();
         let text = reqlo_core::snippet::generate(lang, &self.code_parts(cx));
         cx.write_to_clipboard(ClipboardItem::new_string(text));
-        window.push_notification(Notification::info(format!("Copied as {}.", lang.label())), cx);
+        window.push_notification(Notification::info(t!("notice.copied_as", lang = lang.label()).into_owned()), cx);
     }
 
     pub(super) fn show_code(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1399,13 +1403,17 @@ impl Workbench {
             let form = ok.clone();
             let this = this.clone();
             dialog
-                .title("Import cURL")
+                .title(t!("notice.import_curl").into_owned())
                 .w(px(640.))
                 .child(ok.clone())
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.outline().small().label("Cancel")))
-                        .child(DialogAction::new().child(Button::new("import-curl").primary().small().label("Import"))),
+                        .child(
+                            DialogClose::new().trigger(|b| b.outline().small().label(t!("common.cancel").into_owned())),
+                        )
+                        .child(DialogAction::new().child(
+                            Button::new("import-curl").primary().small().label(t!("common.import").into_owned()),
+                        )),
                 )
                 .on_ok(move |_, window, cx| {
                     let Some(request) = form.read(cx).parsed(cx) else { return false };
@@ -1486,7 +1494,7 @@ impl Workbench {
             Main::Globals | Main::History | Main::Runner | Main::Empty => Ok(()),
         };
         if let Err(e) = result {
-            return self.notify_error(format!("Couldn't delete: {e}"), window, cx);
+            return self.notify_error(t!("notice.delete_failed", error = e).into_owned(), window, cx);
         }
         self.after_delete(tab_ix, window, cx);
     }
@@ -1530,7 +1538,7 @@ impl Workbench {
         let entries = match self.store.history(&self.data.workspace.id, HISTORY_LIMIT) {
             Ok(entries) => entries,
             Err(e) => {
-                self.notify_error(format!("Couldn't load the history: {e}"), window, cx);
+                self.notify_error(t!("notice.history_load_failed", error = e).into_owned(), window, cx);
                 Vec::new()
             }
         };
@@ -1558,10 +1566,7 @@ impl Workbench {
                     }
                     None => {
                         self.restore(&entry, window, cx);
-                        window.push_notification(
-                            Notification::info("That request was deleted, so a copy was restored to Drafts."),
-                            cx,
-                        );
+                        window.push_notification(Notification::info(t!("notice.restored_draft").into_owned()), cx);
                     }
                 }
                 return;
@@ -1584,7 +1589,7 @@ impl Workbench {
             HistoryEvent::ExportHar => return self.export_history_har(window, cx),
         };
         if let Err(e) = result {
-            self.notify_error(format!("Couldn't update the history: {e}"), window, cx);
+            self.notify_error(t!("notice.history_update_failed", error = e).into_owned(), window, cx);
         }
         self.refresh_history(window, cx);
     }
@@ -1593,10 +1598,10 @@ impl Workbench {
     fn export_history_har(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut entries = match self.store.history(&self.data.workspace.id, HISTORY_LIMIT) {
             Ok(entries) => entries,
-            Err(e) => return self.notify_error(format!("Couldn't load the history: {e}"), window, cx),
+            Err(e) => return self.notify_error(t!("notice.history_load_failed", error = e).into_owned(), window, cx),
         };
         if entries.is_empty() {
-            return window.push_notification(Notification::info("No history to export yet."), cx);
+            return window.push_notification(Notification::info(t!("notice.no_history").into_owned()), cx);
         }
         let mut redactor = redact::Redactor::default();
         entries.iter_mut().for_each(|h| redactor.history(h));
@@ -1652,7 +1657,13 @@ impl Workbench {
     fn import_file(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
-            Err(e) => return self.notify_error(format!("Couldn't read {}: {e}", path.display()), window, cx),
+            Err(e) => {
+                return self.notify_error(
+                    t!("notice.read_failed", path = path.display(), error = e).into_owned(),
+                    window,
+                    cx,
+                );
+            }
         };
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(incoming) = env_files::Incoming::read(&file_name, &text) {
@@ -1663,17 +1674,23 @@ impl Workbench {
             Err(e) => return self.notify_error(e, window, cx),
         };
         let (what, is_workspace) = match (&imported.export, imported.source) {
-            (Export::Workspace(w), _) => (format!("workspace “{}”", w.workspace.name), true),
-            (Export::Collection(c), Source::Reqlo) => (format!("collection “{}”", c.collection.name), false),
-            (Export::Collection(c), Source::Postman) => (format!("Postman collection “{}”", c.collection.name), false),
-            (Export::Collection(c), Source::Insomnia) => {
-                (format!("Insomnia collection “{}”", c.collection.name), false)
+            (Export::Workspace(w), _) => (t!("import.workspace", name = w.workspace.name).into_owned(), true),
+            (Export::Collection(c), Source::Reqlo) => {
+                (t!("import.collection", name = c.collection.name).into_owned(), false)
             }
-            (Export::Collection(_), Source::Har) => ("HAR capture".into(), false),
-            (Export::Collection(c), Source::OpenApi) => (format!("API “{}”", c.collection.name), false),
+            (Export::Collection(c), Source::Postman) => {
+                (t!("import.postman", name = c.collection.name).into_owned(), false)
+            }
+            (Export::Collection(c), Source::Insomnia) => {
+                (t!("import.insomnia", name = c.collection.name).into_owned(), false)
+            }
+            (Export::Collection(_), Source::Har) => (t!("import.har").into_owned(), false),
+            (Export::Collection(c), Source::OpenApi) => {
+                (t!("import.api", name = c.collection.name).into_owned(), false)
+            }
         };
         let count = match &imported.export {
-            Export::Collection(c) => format!(" ({} requests)", c.requests.len()),
+            Export::Collection(c) => format!(" ({})", plural("sidebar.found", c.requests.len())),
             Export::Workspace(_) => String::new(),
         };
         match self.store.import(imported.export, &self.data.workspace.id) {
@@ -1683,12 +1700,15 @@ impl Workbench {
                 } else {
                     self.reload(window, cx);
                 }
-                window.push_notification(Notification::success(format!("Imported the {what}{count}.")), cx);
+                window.push_notification(
+                    Notification::success(t!("import.done", what = what, count = count).into_owned()),
+                    cx,
+                );
                 if !imported.warnings.is_empty() {
                     notify_warnings(&imported.warnings, window, cx);
                 }
             }
-            Err(e) => self.notify_error(format!("Import failed: {e}"), window, cx),
+            Err(e) => self.notify_error(t!("import.failed", error = e).into_owned(), window, cx),
         }
     }
 
@@ -1727,7 +1747,7 @@ impl Workbench {
         window.open_dialog(cx, move |dialog, _, cx| {
             let theme = cx.theme();
             let (muted, border, hover) = (theme.muted_foreground, theme.border, theme.accent);
-            let option = |format: ExportFormat, title: &'static str, about: &'static str| {
+            let option = |format: ExportFormat, title: String, about: String| {
                 let this = this.clone();
                 let id = id.clone();
                 v_flex()
@@ -1748,31 +1768,18 @@ impl Workbench {
                         let _ = this.update(cx, |this, cx| this.export_collection(&id, format, window, cx));
                     })
             };
-            dialog.title(format!("Export “{name}”")).w(px(460.)).child(
+            dialog.title(t!("export.title", name = name).into_owned()).w(px(460.)).child(
                 v_flex()
                     .gap_2()
-                    .child(option(ExportFormat::Reqlo, "Reqlo", "Everything, for importing back into Reqlo."))
+                    .child(option(ExportFormat::Reqlo, "Reqlo".into(), t!("export.reqlo").into_owned()))
                     .child(option(
                         ExportFormat::Postman,
-                        "Postman Collection v2.1",
-                        "Folders, requests, auth and variables; no scripts.",
+                        "Postman Collection v2.1".into(),
+                        t!("export.postman").into_owned(),
                     ))
-                    .child(option(
-                        ExportFormat::OpenApi,
-                        "OpenAPI 3.1",
-                        "Paths, parameters and example bodies, as a starting spec.",
-                    ))
-                    .child(option(
-                        ExportFormat::Git,
-                        "Git folder",
-                        "A folder with one JSON file per request, to commit and review as diffs.",
-                    ))
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(muted)
-                            .child("Passwords, tokens and secret variables are left out; {{variables}} stay."),
-                    ),
+                    .child(option(ExportFormat::OpenApi, "OpenAPI 3.1".into(), t!("export.openapi").into_owned()))
+                    .child(option(ExportFormat::Git, t!("export.git").into_owned(), t!("export.git_hint").into_owned()))
+                    .child(div().text_xs().text_color(muted).child(t!("export.secrets_left_out").into_owned())),
             )
         });
     }
@@ -1825,8 +1832,8 @@ impl Workbench {
             let _ = this.update_in(cx, |_, window, cx| match result {
                 Ok(()) => {
                     let message = match &note {
-                        Some(note) => format!("Exported to {}. {note}", path.display()),
-                        None => format!("Exported to {}.", path.display()),
+                        Some(note) => format!("{} {note}", t!("export.done", path = path.display())),
+                        None => t!("export.done", path = path.display()).into_owned(),
                     };
                     window.push_notification(Notification::success(message), cx)
                 }
@@ -1858,7 +1865,7 @@ impl Workbench {
             });
             let _ = this.update_in(cx, |_, window, cx| match result {
                 Ok(()) => {
-                    let mut message = format!("Exported {} files to {}.", files.len(), root.display());
+                    let mut message = t!("export.files_done", n = files.len(), path = root.display()).into_owned();
                     if let Some(note) = &note {
                         message = format!("{message} {note}");
                     }
@@ -2757,10 +2764,10 @@ pub(crate) fn open_in_browser(url: &str, cx: &mut App) {
 fn notify_warnings(warnings: &[String], window: &mut Window, cx: &mut App) {
     let mut lines: Vec<String> = warnings.iter().take(4).cloned().collect();
     if warnings.len() > 4 {
-        lines.push(format!("…and {} more.", warnings.len() - 4));
+        lines.push(t!("notice.and_more", n = warnings.len() - 4).into_owned());
     }
     window.push_notification(
-        Notification::warning(lines.join("\n")).title("Some things didn't come across").autohide(false),
+        Notification::warning(lines.join("\n")).title(t!("notice.not_all").into_owned()).autohide(false),
         cx,
     );
 }
@@ -2934,7 +2941,7 @@ impl Render for Workbench {
                 .gap_2()
                 .text_color(theme.muted_foreground)
                 .child(div().text_lg().child("Reqlo"))
-                .child(div().text_sm().child("Pick a request on the left, or create one."))
+                .child(div().text_sm().child(t!("notice.pick").into_owned()))
                 .into_any_element(),
             Main::History => self.history.clone().into_any_element(),
             Main::Runner => self.runner.clone().into_any_element(),

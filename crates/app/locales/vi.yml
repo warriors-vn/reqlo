@@ -222,3 +222,55 @@ response:
   cant_draw: "Reqlo không vẽ được %{what} ở đây. Trình duyệt thì được."
   receiving: "Đang nhận… được %{size}"
   events_cut: "Đang hiện %{shown} event đầu trong %{total}."
+notice:
+  history_load_failed: "Không tải được lịch sử: %{error}"
+  pick: "Chọn một request bên trái, hoặc tạo mới."
+  not_all: "Có vài thứ không chuyển sang được"
+  import_curl: "Import cURL"
+  need_url: "Nhập URL để gửi request."
+  no_introspect_url: "Request này không có URL để introspect."
+  cancelled: "Request đã bị huỷ."
+  need_ws_url: "Nhập URL WebSocket để kết nối."
+  need_env_extract: "Chọn một environment để lưu các giá trị request này trích ra."
+  curl_replaced: "Đã thay request bằng lệnh cURL vừa dán."
+  restored_draft: "Request đó đã bị xoá, nên một bản sao được khôi phục vào Nháp."
+  no_history: "Chưa có lịch sử để xuất."
+  save_failed: "Không lưu được: %{error}"
+  load_failed: "Không tải được workspace: %{error}"
+  server_said: "Server trả về %{status} %{text}."
+  schema_loaded: "Đã tải schema: %{n} kiểu."
+  renew_failed: "Không gia hạn được token OAuth 2.0 đã hết hạn: %{error}"
+  pre_script_failed: "Script trước request lỗi nên chưa gửi gì: %{error}"
+  post_script_failed: "Script sau response lỗi: %{error}"
+  script_no_env: "Script đã đặt %{names}, nhưng chưa chọn environment nào để lưu."
+  saved_vars: "Đã lưu %{saved} vào “%{name}”."
+  too_large_extract: "Response quá lớn để trích %{missing}."
+  not_found_extract: "Không tìm thấy %{missing} trong response."
+  saved_some_vars: "Đã lưu %{saved} vào “%{name}”, nhưng không tìm thấy %{missing} trong response."
+  curl_files:
+    one: "Hãy chọn file ở tab Body; cURL chỉ cho biết tên."
+    other: "Hãy chọn %{n} file ở tab Body; cURL chỉ cho biết tên."
+  copied_as: "Đã copy dạng %{lang}."
+  delete_failed: "Không xoá được: %{error}"
+  history_update_failed: "Không cập nhật được lịch sử: %{error}"
+  read_failed: "Không đọc được %{path}: %{error}"
+  and_more: "…và %{n} mục nữa."
+import:
+  workspace: workspace “%{name}”
+  collection: collection “%{name}”
+  postman: collection Postman “%{name}”
+  insomnia: collection Insomnia “%{name}”
+  har: bản ghi HAR
+  api: API “%{name}”
+  done: Đã import %{what}%{count}.
+  failed: "Import không được: %{error}"
+export:
+  title: Xuất “%{name}”
+  reqlo: Đầy đủ mọi thứ, để import lại vào Reqlo.
+  postman: Thư mục, request, xác thực và biến; không có script.
+  openapi: Path, tham số và body mẫu, làm spec khởi đầu.
+  git: Thư mục Git
+  git_hint: Một thư mục, mỗi request một file JSON, để commit và review dạng diff.
+  secrets_left_out: "Mật khẩu, token và biến bí mật được bỏ ra; {{variables}} vẫn giữ."
+  done: Đã xuất ra %{path}.
+  files_done: Đã xuất %{n} file ra %{path}.
