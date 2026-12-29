@@ -465,3 +465,60 @@ form:
 kv:
   as_text: "Edit as text"
   as_rows: "Edit as rows"
+replace:
+  not_found: "Not found."
+  find: "Find"
+  with: "Replace with"
+  done: "Replaced %{matches} in %{requests}."
+  undone: "Put back %{requests}."
+  undone_kept: "Put back %{requests}; %{kept} as it is."
+  kept:
+    one: "1 changed since then and was kept"
+    other: "%{n} changed since then and were kept"
+  scope: "Looks in the URL, params, headers, body and auth of %{requests}, matching case; scripts are left alone."
+  found: "Found %{times} in %{requests}. They're saved as soon as you replace."
+envfiles:
+  globals_added: "Added %{variables} to the globals from %{file}."
+  globals_updated: "Added %{variables} to the globals and updated %{updated} from %{file}."
+  import_tip: "Add the variables of a .env file or a Postman environment; ones already here get its values"
+  empty: "It has no variables."
+  dotenv: ".env file"
+  created: "Created the environment “%{name}” with %{variables}."
+  nothing_new: "%{file} has nothing new for “%{name}”."
+  added: "Added %{variables} to “%{name}” from %{file}."
+  added_updated: "Added %{variables} to “%{name}” and updated %{updated} from %{file}."
+  skipped: "Left out %{variables} a .env file can't hold."
+assert:
+  expected: "Expected"
+  add: "Add assertion"
+  header: "Header name"
+  one_passed: "The assertion passed on the last response."
+  one_failed: "The assertion failed on the last response."
+  send: "Send the request to check them."
+  all_passed: "All %{n} assertions passed on the last response."
+  some_passed: "%{passed} of %{n} assertions passed on the last response."
+count:
+  requests:
+    one: "1 request"
+    other: "%{n} requests"
+  variables:
+    one: "1 variable"
+    other: "%{n} variables"
+  matches:
+    one: "1 match"
+    other: "%{n} matches"
+  times:
+    one: "once"
+    other: "%{n} times"
+tabs:
+  others: "Close others"
+  right: "Close tabs to the right"
+  duplicate: "Duplicate"
+  untitled: "Untitled"
+workbench:
+  no_environment: "No environment"
+  cancelled: "Cancelled."
+  code: "Code"
+kvtext:
+  disabled: "disabled"
+  hint: "One per line as %{key}: %{value}. A leading # turns a line off."

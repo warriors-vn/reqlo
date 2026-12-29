@@ -12,6 +12,8 @@ use reqlo_core::model::{Environment, Kv, merge_variables, now_ms};
 use reqlo_core::{dotenv, postman_env, redact};
 use rust_i18n::t;
 
+use crate::i18n::plural;
+
 use super::{Main, Workbench, notify_warnings, slug};
 
 /// Variables read from a file, before they go anywhere.
@@ -71,7 +73,7 @@ impl Workbench {
             .small()
             .icon(IconName::ArrowDown)
             .label(t!("common.import").into_owned())
-            .tooltip("Add the variables of a .env file or a Postman environment; ones already here get its values")
+            .tooltip(t!("envfiles.import_tip").into_owned())
             .on_click(cx.listener(move |this, _, window, cx| this.pick_env_file(id.clone(), window, cx)))
     }
 
@@ -83,13 +85,14 @@ impl Workbench {
             .icon(IconName::ArrowUp)
             .label(t!("common.export").into_owned())
             .dropdown_menu(move |menu, _, _| {
-                let item = |label: &'static str, format: EnvFormat| {
+                let item = |label: String, format: EnvFormat| {
                     let (this, id) = (this.clone(), id.clone());
                     PopupMenuItem::new(label).on_click(move |_, window, cx| {
                         let _ = this.update(cx, |this, cx| this.export_environment(&id, format, window, cx));
                     })
                 };
-                menu.item(item("Postman environment", EnvFormat::Postman)).item(item(".env file", EnvFormat::Dotenv))
+                menu.item(item("Postman environment".into(), EnvFormat::Postman))
+                    .item(item(t!("envfiles.dotenv").into_owned(), EnvFormat::Dotenv))
             })
             .into_any_element()
     }
@@ -123,10 +126,9 @@ impl Workbench {
         cx: &mut Context<Self>,
     ) {
         if incoming.variables.is_empty() {
-            let why = incoming.warnings.first().cloned().unwrap_or_else(|| "It has no variables.".into());
+            let why = incoming.warnings.first().cloned().unwrap_or_else(|| t!("envfiles.empty").into_owned());
             return self.notify_error(format!("Nothing to import from {file_name}. {why}"), window, cx);
         }
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
         if env_id.is_none() && incoming.globals {
             let (added, updated) = merge_variables(&mut self.data.workspace.globals, &incoming.variables);
             self.data.workspace.updated_at = now_ms();
@@ -135,8 +137,15 @@ impl Workbench {
             self.reload(window, cx);
             self.open(Main::Globals, window, cx);
             let message = match updated {
-                0 => format!("Added {added} global{} from {file_name}.", plural(added)),
-                _ => format!("Added {added} global{} and updated {updated} from {file_name}.", plural(added)),
+                0 => t!("envfiles.globals_added", variables = plural("count.variables", added), file = file_name)
+                    .into_owned(),
+                _ => t!(
+                    "envfiles.globals_updated",
+                    variables = plural("count.variables", added),
+                    updated = updated,
+                    file = file_name
+                )
+                .into_owned(),
             };
             return window.push_notification(Notification::success(message), cx);
         }
@@ -160,14 +169,22 @@ impl Workbench {
         }
         self.open(Main::Environment(id), window, cx);
         let message = match (is_new, updated) {
-            (true, _) => format!("Created the environment “{}” with {added} variable{}.", env.name, plural(added)),
-            (false, 0) if added == 0 => format!("{file_name} has nothing new for “{}”.", env.name),
-            (false, 0) => format!("Added {added} variable{} to “{}” from {file_name}.", plural(added), env.name),
-            (false, _) => format!(
-                "Added {added} variable{} to “{}” and updated {updated} from {file_name}.",
-                plural(added),
-                env.name
-            ),
+            (true, _) => {
+                t!("envfiles.created", name = env.name, variables = plural("count.variables", added)).into_owned()
+            }
+            (false, 0) if added == 0 => t!("envfiles.nothing_new", file = file_name, name = env.name).into_owned(),
+            (false, 0) => {
+                t!("envfiles.added", variables = plural("count.variables", added), name = env.name, file = file_name)
+                    .into_owned()
+            }
+            (false, _) => t!(
+                "envfiles.added_updated",
+                variables = plural("count.variables", added),
+                name = env.name,
+                updated = updated,
+                file = file_name
+            )
+            .into_owned(),
         };
         window.push_notification(Notification::success(message), cx);
         if !incoming.warnings.is_empty() {
@@ -189,10 +206,7 @@ impl Workbench {
             EnvFormat::Dotenv => {
                 let (text, skipped) = dotenv::write(&env.name, &variables);
                 if skipped > 0 {
-                    notes.push(format!(
-                        "Left out {skipped} variable{} a .env file can't hold.",
-                        if skipped == 1 { "" } else { "s" }
-                    ));
+                    notes.push(t!("envfiles.skipped", variables = plural("count.variables", skipped)).into_owned());
                 }
                 (format!(".env.{base}"), text)
             }

@@ -160,8 +160,13 @@ impl KvEditor {
             return;
         }
         let value = serialize(&self.items(cx));
-        let placeholder =
-            format!("{}: {}\n# {}: disabled", self.key_placeholder, self.value_placeholder, self.key_placeholder);
+        let placeholder = format!(
+            "{}: {}\n# {}: {}",
+            self.key_placeholder,
+            self.value_placeholder,
+            self.key_placeholder,
+            t!("kvtext.disabled")
+        );
         let text = cx.new(|cx| {
             EditorState::new(window, cx)
                 .line_number(false)
@@ -246,10 +251,11 @@ impl Render for KvEditor {
                     .text_xs()
                     .text_color(muted)
                     .when(self.text.is_some(), |el| {
-                        el.child(div().flex_1().child(format!(
-                            "One per line as {}: {}. A leading # turns a line off.",
-                            self.columns.0, self.columns.1
-                        )))
+                        el.child(
+                            div()
+                                .flex_1()
+                                .child(t!("kvtext.hint", key = self.columns.0, value = self.columns.1).into_owned()),
+                        )
                     })
                     .when(self.text.is_none(), |el| {
                         el.when(self.toggles, |el| el.child(div().w(px(22.))))

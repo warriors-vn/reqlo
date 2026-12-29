@@ -505,7 +505,11 @@ impl Render for WsConsole {
                 .child(div().text_xs().text_color(muted).child(t!("ws.saved").into_owned()))
                 .children(self.drafts.iter().enumerate().map(|(ix, draft)| {
                     let body = draft.body.clone();
-                    let name = if draft.name.trim().is_empty() { "Untitled".to_owned() } else { draft.name.clone() };
+                    let name = if draft.name.trim().is_empty() {
+                        t!("tabs.untitled").into_owned()
+                    } else {
+                        draft.name.clone()
+                    };
                     Button::new(("ws-draft", ix))
                         .xsmall()
                         .outline()

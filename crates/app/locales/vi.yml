@@ -464,3 +464,60 @@ form:
 kv:
   as_text: "Sửa dạng văn bản"
   as_rows: "Sửa dạng bảng"
+replace:
+  not_found: "Không tìm thấy."
+  find: "Tìm"
+  with: "Thay bằng"
+  done: "Đã thay %{matches} trong %{requests}."
+  undone: "Đã khôi phục %{requests}."
+  undone_kept: "Đã khôi phục %{requests}; %{kept}."
+  kept:
+    one: "1 request đã đổi sau đó nên được giữ nguyên"
+    other: "%{n} request đã đổi sau đó nên được giữ nguyên"
+  scope: "Tìm trong URL, params, headers, body và auth của %{requests}, phân biệt hoa thường; không đụng tới script."
+  found: "Tìm thấy %{times} trong %{requests}. Thay xong là lưu luôn."
+envfiles:
+  globals_added: "Đã thêm %{variables} vào globals từ %{file}."
+  globals_updated: "Đã thêm %{variables} vào globals và cập nhật %{updated} từ %{file}."
+  import_tip: "Thêm biến từ file .env hoặc Postman environment; biến đã có sẽ nhận giá trị mới"
+  empty: "File không có biến nào."
+  dotenv: "File .env"
+  created: "Đã tạo environment “%{name}” với %{variables}."
+  nothing_new: "%{file} không có gì mới cho “%{name}”."
+  added: "Đã thêm %{variables} vào “%{name}” từ %{file}."
+  added_updated: "Đã thêm %{variables} vào “%{name}” và cập nhật %{updated} từ %{file}."
+  skipped: "Bỏ qua %{variables} mà file .env không chứa được."
+assert:
+  expected: "Mong đợi"
+  add: "Thêm assertion"
+  header: "Tên header"
+  one_passed: "Assertion đã đạt ở response gần nhất."
+  one_failed: "Assertion không đạt ở response gần nhất."
+  send: "Gửi request để kiểm tra."
+  all_passed: "Cả %{n} assertion đều đạt ở response gần nhất."
+  some_passed: "%{passed}/%{n} assertion đạt ở response gần nhất."
+count:
+  requests:
+    one: "1 request"
+    other: "%{n} request"
+  variables:
+    one: "1 biến"
+    other: "%{n} biến"
+  matches:
+    one: "1 chỗ"
+    other: "%{n} chỗ"
+  times:
+    one: "1 lần"
+    other: "%{n} lần"
+tabs:
+  others: "Đóng các tab khác"
+  right: "Đóng các tab bên phải"
+  duplicate: "Nhân bản"
+  untitled: "Chưa đặt tên"
+workbench:
+  no_environment: "Không dùng environment"
+  cancelled: "Đã huỷ."
+  code: "Code"
+kvtext:
+  disabled: "tắt"
+  hint: "Mỗi dòng một mục dạng %{key}: %{value}. Thêm # ở đầu để tắt dòng."

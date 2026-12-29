@@ -5,6 +5,7 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::duplicate;
 use reqlo_core::model::{ApiRequest, Collection, Folder};
 use reqlo_core::tree::{self, Dragged, DropOn};
+use rust_i18n::t;
 
 use super::{Main, TreeItem, Workbench};
 
@@ -64,9 +65,9 @@ impl Workbench {
             Main::Request(id) => {
                 let r = d.requests.iter().find(|r| &r.id == id)?;
                 let name = if self.picked.len() > 1 && self.picked.contains(id) {
-                    format!("{} requests", self.picked.len())
+                    crate::i18n::plural("sidebar.found", self.picked.len())
                 } else if r.name.trim().is_empty() {
-                    "Untitled request".to_owned()
+                    t!("sidebar.untitled").into_owned()
                 } else {
                     r.name.clone()
                 };

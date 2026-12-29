@@ -64,7 +64,9 @@ use tree::TreeDrag;
 
 type Choice = SelectState<SearchableVec<SharedString>>;
 
-const NO_ENVIRONMENT: &str = "No environment";
+fn no_environment() -> SharedString {
+    t!("workbench.no_environment").into_owned().into()
+}
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Main {
@@ -190,8 +192,7 @@ impl Workbench {
         let ws_console = cx.new(|cx| WsConsole::new(window, cx));
         let history = cx.new(|cx| HistoryView::new(window, cx));
         let runner = cx.new(|cx| RunnerView::new(window, cx));
-        let env_select = cx
-            .new(|cx| SelectState::new(SearchableVec::new(vec![SharedString::from(NO_ENVIRONMENT)]), None, window, cx));
+        let env_select = cx.new(|cx| SelectState::new(SearchableVec::new(vec![no_environment()]), None, window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings.name").into_owned()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar.search").into_owned()));
         let variables = cx.new(|cx| KvEditor::new("variables", &[], "Variable", "Value", window, cx));
@@ -368,7 +369,7 @@ impl Workbench {
 
     fn refresh_env_select(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_auth_environment(cx);
-        let mut names = vec![SharedString::from(NO_ENVIRONMENT)];
+        let mut names = vec![no_environment()];
         names.extend(self.data.environments.iter().map(|e| SharedString::from(e.name.clone())));
         let selected = self
             .active_env
@@ -586,7 +587,8 @@ impl Workbench {
                     if let Some(flight) = flight {
                         flight.cancel();
                     }
-                    let cancelled = Response { error: Some("Cancelled.".into()), ..Response::default() };
+                    let cancelled =
+                        Response { error: Some(t!("workbench.cancelled").into_owned()), ..Response::default() };
                     self.finish(id, cancelled, window, cx);
                 }
             }
@@ -1392,7 +1394,9 @@ impl Workbench {
         let parts = self.code_parts(cx);
         let remembered = self.code_lang.clone();
         let view = cx.new(|cx| CodeView::new(parts, remembered, window, cx));
-        window.open_dialog(cx, move |dialog, _, _| dialog.title("Code").w(px(760.)).child(view.clone()));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(t!("workbench.code").into_owned()).w(px(760.)).child(view.clone())
+        });
     }
 
     fn open_curl_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {

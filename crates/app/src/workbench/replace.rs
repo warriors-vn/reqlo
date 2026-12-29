@@ -1,6 +1,9 @@
 //! Find and replace across every request in a collection or folder, opened
 //! from its page: to move a host into a variable, rename a header, and so on.
 
+use rust_i18n::t;
+
+use crate::i18n::plural;
 use std::collections::HashSet;
 
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -64,7 +67,9 @@ impl Workbench {
                 .child(form.clone())
                 .footer(
                     DialogFooter::new()
-                        .child(DialogClose::new().trigger(|b| b.outline().small().label("Cancel")))
+                        .child(
+                            DialogClose::new().trigger(|b| b.outline().small().label(t!("common.cancel").into_owned())),
+                        )
                         .child(
                             DialogAction::new()
                                 .child(Button::new("replace-all").primary().small().label("Replace all")),
@@ -110,11 +115,9 @@ impl Workbench {
         }
         self.reload(window, cx);
         let changed = changes.len();
-        let message = format!(
-            "Replaced {total} match{} in {changed} request{}.",
-            if total == 1 { "" } else { "es" },
-            if changed == 1 { "" } else { "s" }
-        );
+        let message =
+            t!("replace.done", matches = plural("count.matches", total), requests = plural("count.requests", changed))
+                .into_owned();
         let this = cx.entity().downgrade();
         let changes = std::rc::Rc::new(changes);
         let note = Notification::success(message).action(move |_, _, cx| {
@@ -149,15 +152,10 @@ impl Workbench {
         if let Main::Request(id) = self.main.clone() {
             self.open(Main::Request(id), window, cx);
         }
-        let plural = |n: usize| if n == 1 { "" } else { "s" };
+        let back = plural("count.requests", restored);
         let message = match kept {
-            0 => format!("Put back {restored} request{}.", plural(restored)),
-            _ => format!(
-                "Put back {restored} request{}; {kept} changed since then and {} kept as {}.",
-                plural(restored),
-                if kept == 1 { "was" } else { "were" },
-                if kept == 1 { "it is" } else { "they are" }
-            ),
+            0 => t!("replace.undone", requests = back).into_owned(),
+            _ => t!("replace.undone_kept", requests = back, kept = plural("replace.kept", kept)).into_owned(),
         };
         window.push_notification(Notification::info(message), cx);
     }
@@ -207,27 +205,20 @@ impl Render for ReplaceForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
-        let label = |text: &'static str| div().text_xs().text_color(muted).child(text);
+        let label = |text: String| div().text_xs().text_color(muted).child(text);
         let (total, requests) = self.found(cx);
         let summary = if self.find.read(cx).value().is_empty() {
-            format!(
-                "Looks in the URL, params, headers, body and auth of {} request{}, matching case; scripts are left alone.",
-                self.requests.len(),
-                if self.requests.len() == 1 { "" } else { "s" }
-            )
+            t!("replace.scope", requests = plural("count.requests", self.requests.len())).into_owned()
         } else if total == 0 {
-            "Not found.".to_owned()
+            t!("replace.not_found").into_owned().to_owned()
         } else {
-            format!(
-                "Found {total} time{} in {requests} request{}. They're saved as soon as you replace.",
-                if total == 1 { "" } else { "s" },
-                if requests == 1 { "" } else { "s" }
-            )
+            t!("replace.found", times = plural("count.times", total), requests = plural("count.requests", requests))
+                .into_owned()
         };
         v_flex()
             .gap_3()
-            .child(v_flex().gap_1().child(label("Find")).child(Input::new(&self.find).small()))
-            .child(v_flex().gap_1().child(label("Replace with")).child(Input::new(&self.with).small()))
+            .child(v_flex().gap_1().child(label(t!("replace.find").into_owned())).child(Input::new(&self.find).small()))
+            .child(v_flex().gap_1().child(label(t!("replace.with").into_owned())).child(Input::new(&self.with).small()))
             .child(div().id("replace-summary").text_xs().text_color(muted).child(summary))
     }
 }

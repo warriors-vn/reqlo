@@ -1,6 +1,7 @@
 //! The Tests tab: assertion rules, each with what the last response made of
 //! it underneath.
 
+use rust_i18n::t;
 use std::rc::Rc;
 
 use gpui_kit::component::{
@@ -73,10 +74,10 @@ fn operator_items(kind: AssertionKind) -> SearchableVec<SharedString> {
     SearchableVec::new(operators(kind).iter().map(|o| SharedString::from(operator_label(*o))).collect::<Vec<_>>())
 }
 
-fn path_placeholder(kind: AssertionKind) -> &'static str {
+fn path_placeholder(kind: AssertionKind) -> String {
     match kind {
-        AssertionKind::Header => "Header name",
-        _ => "data.items[0].id",
+        AssertionKind::Header => t!("assert.header").into_owned(),
+        _ => "data.items[0].id".into(),
     }
 }
 
@@ -134,8 +135,11 @@ impl AssertionEditor {
         let path = cx.new(|cx| {
             InputState::new(window, cx).placeholder(path_placeholder(rule.kind)).default_value(rule.path.clone())
         });
-        let expected =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Expected").default_value(rule.expected.clone()));
+        let expected = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(t!("assert.expected").into_owned())
+                .default_value(rule.expected.clone())
+        });
         let id = rule.id.clone();
 
         let mut subs = Vec::new();
@@ -291,7 +295,7 @@ impl Render for AssertionEditor {
                                     .ghost()
                                     .xsmall()
                                     .icon(IconName::Close)
-                                    .tooltip("Remove")
+                                    .tooltip(t!("certs.remove").into_owned())
                                     .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
                             ),
                     )
@@ -316,16 +320,16 @@ impl Render for AssertionEditor {
                             .small()
                             .outline()
                             .icon(IconName::Plus)
-                            .label("Add assertion")
+                            .label(t!("assert.add").into_owned())
                             .on_click(cx.listener(|this, _, window, cx| this.add(window, cx))),
                     )
                     .child(div().text_xs().text_color(muted).child(match summary {
-                        Some((1, 1)) => "The assertion passed on the last response.".into(),
-                        Some((0, 1)) => "The assertion failed on the last response.".into(),
-                        Some((p, t)) if p == t => format!("All {t} assertions passed on the last response."),
-                        Some((p, t)) => format!("{p} of {t} assertions passed on the last response."),
+                        Some((1, 1)) => t!("assert.one_passed").into_owned(),
+                        Some((0, 1)) => t!("assert.one_failed").into_owned(),
+                        Some((p, t)) if p == t => t!("assert.all_passed", n = t).into_owned(),
+                        Some((p, t)) => t!("assert.some_passed", passed = p, n = t).into_owned(),
                         None if self.rows.is_empty() => String::new(),
-                        None => "Send the request to check them.".into(),
+                        None => t!("assert.send").into_owned(),
                     })),
             )
     }
