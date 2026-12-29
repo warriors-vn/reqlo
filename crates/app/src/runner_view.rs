@@ -70,6 +70,9 @@ pub struct RunnerView {
     finished_at: Option<reqlo_core::model::Millis>,
     /// The kept runs, newest first.
     past: Vec<reqlo_store::RunSummary>,
+    /// Each row's change from the run before, and when that one ended.
+    changes: Vec<Option<runner::Change>>,
+    compared_with: Option<reqlo_core::model::Millis>,
 }
 
 impl EventEmitter<RunnerEvent> for RunnerView {}
@@ -92,7 +95,22 @@ impl RunnerView {
             iterations: 0,
             finished_at: None,
             past: Vec::new(),
+            changes: Vec::new(),
+            compared_with: None,
         }
+    }
+
+    /// How the run shown went against the one before it of the same target.
+    pub fn set_comparison(
+        &mut self,
+        changes: Vec<Option<runner::Change>>,
+        at: reqlo_core::model::Millis,
+        cx: &mut Context<Self>,
+    ) {
+        self.changes = changes;
+        self.compared_with = Some(at);
+        self.list.remeasure();
+        cx.notify();
     }
 
     /// Forgets the run shown, as for another workspace.
@@ -103,6 +121,8 @@ impl RunnerView {
         self.running = false;
         self.stopped = None;
         self.finished_at = None;
+        self.changes.clear();
+        self.compared_with = None;
         cx.notify();
     }
 
@@ -156,6 +176,8 @@ impl RunnerView {
         self.stopped = record.stopped;
         self.running = false;
         self.finished_at = Some(record.finished_at);
+        self.changes.clear();
+        self.compared_with = None;
         self.rows = record
             .rows
             .into_iter()
@@ -263,6 +285,8 @@ impl RunnerView {
         self.running = true;
         self.stopped = None;
         self.finished_at = None;
+        self.changes.clear();
+        self.compared_with = None;
         cx.notify();
     }
 
@@ -371,6 +395,22 @@ impl RunnerView {
                             .child(row.badge.0.clone()),
                     )
                     .child(div().flex_1().text_sm().truncate().child(name))
+                    .when_some(self.changes.get(ix).copied().flatten(), |el, change| {
+                        let (text, color) = match change {
+                            runner::Change::Broke => ("newly failing", theme.danger),
+                            runner::Change::Fixed => ("fixed", theme.success),
+                        };
+                        el.child(
+                            div()
+                                .px_1p5()
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(color)
+                                .text_xs()
+                                .text_color(color)
+                                .child(text),
+                        )
+                    })
                     .child(div().text_xs().text_color(muted).child(detail)),
             )
             .when_some(problem, |el, problem| {
@@ -606,6 +646,23 @@ impl Render for RunnerView {
                                     .text_color(if failed > 0 { danger } else { muted })
                                     .child(format!("{failed} failed")),
                             )
+                            .when_some(self.compared_with, |el, at| {
+                                let broke = self.changes.iter().filter(|c| **c == Some(runner::Change::Broke)).count();
+                                let fixed = self.changes.iter().filter(|c| **c == Some(runner::Change::Fixed)).count();
+                                let when = reqlo_core::history::relative_time(at, reqlo_core::model::now_ms());
+                                let mut parts = Vec::new();
+                                if broke > 0 {
+                                    parts.push(format!("{broke} newly failing"));
+                                }
+                                if fixed > 0 {
+                                    parts.push(format!("{fixed} fixed"));
+                                }
+                                let text = match parts.is_empty() {
+                                    true => format!("No change from the run before · {when}"),
+                                    false => format!("{} since the run before · {when}", parts.join(", ")),
+                                };
+                                el.child(div().text_color(if broke > 0 { danger } else { muted }).child(text))
+                            })
                             .child(div().flex_1())
                             .child(div().text_color(muted).child(status)),
                     ),

@@ -239,6 +239,22 @@ impl Store {
         Ok(())
     }
 
+    /// The latest kept run of the same collection or folder that ended
+    /// before `record`.
+    pub fn run_before(&self, record: &Record) -> Result<Option<Record>> {
+        let body: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT body FROM docs WHERE kind = 'run' AND workspace_id = ?1
+                   AND json_extract(body, '$.targetId') = ?2 AND sort > ?3 AND id != ?4
+                 ORDER BY sort LIMIT 1",
+                params![record.workspace_id, record.target_id, -(record.finished_at as f64), record.id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        Ok(body.map(|b| serde_json::from_str(&b)).transpose()?)
+    }
+
     /// The kept runs, newest first, without reading each one whole.
     pub fn runs(&self, workspace_id: &str) -> Result<Vec<RunSummary>> {
         let mut stmt = self.conn.prepare_cached(
@@ -473,6 +489,12 @@ mod tests {
         assert!(store.get::<Record>("r0").unwrap().is_none());
         assert_eq!(store.get::<Record>(&format!("r{last}")).unwrap().unwrap().counts(), (2, 1));
         assert!(store.runs("other").unwrap().is_empty());
+
+        let latest = store.get::<Record>(&format!("r{last}")).unwrap().unwrap();
+        let before = store.run_before(&latest).unwrap().unwrap();
+        assert_eq!(before.id, format!("r{}", last - 1));
+        let other = Record { target_id: "elsewhere".into(), ..latest.clone() };
+        assert!(store.run_before(&other).unwrap().is_none());
     }
 
     fn sample() -> (Workspace, Collection, Folder, ApiRequest) {

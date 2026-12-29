@@ -49,6 +49,39 @@ impl Record {
     }
 }
 
+/// How a request did against the same request, in the same iteration, of
+/// an earlier run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Change {
+    /// Passed then, fails now.
+    Broke,
+    /// Failed then, passes now.
+    Fixed,
+}
+
+/// For each of `after`'s rows, whether it changed from `before`: only rows
+/// both runs finished count, matched by request and iteration.
+pub fn compare(before: &Record, after: &Record) -> Vec<Option<Change>> {
+    let then: std::collections::HashMap<(&str, Option<usize>), bool> = before
+        .rows
+        .iter()
+        .filter(|r| r.result.is_some())
+        .map(|r| ((r.request_id.as_str(), r.iteration), r.passed))
+        .collect();
+    after
+        .rows
+        .iter()
+        .map(|r| {
+            r.result.as_ref()?;
+            match (then.get(&(r.request_id.as_str(), r.iteration))?, r.passed) {
+                (true, false) => Some(Change::Broke),
+                (false, true) => Some(Change::Fixed),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
 /// How many finished runs each workspace keeps.
 pub const RECORD_LIMIT: usize = 20;
 
@@ -517,6 +550,38 @@ mod tests {
             ..Result::default()
         };
         (ok, bad)
+    }
+
+    #[test]
+    fn runs_compare_by_request_and_iteration() {
+        let row = |id: &str, iteration, done: bool, passed| RecordRow {
+            request_id: id.into(),
+            iteration,
+            result: done.then(Result::default),
+            passed,
+            ..RecordRow::default()
+        };
+        let before = Record {
+            rows: vec![
+                row("a", Some(1), true, true),
+                row("a", Some(2), true, false),
+                row("b", None, true, true),
+                row("c", None, false, false),
+            ],
+            ..Record::default()
+        };
+        let after = Record {
+            rows: vec![
+                row("a", Some(2), true, true),
+                row("a", Some(1), true, false),
+                row("b", None, true, true),
+                row("c", None, true, false),
+                row("d", None, true, false),
+                row("b", None, false, false),
+            ],
+            ..Record::default()
+        };
+        assert_eq!(compare(&before, &after), vec![Some(Change::Fixed), Some(Change::Broke), None, None, None, None]);
     }
 
     #[test]

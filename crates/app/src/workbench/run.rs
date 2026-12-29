@@ -48,6 +48,18 @@ impl Workbench {
         self.refresh_runs(cx);
     }
 
+    /// Shows a kept run, against the one before it of the same target.
+    fn show_record(&mut self, record: runner::Record, cx: &mut Context<Self>) {
+        let before = self.store.run_before(&record).ok().flatten();
+        let comparison = before.map(|b| (runner::compare(&b, &record), b.finished_at));
+        self.runner.update(cx, |r, cx| {
+            r.show_record(record, cx);
+            if let Some((changes, at)) = comparison {
+                r.set_comparison(changes, at, cx);
+            }
+        });
+    }
+
     /// Lists the workspace's kept runs in the Runner.
     pub(super) fn refresh_runs(&mut self, cx: &mut Context<Self>) {
         let past = self.store.runs(&self.data.workspace.id).unwrap_or_default();
@@ -62,7 +74,7 @@ impl Workbench {
                 "Folder" => Main::Folder(record.target_id.clone()),
                 _ => Main::Collection(record.target_id.clone()),
             });
-            self.runner.update(cx, |r, cx| r.show_record(record, cx));
+            self.show_record(record, cx);
         }
         self.runner.update(cx, |r, cx| r.set_past(past, cx));
     }
@@ -95,7 +107,7 @@ impl Workbench {
                             "Folder" => Main::Folder(record.target_id.clone()),
                             _ => Main::Collection(record.target_id.clone()),
                         });
-                        self.runner.update(cx, |r, cx| r.show_record(record, cx));
+                        self.show_record(record, cx);
                     }
                     Ok(None) => self.refresh_runs(cx),
                     Err(e) => self.notify_error(format!("Couldn't load the run: {e}"), window, cx),
@@ -230,6 +242,10 @@ impl Workbench {
         if let Some(record) = self.runner.read(cx).record(&self.data.workspace.id, target_id) {
             if let Err(e) = self.store.add_run(&record) {
                 eprintln!("reqlo: couldn't keep the run: {e}");
+            }
+            if let Ok(Some(before)) = self.store.run_before(&record) {
+                let changes = runner::compare(&before, &record);
+                self.runner.update(cx, |r, cx| r.set_comparison(changes, before.finished_at, cx));
             }
             self.refresh_runs(cx);
         }
