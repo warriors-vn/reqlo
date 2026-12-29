@@ -81,6 +81,8 @@ enum Pane {
     Preview,
     /// The body as text: pretty-printed when it is JSON.
     Body,
+    /// A JSON array, or the part of the body the filter picks, as a table.
+    Table,
     /// JSON as it was received, when Body shows it pretty-printed.
     Raw,
     /// What a binary body is, in place of text nobody can read.
@@ -95,6 +97,10 @@ const MAX_LIVE_TEXT: usize = 100 * 1024;
 /// Bodies over this are shown cut, as plain text: pretty-printing,
 /// highlighting and wrapping megabytes in the editor freezes the window.
 const MAX_SHOWN: usize = 1024 * 1024;
+/// The most rows the Table pane draws; Copy CSV takes them all.
+const MAX_TABLE_ROWS: usize = 500;
+const TABLE_COLUMN: f32 = 180.;
+const TABLE_INDEX: f32 = 48.;
 
 pub struct ResponseView {
     response: Option<Response>,
@@ -124,6 +130,12 @@ pub struct ResponseView {
     filter: Entity<InputState>,
     /// Why the filter shows nothing, or how many it matched.
     filter_note: Option<(bool, String)>,
+    /// What Table shows: the JSON body, or what the filter picks.
+    table: Option<reqlo_core::json_table::Table>,
+    /// The column Table sorts by, and whether descending.
+    table_sort: Option<(usize, bool)>,
+    /// Table's rows, in the order shown.
+    table_order: Vec<usize>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -281,6 +293,9 @@ impl ResponseView {
             shown: String::new(),
             filter,
             filter_note: None,
+            table: None,
+            table_sort: None,
+            table_order: Vec::new(),
             _subscriptions: vec![subscription],
         }
     }
@@ -293,6 +308,8 @@ impl ResponseView {
         if path.is_empty() {
             self.filter_note = None;
             show(&self.body, self.shown.clone(), "json", window, cx);
+            let table = reqlo_core::json_table::from_value(json);
+            self.set_table(table);
         } else {
             match reqlo_core::json_filter::apply(json, &path) {
                 Ok(value) => {
@@ -302,11 +319,55 @@ impl ResponseView {
                         });
                     let text = serde_json::to_string_pretty(&value).unwrap_or_default();
                     show(&self.body, text, "json", window, cx);
+                    self.set_table(reqlo_core::json_table::from_value(&value));
                 }
                 Err(e) => self.filter_note = Some((true, e.to_string())),
             }
         }
         cx.notify();
+    }
+
+    /// Shows `table` in Table, staying on the pane that was open when it
+    /// is still offered.
+    fn set_table(&mut self, table: Option<reqlo_core::json_table::Table>) {
+        let open = self.panes().get(self.tab).copied();
+        let same_columns = matches!((&self.table, &table), (Some(a), Some(b)) if a.columns == b.columns);
+        self.table = table;
+        if !same_columns {
+            self.table_sort = None;
+        }
+        self.sort_table();
+        self.tab = open.and_then(|open| self.panes().iter().position(|p| *p == open)).unwrap_or(0);
+    }
+
+    fn sort_table(&mut self) {
+        self.table_order = match (&self.table, self.table_sort) {
+            (Some(t), Some((column, descending))) if column < t.columns.len() => t.order(column, descending),
+            (Some(t), _) => (0..t.rows.len()).collect(),
+            (None, _) => Vec::new(),
+        };
+    }
+
+    /// A click on a column's header: ascending, then descending, then as
+    /// received.
+    fn click_column(&mut self, column: usize, cx: &mut Context<Self>) {
+        self.table_sort = match self.table_sort {
+            Some((c, false)) if c == column => Some((column, true)),
+            Some((c, true)) if c == column => None,
+            _ => Some((column, false)),
+        };
+        self.sort_table();
+        cx.notify();
+    }
+
+    fn copy_csv(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(table) = &self.table else { return };
+        cx.write_to_clipboard(ClipboardItem::new_string(table.to_csv(&self.table_order)));
+        let n = table.rows.len();
+        window.push_notification(
+            Notification::success(format!("Copied {n} row{} as CSV.", if n == 1 { "" } else { "s" })),
+            cx,
+        );
     }
 
     pub fn mockable(mut self) -> Self {
@@ -336,7 +397,9 @@ impl ResponseView {
             Some(Preview::Page { extension: "pdf", .. }) => &[Pane::Preview, Pane::Headers],
             Some(Preview::Page { .. }) => &[Pane::Body, Pane::Preview, Pane::Headers],
             None if self.binary => &[Pane::Summary, Pane::Headers],
+            None if self.pretty && self.table.is_some() => &[Pane::Body, Pane::Table, Pane::Raw, Pane::Headers],
             None if self.pretty => &[Pane::Body, Pane::Raw, Pane::Headers],
+            None if self.table.is_some() => &[Pane::Body, Pane::Table, Pane::Headers],
             None => &[Pane::Body, Pane::Headers],
         }
     }
@@ -373,10 +436,14 @@ impl ResponseView {
             .and_then(|r| serde_json::from_slice(&r.body).ok());
         self.shown = text.clone();
         show(&self.body, text, language, window, cx);
+        self.table = None;
         if self.json.is_some() && !self.filter.read(cx).value().trim().is_empty() {
             self.apply_filter(window, cx);
         } else {
             self.filter_note = None;
+            self.table = self.json.as_ref().and_then(reqlo_core::json_table::from_value);
+            self.table_sort = None;
+            self.sort_table();
         }
         if self.pretty {
             show(&self.raw, raw, "json", window, cx);
@@ -400,6 +467,7 @@ impl ResponseView {
 impl Render for ResponseView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut preview = self.preview.is_some().then(|| self.render_preview(cx));
+        let mut table = self.table.is_some().then(|| self.render_table(cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let placeholder = |text: String| {
@@ -506,30 +574,18 @@ impl Render for ResponseView {
                 .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
                 .into_any_element()
         } else if pane == Pane::Body && self.json.is_some() {
-            let note = self.filter_note.clone().map(|(bad, text)| {
-                div().flex_none().text_xs().text_color(if bad { theme.danger } else { muted }).child(text)
-            });
             v_flex()
                 .size_full()
                 .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
-                .child(
-                    h_flex()
-                        .flex_none()
-                        .gap_2()
-                        .px_3()
-                        .py_1()
-                        .border_t_1()
-                        .border_color(theme.border)
-                        .child(
-                            div().flex_1().child(
-                                Input::new(&self.filter)
-                                    .xsmall()
-                                    .prefix(Icon::new(IconName::Search).xsmall().text_color(muted))
-                                    .cleanable(true),
-                            ),
-                        )
-                        .children(note),
-                )
+                .child(self.render_filter_bar(cx))
+                .into_any_element()
+        } else if pane == Pane::Table
+            && let Some(table) = table.take()
+        {
+            v_flex()
+                .size_full()
+                .child(div().flex_1().min_h_0().child(table))
+                .child(self.render_filter_bar(cx))
                 .into_any_element()
         } else if pane == Pane::Body {
             div().size_full().child(Editor::new(&self.body).readonly(true).h_full()).into_any_element()
@@ -593,6 +649,7 @@ impl Render for ResponseView {
                                     Pane::Body if self.pretty => "Pretty".into(),
                                     Pane::Body if self.panes()[0] != Pane::Body => "Raw".into(),
                                     Pane::Body => "Body".into(),
+                                    Pane::Table => "Table".into(),
                                     Pane::Raw => "Raw".into(),
                                     Pane::Summary => "Summary".into(),
                                     Pane::Headers => format!("Headers {}", r.headers.len()),
@@ -611,6 +668,110 @@ impl Render for ResponseView {
 }
 
 impl ResponseView {
+    fn render_filter_bar(&self, cx: &App) -> AnyElement {
+        let theme = cx.theme();
+        let muted = theme.muted_foreground;
+        let note = self.filter_note.clone().map(|(bad, text)| {
+            div().flex_none().text_xs().text_color(if bad { theme.danger } else { muted }).child(text)
+        });
+        h_flex()
+            .flex_none()
+            .gap_2()
+            .px_3()
+            .py_1()
+            .border_t_1()
+            .border_color(theme.border)
+            .child(
+                div().flex_1().child(
+                    Input::new(&self.filter)
+                        .xsmall()
+                        .prefix(Icon::new(IconName::Search).xsmall().text_color(muted))
+                        .cleanable(true),
+                ),
+            )
+            .children(note)
+            .into_any_element()
+    }
+
+    fn render_table(&self, cx: &mut Context<Self>) -> AnyElement {
+        use reqlo_core::json_table::Cell;
+        let Some(table) = &self.table else { return div().into_any_element() };
+        let theme = cx.theme();
+        let (muted, border, header_bg) = (theme.muted_foreground, theme.border, theme.muted);
+        let width = TABLE_INDEX + TABLE_COLUMN * table.columns.len() as f32;
+        let cell =
+            |w: f32| div().flex_none().w(px(w)).px_2().py_1().overflow_hidden().whitespace_nowrap().text_ellipsis();
+        let header = h_flex()
+            .border_b_1()
+            .border_color(border)
+            .bg(header_bg)
+            .text_xs()
+            .font_weight(FontWeight::MEDIUM)
+            .child(cell(TABLE_INDEX).text_color(muted).child("#"))
+            .children(table.columns.iter().enumerate().map(|(ix, name)| {
+                let arrow = match self.table_sort {
+                    Some((c, false)) if c == ix => " ↑",
+                    Some((c, true)) if c == ix => " ↓",
+                    _ => "",
+                };
+                cell(TABLE_COLUMN)
+                    .id(("table-column", ix))
+                    .cursor_pointer()
+                    .hover(|s| s.text_color(muted))
+                    .child(format!("{name}{arrow}"))
+                    .on_click(cx.listener(move |this, _, _, cx| this.click_column(ix, cx)))
+            }));
+        let rows = self.table_order.iter().take(MAX_TABLE_ROWS).map(|&r| {
+            h_flex()
+                .border_b_1()
+                .border_color(border)
+                .text_xs()
+                .child(cell(TABLE_INDEX).text_color(muted).child((r + 1).to_string()))
+                .children(table.rows[r].iter().map(|c| {
+                    let el = cell(TABLE_COLUMN).child(c.text().to_owned());
+                    match c {
+                        Cell::Missing | Cell::Null | Cell::Nested(_) => el.text_color(muted),
+                        _ => el,
+                    }
+                }))
+        });
+        let total = table.rows.len();
+        let summary = format!(
+            "{total} row{}, {} column{}{}",
+            if total == 1 { "" } else { "s" },
+            table.columns.len(),
+            if table.columns.len() == 1 { "" } else { "s" },
+            if total > MAX_TABLE_ROWS {
+                format!("; showing the first {MAX_TABLE_ROWS}, filter to narrow it down")
+            } else {
+                String::new()
+            }
+        );
+        v_flex()
+            .size_full()
+            .child(
+                h_flex().flex_none().justify_between().px_3().py_1().text_xs().text_color(muted).child(summary).child(
+                    Button::new("copy-csv")
+                        .xsmall()
+                        .ghost()
+                        .icon(IconName::Copy)
+                        .label("Copy CSV")
+                        .on_click(cx.listener(|this, _, window, cx| this.copy_csv(window, cx))),
+                ),
+            )
+            .child(
+                div()
+                    .id("json-table")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_scroll()
+                    .border_t_1()
+                    .border_color(border)
+                    .child(v_flex().flex_none().w(px(width)).child(header).children(rows)),
+            )
+            .into_any_element()
+    }
+
     fn render_preview(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         match self.preview.clone() {

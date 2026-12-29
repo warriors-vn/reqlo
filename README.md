@@ -24,6 +24,7 @@ Features
 * **Import from cURL, Postman, Insomnia, OpenAPI, HAR or a Reqlo export**: anything that can't translate 1:1 is reported as a warning instead of dropped in silence.
 * **Export back out**: a collection exports as a Reqlo file, a Postman v2.1 collection, an OpenAPI 3.1 document, or a Git-friendly folder of plain files; history exports as HAR. Whatever the target format can't hold is listed.
 * **Filter JSON responses**: type a path such as `$.data.items[*].id` or `$..name` under a JSON body to see only that part; the filter stays for the next send.
+* **JSON as a table**: a JSON array of objects, or the part a filter picks, opens in a Table tab; click a column to sort it, and copy the rows as CSV.
 * **Timing details**: click the duration to see where it went: DNS lookup, TCP connect, TLS handshake, waiting for the first byte, and the download, or that the send reused an open connection.
 * **Request chaining**: extract a value from one response by JSON path and feed it into later requests.
 * **Collection Runner**: run every request in a collection or folder in order and see pass/fail, timing and checks for each step. Give it a CSV or JSON data file to run once per row, the row's columns filling in `{{variables}}`. Or just set Iterations to run it several times over; `{{$iteration}}` says which pass it is. The last 20 runs are kept under **Past runs**, each marking the requests that newly fail or got fixed since the run before, and any of them saves as a JSON report or as JUnit XML for CI. `reqlo run` does the same from a terminal (see below).
