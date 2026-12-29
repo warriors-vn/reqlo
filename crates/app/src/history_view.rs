@@ -3,6 +3,7 @@
 
 pub(crate) mod compare;
 
+use rust_i18n::t;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -98,7 +99,7 @@ pub(crate) fn local_time(at: Millis) -> String {
 
 impl HistoryView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search history"));
+        let query = cx.new(|cx| InputState::new(window, cx).placeholder(t!("history.search").into_owned()));
         let response = cx.new(|cx| ResponseView::new(window, cx));
         let subs = vec![cx.subscribe_in(&query, window, |this, _, e: &InputEvent, window, cx| {
             if let InputEvent::Change = e {
@@ -219,7 +220,11 @@ impl HistoryView {
         let selected =
             if self.comparing { pick.is_some() } else { self.selected.as_deref() == Some(entry.id.as_str()) };
         let id = entry.id.clone();
-        let name = if entry.request_name.trim().is_empty() { "Untitled request" } else { entry.request_name.as_str() };
+        let name = if entry.request_name.trim().is_empty() {
+            t!("sidebar.untitled")
+        } else {
+            entry.request_name.as_str().into()
+        };
         let url = entry.resolved_url.as_deref().unwrap_or(&entry.url).to_owned();
         let status = match entry.status {
             Some(s) => div().text_color(status_color(s, cx)).child(s.to_string()),
@@ -268,7 +273,7 @@ impl HistoryView {
                 v_flex()
                     .flex_1()
                     .min_w_0()
-                    .child(div().text_sm().truncate().child(name.to_owned()))
+                    .child(div().text_sm().truncate().child(name.into_owned()))
                     .child(div().text_xs().text_color(muted).truncate().child(url)),
             )
             .child(
@@ -342,9 +347,9 @@ impl HistoryView {
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let empty = if self.entries.is_empty() {
-            Some("No history yet. Every request you send is recorded here.")
+            Some(t!("history.empty").into_owned())
         } else if shown == 0 {
-            Some("Nothing matches this search.")
+            Some(t!("history.no_match").into_owned())
         } else {
             None
         };
@@ -381,11 +386,11 @@ impl HistoryView {
                                         .xsmall()
                                         .map(|b| if self.comparing { b.primary() } else { b.ghost() })
                                         .label(if self.comparing {
-                                            format!("Done ({}/2)", self.picked.len())
+                                            t!("history.done", n = self.picked.len()).into_owned()
                                         } else {
-                                            "Compare".into()
+                                            t!("common.compare").into_owned()
                                         })
-                                        .tooltip("Pick two executions to see what changed")
+                                        .tooltip(t!("history.compare_hint").into_owned())
                                         .on_click(cx.listener(|this, _, _, cx| this.toggle_compare(cx))),
                                 )
                             })
@@ -394,17 +399,19 @@ impl HistoryView {
                                     Button::new("history-export-har")
                                         .xsmall()
                                         .ghost()
-                                        .label("Export HAR")
-                                        .tooltip(
-                                            "Save this history as a HAR file, for browser devtools and HAR viewers",
-                                        )
+                                        .label(t!("history.export_har").into_owned())
+                                        .tooltip(t!("history.export_har_hint").into_owned())
                                         .on_click(cx.listener(|_, _, _, cx| cx.emit(HistoryEvent::ExportHar))),
                                 )
                                 .child(
                                     Button::new("history-clear")
                                         .xsmall()
                                         .map(|b| if confirming { b.danger() } else { b.ghost() })
-                                        .label(if confirming { "Click again to clear" } else { "Clear" })
+                                        .label(if confirming {
+                                            t!("history.clear_again").into_owned()
+                                        } else {
+                                            t!("history.clear").into_owned()
+                                        })
                                         .on_click(cx.listener(|this, _, _, cx| {
                                             if this.confirm_clear {
                                                 this.confirm_clear = false;
@@ -448,7 +455,7 @@ impl HistoryView {
                 .justify_center()
                 .text_sm()
                 .text_color(muted)
-                .child(format!("Pick two executions to compare ({}/2).", self.picked.len()))
+                .child(t!("history.pick_two", n = self.picked.len()).into_owned())
                 .into_any_element();
         }
         let Some(entry) = self.selected.as_ref().and_then(|id| self.entries.iter().find(|e| &e.id == id)) else {
@@ -459,18 +466,22 @@ impl HistoryView {
                 .justify_center()
                 .text_sm()
                 .text_color(muted)
-                .child("Pick an execution to see what was sent and received.")
+                .child(t!("history.pick").into_owned())
                 .into_any_element();
         };
         let id = entry.id.clone();
-        let name = if entry.request_name.trim().is_empty() { "Untitled request" } else { entry.request_name.as_str() };
+        let name = if entry.request_name.trim().is_empty() {
+            t!("sidebar.untitled")
+        } else {
+            entry.request_name.as_str().into()
+        };
         let url = entry.resolved_url.as_deref().unwrap_or(&entry.url).to_owned();
         let mut meta = vec![local_time(entry.executed_at)];
         if let Some(env) = &entry.environment_name {
-            meta.push(format!("Environment: {env}"));
+            meta.push(t!("history.environment", env = env).into_owned());
         }
         meta.push(format_bytes(entry.size_bytes as usize));
-        let action = |id: &str, label: &'static str, icon: IconName| {
+        let action = |id: &str, label: String, icon: IconName| {
             Button::new(SharedString::from(format!("history-{label}-{id}"))).small().icon(icon).label(label)
         };
         v_flex()
@@ -490,13 +501,13 @@ impl HistoryView {
                                     .min_w_0()
                                     .truncate()
                                     .font_weight(FontWeight::SEMIBOLD)
-                                    .child(name.to_owned()),
+                                    .child(name.into_owned()),
                             )
-                            .child(action(&id, "Open", IconName::ExternalLink).on_click({
+                            .child(action(&id, t!("history.open").into_owned(), IconName::ExternalLink).on_click({
                                 let id = id.clone();
                                 cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::Open(id.clone())))
                             }))
-                            .child(action(&id, "Restore as new", IconName::Copy).ghost().on_click({
+                            .child(action(&id, t!("history.restore").into_owned(), IconName::Copy).ghost().on_click({
                                 let id = id.clone();
                                 cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::Restore(id.clone())))
                             }))
@@ -505,7 +516,11 @@ impl HistoryView {
                                     .small()
                                     .ghost()
                                     .icon(if entry.pinned { IconName::StarFill } else { IconName::Star })
-                                    .tooltip(if entry.pinned { "Unpin" } else { "Pin: kept past the history limit" })
+                                    .tooltip(if entry.pinned {
+                                        t!("history.unpin").into_owned()
+                                    } else {
+                                        t!("history.pin").into_owned()
+                                    })
                                     .on_click({
                                         let id = id.clone();
                                         cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::TogglePin(id.clone())))
@@ -516,7 +531,7 @@ impl HistoryView {
                                     .small()
                                     .ghost()
                                     .icon(IconName::Delete)
-                                    .tooltip("Delete this entry")
+                                    .tooltip(t!("history.delete").into_owned())
                                     .on_click(
                                         cx.listener(move |_, _, _, cx| cx.emit(HistoryEvent::Delete(id.clone()))),
                                     ),

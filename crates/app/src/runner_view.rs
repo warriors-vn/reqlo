@@ -1,6 +1,9 @@
 //! The collection runner: every request under a collection or folder, sent
 //! one after another, each with what its checks made of the response.
 
+use rust_i18n::t;
+
+use crate::i18n::plural;
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
     button::{Button, ButtonVariants as _},
@@ -221,7 +224,8 @@ impl RunnerView {
             let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
             let read = cx
                 .background_spawn(async move {
-                    let text = std::fs::read_to_string(&path).map_err(|e| format!("Couldn't read {name}: {e}"))?;
+                    let text = std::fs::read_to_string(&path)
+                        .map_err(|e| t!("notice.read_failed", path = name, error = e).into_owned())?;
                     runner::parse_data(&name, &text).map(|rows| (name, rows))
                 })
                 .await;
@@ -345,7 +349,7 @@ impl RunnerView {
             RowState::Done { passed: true, .. } => (Icon::new(IconName::CircleCheck), theme.success),
             RowState::Done { passed: false, .. } => (Icon::new(IconName::CircleX), theme.danger),
         };
-        let name = if row.name.trim().is_empty() { "Untitled request".to_string() } else { row.name.clone() };
+        let name = if row.name.trim().is_empty() { t!("sidebar.untitled").into_owned() } else { row.name.clone() };
         let note = match &row.state {
             RowState::Done { result, .. } if result.problem().is_none() => result.note.clone(),
             _ => None,
@@ -363,7 +367,7 @@ impl RunnerView {
                 }
                 (parts.join(" · "), result.problem())
             }
-            RowState::Running => ("Sending…".to_string(), None),
+            RowState::Running => (t!("response.sending").into_owned(), None),
             RowState::Pending => (String::new(), None),
         };
         let id = row.id.clone();
@@ -431,12 +435,12 @@ impl RunnerView {
             Some((name, rows)) => {
                 format!("{name} · {} iteration{}", rows.len(), if rows.len() == 1 { "" } else { "s" })
             }
-            None => "Choose a CSV or JSON file…".to_string(),
+            None => t!("runner.choose_data").into_owned(),
         };
         h_flex()
             .gap_2()
             .text_sm()
-            .child("Data")
+            .child(t!("runner.data").into_owned())
             .child(
                 Button::new("run-data")
                     .small()
@@ -451,7 +455,7 @@ impl RunnerView {
                         .small()
                         .ghost()
                         .icon(IconName::Close)
-                        .tooltip("Run without the data file")
+                        .tooltip(t!("runner.no_data").into_owned())
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.data = None;
                             cx.notify();
@@ -484,35 +488,24 @@ impl Render for RunnerView {
         let failed = done.len() - passed;
         let total = self.rows.len();
         let mut count = if let Some(each) = total.checked_div(self.iterations) {
-            format!(
-                "{each} request{} × {} iteration{}",
-                if each == 1 { "" } else { "s" },
-                self.iterations,
-                if self.iterations == 1 { "" } else { "s" }
-            )
+            format!("{} × {}", plural("sidebar.found", each), plural("runner.iteration_count", self.iterations))
         } else {
-            match total {
-                1 => "1 request".to_string(),
-                n => format!("{n} requests"),
-            }
+            plural("sidebar.found", total)
         };
         if self.skipped > 0 {
-            count.push_str(&format!(
-                " · {} WebSocket request{} skipped",
-                self.skipped,
-                if self.skipped == 1 { "" } else { "s" }
-            ));
+            count.push_str(" · ");
+            count.push_str(&plural("runner.skipped", self.skipped));
         }
         let status = if self.running {
-            format!("Running {} of {total}…", (done.len() + 1).min(total))
+            t!("runner.running", n = (done.len() + 1).min(total), total = total).into_owned()
         } else if let Some(why) = &self.stopped {
             why.clone()
         } else if total == 0 {
             String::new()
         } else if let Some(at) = self.finished_at {
-            format!("Finished {}.", crate::history_view::local_time(at))
+            t!("runner.finished_at", at = crate::history_view::local_time(at)).into_owned()
         } else {
-            "Finished.".to_string()
+            t!("runner.finished").into_owned()
         };
         let rows = list(
             self.list.clone(),
@@ -537,7 +530,16 @@ impl Render for RunnerView {
                             .child(
                                 v_flex()
                                     .flex_1()
-                                    .child(div().text_xs().text_color(muted).child(format!("Run {}", self.kind)))
+                                    .child(
+                                        div().text_xs().text_color(muted).child(
+                                            if self.kind == "Folder" {
+                                                t!("runner.run_folder")
+                                            } else {
+                                                t!("runner.run_collection")
+                                            }
+                                            .into_owned(),
+                                        ),
+                                    )
                                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.label.clone()))
                                     .child(div().text_sm().text_color(muted).child(count)),
                             )
@@ -549,7 +551,7 @@ impl Render for RunnerView {
                                         .small()
                                         .ghost()
                                         .icon(IconName::Inbox)
-                                        .label("Past runs")
+                                        .label(t!("runner.past").into_owned())
                                         .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                                             let now = reqlo_core::model::now_ms();
                                             for run in &past {
@@ -580,7 +582,7 @@ impl Render for RunnerView {
                                         .small()
                                         .outline()
                                         .icon(IconName::ArrowDown)
-                                        .label("Export")
+                                        .label(t!("common.export").into_owned())
                                         .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
                                             let item = |label: &'static str, format: Report| {
                                                 let view = view.clone();
@@ -598,14 +600,14 @@ impl Render for RunnerView {
                                 Button::new("run-stop")
                                     .small()
                                     .icon(IconName::Square)
-                                    .label("Stop")
+                                    .label(t!("runner.stop").into_owned())
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RunnerEvent::Stop)))
                             } else {
                                 Button::new("run-again")
                                     .small()
                                     .primary()
                                     .icon(IconName::Play)
-                                    .label("Run again")
+                                    .label(t!("runner.again").into_owned())
                                     .on_click(cx.listener(|_, _, _, cx| cx.emit(RunnerEvent::Run)))
                             }),
                     )
@@ -616,19 +618,19 @@ impl Render for RunnerView {
                             .child(
                                 h_flex()
                                     .gap_2()
-                                    .child("Delay")
+                                    .child(t!("runner.delay").into_owned())
                                     .child(div().w(px(80.)).child(Input::new(&self.delay).small().id("run-delay")))
-                                    .child(div().text_color(muted).child("ms between requests")),
+                                    .child(div().text_color(muted).child(t!("runner.between").into_owned())),
                             )
                             .when(self.data.is_none(), |el| {
-                                el.child(h_flex().gap_2().child("Iterations").child(
+                                el.child(h_flex().gap_2().child(t!("runner.iterations").into_owned()).child(
                                     div().w(px(64.)).child(Input::new(&self.repeat).small().id("run-iterations")),
                                 ))
                             })
                             .child(
                                 Checkbox::new("run-stop-on-failure")
                                     .checked(self.stop_on_failure)
-                                    .label("Stop at the first failure")
+                                    .label(t!("runner.stop_on_failure").into_owned())
                                     .on_click(cx.listener(|this, checked: &bool, _, cx| {
                                         this.stop_on_failure = *checked;
                                         cx.notify();
@@ -640,11 +642,11 @@ impl Render for RunnerView {
                         h_flex()
                             .gap_3()
                             .text_sm()
-                            .child(div().text_color(success).child(format!("{passed} passed")))
+                            .child(div().text_color(success).child(t!("runner.passed", n = passed).into_owned()))
                             .child(
                                 div()
                                     .text_color(if failed > 0 { danger } else { muted })
-                                    .child(format!("{failed} failed")),
+                                    .child(t!("runner.failed", n = failed).into_owned()),
                             )
                             .when_some(self.compared_with, |el, at| {
                                 let broke = self.changes.iter().filter(|c| **c == Some(runner::Change::Broke)).count();
@@ -652,14 +654,14 @@ impl Render for RunnerView {
                                 let when = reqlo_core::history::relative_time(at, reqlo_core::model::now_ms());
                                 let mut parts = Vec::new();
                                 if broke > 0 {
-                                    parts.push(format!("{broke} newly failing"));
+                                    parts.push(t!("runner.broke", n = broke).into_owned());
                                 }
                                 if fixed > 0 {
-                                    parts.push(format!("{fixed} fixed"));
+                                    parts.push(t!("runner.fixed", n = fixed).into_owned());
                                 }
                                 let text = match parts.is_empty() {
-                                    true => format!("No change from the run before · {when}"),
-                                    false => format!("{} since the run before · {when}", parts.join(", ")),
+                                    true => t!("runner.no_change", when = when).into_owned(),
+                                    false => t!("runner.changed", parts = parts.join(", "), when = when).into_owned(),
                                 };
                                 el.child(div().text_color(if broke > 0 { danger } else { muted }).child(text))
                             })
@@ -669,11 +671,10 @@ impl Render for RunnerView {
             )
             .child(v_flex().flex_1().min_h_0().child(rows).when(total == 0, |el| {
                 el.child(
-                    div()
-                        .p_4()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(format!("This {} has no requests to run.", self.kind.to_lowercase())),
+                    div().p_4().text_sm().text_color(muted).child(
+                        if self.kind == "Folder" { t!("runner.empty_folder") } else { t!("runner.empty_collection") }
+                            .into_owned(),
+                    ),
                 )
             }))
     }

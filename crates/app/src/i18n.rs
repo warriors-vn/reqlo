@@ -6,8 +6,6 @@
 //! To add a language: copy `locales/en.yml` to `locales/<code>.yml`,
 //! translate the values, and add the code and its own name to `LANGUAGES`.
 
-use std::borrow::Cow;
-
 use reqlo_store::Store;
 
 /// The languages there is a file for, by code, each named in itself.
@@ -50,10 +48,10 @@ fn resolve(picked: Option<&str>, system: impl IntoIterator<Item = String>) -> St
 
 /// `key.one` for 1 and `key.other` for any other `n`, with `%{n}` filled in:
 /// for "1 request" against "3 requests".
-pub fn plural(key: &str, n: usize) -> Cow<'static, str> {
+pub fn plural(key: &str, n: usize) -> String {
     let form = if n == 1 { "one" } else { "other" };
     let text = crate::_rust_i18n_translate(&rust_i18n::locale(), &format!("{key}.{form}")).into_owned();
-    text.replace("%{n}", &n.to_string()).into()
+    text.replace("%{n}", &n.to_string())
 }
 
 #[cfg(test)]
