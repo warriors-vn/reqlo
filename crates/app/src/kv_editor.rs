@@ -62,7 +62,7 @@ impl KvEditor {
             rows: Vec::new(),
             key_placeholder: SharedString::from(key_placeholder.to_owned()),
             value_placeholder: SharedString::from(value_placeholder.to_owned()),
-            columns: ("Key".into(), "Value".into()),
+            columns: (t!("words.key").into_owned().into(), t!("words.value").into_owned().into()),
             toggles: true,
             bulk: false,
             text: None,
@@ -74,7 +74,7 @@ impl KvEditor {
     }
 
     /// The column headings, "Key" and "Value" unless set.
-    pub fn columns(mut self, key: &'static str, value: &'static str) -> Self {
+    pub fn columns(mut self, key: impl Into<SharedString>, value: impl Into<SharedString>) -> Self {
         self.columns = (key.into(), value.into());
         self
     }

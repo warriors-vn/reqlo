@@ -307,12 +307,17 @@ impl RequestEditor {
             cx.new(|cx| SelectState::new(SearchableVec::new(Vec::<SharedString>::new()), None, window, cx));
         let ws_drafts = cx.new(|cx| {
             KvEditor::new("ws-drafts", &[], "Subscribe", "{\"type\":\"subscribe\"}", window, cx)
-                .columns("Name", "Message")
+                .columns(t!("words.name").into_owned(), t!("words.message").into_owned())
                 .without_toggles()
         });
-        let params = cx.new(|cx| KvEditor::new("params", &[], "Parameter", "Value", window, cx).bulk_editable());
-        let headers = cx.new(|cx| KvEditor::new("headers", &[], "Header", "Value", window, cx).bulk_editable());
-        let url_encoded = cx.new(|cx| KvEditor::new("urlencoded", &[], "Field", "Value", window, cx));
+        let params = cx.new(|cx| {
+            KvEditor::new("params", &[], &t!("words.parameter"), &t!("words.value"), window, cx).bulk_editable()
+        });
+        let headers = cx.new(|cx| {
+            KvEditor::new("headers", &[], &t!("words.header"), &t!("words.value"), window, cx).bulk_editable()
+        });
+        let url_encoded =
+            cx.new(|cx| KvEditor::new("urlencoded", &[], &t!("form.field"), &t!("words.value"), window, cx));
         let form_data = cx.new(|cx| FormEditor::new(window, cx));
         let body_text = code_editor(window, cx);
         let gql_schema = SharedSchema::default();
@@ -323,7 +328,8 @@ impl RequestEditor {
             cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.operation_name").into_owned()));
         let auth = cx.new(|cx| AuthEditor::new(true, window, cx));
         let extracts = cx.new(|cx| {
-            KvEditor::new("extracts", &[], "data.token", "TOKEN", window, cx).columns("JSON path", "Variable")
+            KvEditor::new("extracts", &[], "data.token", "TOKEN", window, cx)
+                .columns(t!("words.json_path").into_owned(), t!("words.variable").into_owned())
         });
         let assertions = cx.new(|_| AssertionEditor::new());
         let pre_script = script_editor(

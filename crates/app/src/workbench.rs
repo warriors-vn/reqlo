@@ -213,8 +213,10 @@ impl Workbench {
         let env_select = cx.new(|cx| SelectState::new(SearchableVec::new(vec![no_environment()]), None, window, cx));
         let title = cx.new(|cx| InputState::new(window, cx).placeholder(t!("settings.name").into_owned()));
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sidebar.search").into_owned()));
-        let variables = cx.new(|cx| KvEditor::new("variables", &[], "Variable", "Value", window, cx));
-        let default_headers = cx.new(|cx| KvEditor::new("default-headers", &[], "Header", "Value", window, cx));
+        let variables =
+            cx.new(|cx| KvEditor::new("variables", &[], &t!("words.variable"), &t!("words.value"), window, cx));
+        let default_headers =
+            cx.new(|cx| KvEditor::new("default-headers", &[], &t!("words.header"), &t!("words.value"), window, cx));
         let default_auth = cx.new(|cx| AuthEditor::new(false, window, cx));
         let docs = cx.new(|cx| DocsView::new(window, cx));
 
@@ -1974,7 +1976,7 @@ impl Workbench {
         let mut export = match self.store.export_workspace(&self.data.workspace.id) {
             Ok(Some(e)) => e,
             Ok(None) => return,
-            Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
+            Err(e) => return self.notify_error(t!("words.export_failed", error = e).into_owned(), window, cx),
         };
         let mut redactor = redact::Redactor::default();
         redactor.workspace_export(&mut export);
@@ -2073,7 +2075,7 @@ impl Workbench {
     ) {
         let contents = match contents {
             Ok(c) => c,
-            Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
+            Err(e) => return self.notify_error(t!("words.export_failed", error = e).into_owned(), window, cx),
         };
         let dir = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_default();
         let target = crate::files::save_path(&dir, &name, cx);
@@ -2088,7 +2090,9 @@ impl Workbench {
                     };
                     window.push_notification(Notification::success(message), cx)
                 }
-                Err(e) => window.push_notification(Notification::error(format!("Export failed: {e}")), cx),
+                Err(e) => {
+                    window.push_notification(Notification::error(t!("words.export_failed", error = e).into_owned()), cx)
+                }
             });
         })
         .detach();
@@ -2122,7 +2126,9 @@ impl Workbench {
                     }
                     window.push_notification(Notification::success(message), cx)
                 }
-                Err(e) => window.push_notification(Notification::error(format!("Export failed: {e}")), cx),
+                Err(e) => {
+                    window.push_notification(Notification::error(t!("words.export_failed", error = e).into_owned()), cx)
+                }
             });
         })
         .detach();

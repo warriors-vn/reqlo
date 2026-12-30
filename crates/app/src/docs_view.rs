@@ -10,6 +10,7 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
+use rust_i18n::t;
 
 use crate::assets::Ph;
 
@@ -28,9 +29,6 @@ pub struct DocsView {
 
 impl EventEmitter<DocsEvent> for DocsView {}
 
-const PLACEHOLDER: &str = "# What this does\n\nWrite notes in Markdown: what it is for, the values it needs, \
-                           what comes back.";
-
 impl DocsView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| {
@@ -38,7 +36,7 @@ impl DocsView {
                 .language("markdown")
                 .line_number(false)
                 .soft_wrap(true)
-                .placeholder(PLACEHOLDER)
+                .placeholder(t!("words.docs_placeholder").into_owned())
         });
         let subscription = cx.subscribe_in(&editor, window, |this, _, event: &InputEvent, _, cx| {
             if let InputEvent::Change = event
@@ -92,7 +90,7 @@ impl Render for DocsView {
             .ghost()
             .disabled(empty)
             .icon(if editing { Icon::new(IconName::Eye) } else { Icon::new(Ph::Pencil) })
-            .label(if editing { "Preview" } else { "Edit" })
+            .label(if editing { t!("words.preview") } else { t!("words.edit") }.into_owned())
             .on_click(cx.listener(move |this, _, window, cx| this.set_editing(!editing, window, cx)));
         let body: AnyElement = if editing {
             div()
@@ -124,9 +122,9 @@ impl Render for DocsView {
                 h_flex()
                     .gap_2()
                     .child(div().flex_1().text_xs().text_color(muted).child(if editing {
-                        "Markdown: headings, lists, links, `code` and tables."
+                        t!("words.docs_hint").into_owned()
                     } else {
-                        "Double-click to edit."
+                        t!("words.docs_dblclick").into_owned()
                     }))
                     .child(toggle),
             )

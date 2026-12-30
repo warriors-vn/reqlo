@@ -51,11 +51,11 @@ impl Workbench {
         let export = match self.store.export_workspace(&self.data.workspace.id) {
             Ok(Some(e)) => e,
             Ok(None) => return,
-            Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
+            Err(e) => return self.notify_error(t!("words.export_failed", error = e).into_owned(), window, cx),
         };
         let json = match serde_json::to_string_pretty(&export) {
             Ok(j) => j,
-            Err(e) => return self.notify_error(format!("Export failed: {e}"), window, cx),
+            Err(e) => return self.notify_error(t!("words.export_failed", error = e).into_owned(), window, cx),
         };
         let name = format!("{}.reqlo.json", slug(&self.data.workspace.name));
         let sealing = cx.background_spawn(async move { sealed::seal(&json, &password) });

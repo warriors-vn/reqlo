@@ -90,26 +90,35 @@ fn kinds(allow_inherit: bool) -> Vec<AuthType> {
 
 const LOCATIONS: [ApiKeyLocation; 2] = [ApiKeyLocation::Header, ApiKeyLocation::Query];
 
+/// What the type picker shows for `kind`: the two plain words translated,
+/// the names of schemes as they are.
+fn kind_label(kind: AuthType) -> SharedString {
+    match kind {
+        AuthType::Inherit => t!("words.auth_inherit").into_owned().into(),
+        AuthType::None => t!("words.auth_none").into_owned().into(),
+        k => k.label().into(),
+    }
+}
+
+/// The names of [`LOCATIONS`], in order.
+fn location_labels() -> Vec<SharedString> {
+    vec![t!("words.header").into_owned().into(), t!("words.query_param").into_owned().into()]
+}
+
 impl AuthEditor {
     pub fn new(allow_inherit: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let labels: Vec<SharedString> = kinds(allow_inherit).iter().map(|k| k.label().into()).collect();
+        let labels: Vec<SharedString> = kinds(allow_inherit).into_iter().map(kind_label).collect();
         let kind = cx.new(|cx| SelectState::new(SearchableVec::new(labels), Some(IndexPath::new(0)), window, cx));
-        let add_to = cx.new(|cx| {
-            SelectState::new(
-                SearchableVec::new(vec![SharedString::from("Header"), SharedString::from("Query param")]),
-                Some(IndexPath::new(0)),
-                window,
-                cx,
-            )
-        });
+        let add_to =
+            cx.new(|cx| SelectState::new(SearchableVec::new(location_labels()), Some(IndexPath::new(0)), window, cx));
         let input = |placeholder: String, masked: bool, window: &mut Window, cx: &mut Context<Self>| {
             cx.new(|cx| InputState::new(window, cx).placeholder(placeholder).masked(masked))
         };
         let username = input(t!("auth.username").into_owned(), false, window, cx);
         let password = input(t!("auth.password").into_owned(), true, window, cx);
-        let token = input("Token, e.g. {{token}}".into(), true, window, cx);
-        let key = input("Name, e.g. X-API-Key".into(), false, window, cx);
-        let value = input("Value".into(), true, window, cx);
+        let token = input(t!("words.token_hint").into_owned(), true, window, cx);
+        let key = input(t!("words.key_name_hint").into_owned(), false, window, cx);
+        let value = input(t!("words.value").into_owned(), true, window, cx);
         let grant = cx.new(|cx| {
             let labels: Vec<SharedString> = GRANTS.iter().map(|(_, l)| SharedString::from(*l)).collect();
             SelectState::new(SearchableVec::new(labels), Some(IndexPath::new(0)), window, cx)
@@ -129,7 +138,7 @@ impl AuthEditor {
         };
         let jwt_algorithm =
             choice(JwtAlgorithm::ALL.iter().map(|a| SharedString::from(a.as_str())).collect(), window, cx);
-        let jwt_add_to = choice(vec![SharedString::from("Header"), SharedString::from("Query param")], window, cx);
+        let jwt_add_to = choice(location_labels(), window, cx);
         let jwt_secret = input("{{jwtSecret}}".into(), true, window, cx);
         let area = |placeholder: &str, rows: usize, window: &mut Window, cx: &mut Context<Self>| {
             let placeholder = placeholder.to_owned();
@@ -145,7 +154,7 @@ impl AuthEditor {
         let mut subs = vec![
             cx.subscribe_in(&kind, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
                 let SelectEvent::Confirm(Some(label)) = event else { return };
-                if let Some(k) = kinds(this.allow_inherit).into_iter().find(|k| k.label() == label.as_ref()) {
+                if let Some(k) = kinds(this.allow_inherit).into_iter().find(|k| kind_label(*k) == *label) {
                     this.auth.kind = k;
                     cx.emit(AuthEvent::Changed);
                     cx.notify();
@@ -154,7 +163,7 @@ impl AuthEditor {
             cx.subscribe_in(&add_to, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
                 let SelectEvent::Confirm(Some(label)) = event else { return };
                 this.auth.add_to =
-                    Some(if label.as_ref() == "Header" { ApiKeyLocation::Header } else { ApiKeyLocation::Query });
+                    Some(if *label == location_labels()[0] { ApiKeyLocation::Header } else { ApiKeyLocation::Query });
                 cx.emit(AuthEvent::Changed);
             }),
             cx.subscribe_in(&grant, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
@@ -185,7 +194,7 @@ impl AuthEditor {
             ),
             cx.subscribe_in(&jwt_add_to, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
                 let SelectEvent::Confirm(Some(label)) = event else { return };
-                let to = if label.as_ref() == "Header" { ApiKeyLocation::Header } else { ApiKeyLocation::Query };
+                let to = if *label == location_labels()[0] { ApiKeyLocation::Header } else { ApiKeyLocation::Query };
                 this.edit_jwt(cx, |j| j.add_to = to);
             }),
         ];
@@ -275,7 +284,9 @@ impl AuthEditor {
     ) {
         self.auth = auth.clone();
         self.inherited_from = inherited_from;
-        let ix = kinds(self.allow_inherit).iter().position(|k| *k == auth.kind);
+        // Where inheriting isn't offered, a stored Inherit sends nothing.
+        let shown = if !self.allow_inherit && auth.kind == AuthType::Inherit { AuthType::None } else { auth.kind };
+        let ix = kinds(self.allow_inherit).iter().position(|k| *k == shown);
         self.kind.update(cx, |s, cx| s.set_selected_index(ix.map(IndexPath::new), window, cx));
         let loc = LOCATIONS.iter().position(|l| Some(*l) == auth.add_to).unwrap_or(0);
         self.add_to.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(loc)), window, cx));
@@ -465,8 +476,8 @@ impl Render for AuthEditor {
                     .into_any_element(),
                 AuthType::ApiKey => v_flex()
                     .gap_2()
-                    .child(self.field("Key", &self.key, false, cx))
-                    .child(self.field("Value", &self.value, true, cx))
+                    .child(self.field(t!("words.key").into_owned(), &self.key, false, cx))
+                    .child(self.field(t!("words.value").into_owned(), &self.value, true, cx))
                     .child(
                         h_flex()
                             .gap_2()

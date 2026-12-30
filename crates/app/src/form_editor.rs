@@ -86,7 +86,9 @@ impl FormEditor {
         let key = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t!("form.field").into_owned()).default_value(row.key.clone())
         });
-        let value = cx.new(|cx| InputState::new(window, cx).placeholder("Value").default_value(row.value.clone()));
+        let value = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t!("words.value").into_owned()).default_value(row.value.clone())
+        });
         for input in [&key, &value] {
             self._subscriptions.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, window, cx| {
                 if let InputEvent::Change = event {
@@ -336,9 +338,9 @@ impl Render for FormEditor {
                     .text_xs()
                     .text_color(muted)
                     .child(div().w(px(22.)))
-                    .child(div().flex_1().child("Key"))
-                    .child(div().w(px(56.)).child("Type"))
-                    .child(div().flex_1().child("Value"))
+                    .child(div().flex_1().child(t!("words.key").into_owned()))
+                    .child(div().w(px(56.)).child(t!("auth.type").into_owned()))
+                    .child(div().flex_1().child(t!("words.value").into_owned()))
                     .child(div().w(px(28.))),
             )
             .children(rows)
