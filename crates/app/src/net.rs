@@ -267,6 +267,34 @@ impl Net {
         (InFlight { abort: task.abort_handle(), live: Some(live) }, rx)
     }
 
+    /// Fetches `url` as text, apart from the workspace: no cookies, proxy or
+    /// certificates of its own. Gives `None` on any failure or a non-2xx.
+    pub fn fetch_text(&self, url: String, accept: &'static str) -> oneshot::Receiver<Option<String>> {
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let text = async {
+                let client = HttpClient::new(&user_agent()).ok()?;
+                let request = OutgoingRequest {
+                    url,
+                    method: "GET".into(),
+                    headers: vec![("Accept".into(), accept.into())],
+                    body: None,
+                    follow_redirects: true,
+                    verify_tls: true,
+                    digest: None,
+                    http_version: reqlo_http::HttpVersion::Auto,
+                };
+                let mut status = 0;
+                let mut body = Vec::new();
+                let send = client.send(request, |h| status = h.status, |chunk| body.extend_from_slice(&chunk));
+                tokio::time::timeout(Duration::from_secs(15), send).await.ok()?.ok()?;
+                (200..300).contains(&status).then(|| String::from_utf8_lossy(&body).into_owned())
+            };
+            let _ = tx.send(text.await);
+        });
+        rx
+    }
+
     /// Sends one request `total` times, `concurrency` at once, reporting
     /// each send as it finishes. Dropping the run stops it.
     pub fn load(

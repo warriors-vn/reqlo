@@ -53,6 +53,7 @@ pub mod sse;
 pub mod template;
 pub mod tree;
 pub mod trend;
+pub mod update_check;
 pub mod url_query;
 pub mod ws;
 

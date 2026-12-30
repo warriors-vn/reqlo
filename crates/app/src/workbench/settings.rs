@@ -9,6 +9,7 @@ use rust_i18n::t;
 
 use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVariants as _};
 use gpui_kit::component::notification::Notification;
+use gpui_kit::component::switch::Switch;
 use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
@@ -228,6 +229,7 @@ impl Workbench {
         window.open_dialog(cx, move |dialog, _, cx| {
             let Some(wb) = this.upgrade() else { return dialog };
             let language = crate::i18n::picked(&wb.read(cx).store);
+            let update_check = wb.read(cx).update_check_on();
             let (appearance, can_undo, name, collections, requests, environments, proxy, certs) = {
                 let wb = wb.read(cx);
                 (
@@ -359,6 +361,20 @@ impl Workbench {
                                 )
                             })
                             .child(row(t!("settings.os_modifier"), modifier.into())),
+                    )
+                    .child(
+                        section(t!("update.section")).child(
+                            Switch::new("settings-update-check")
+                                .checked(update_check)
+                                .label(t!("update.switch").into_owned())
+                                .on_click({
+                                    let wb = wb.downgrade();
+                                    move |on: &bool, window, cx| {
+                                        let on = *on;
+                                        let _ = wb.update(cx, |wb, cx| wb.set_update_check(on, window, cx));
+                                    }
+                                }),
+                        ),
                     )
                     .child(
                         section(t!("settings.backup"))

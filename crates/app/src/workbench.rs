@@ -25,6 +25,7 @@ mod settings;
 mod spec_sync;
 mod tabs;
 mod tree;
+mod update;
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -320,6 +321,7 @@ impl Workbench {
         this.refresh_env_select(window, cx);
         this.restore_runner_options(window, cx);
         this.start_git_sync(window, cx);
+        this.check_for_update(window, cx);
         this.restore_tabs();
         this.prune_tabs();
         this.focus.focus(window, cx);

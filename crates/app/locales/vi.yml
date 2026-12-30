@@ -752,3 +752,9 @@ git_sync:
   on: "“%{name}” giờ được giữ trong %{path}."
   off: "“%{name}” không còn đồng bộ ra thư mục."
   failed: "Không đồng bộ được “%{name}” ra thư mục: %{error}"
+update:
+  section: "Cập nhật"
+  switch: "Báo khi có bản mới (hỏi GitHub mỗi ngày một lần)"
+  title: "Đã có Reqlo bản mới"
+  available: "Bản %{version} đã ra; bạn đang dùng %{current}."
+  open: "Xem có gì mới"
