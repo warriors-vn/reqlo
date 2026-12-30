@@ -63,6 +63,7 @@ pub fn variables(workspace: Option<&Workspace>, ancestors: &Ancestors, environme
     let env = environment.map(|e| e.variables.as_slice()).unwrap_or_default();
     let mut vars = var_map([globals, inherited.as_slice(), env]);
     vars.insert(crate::template::ITERATION.to_string(), "1".to_string());
+    crate::secret_ref::fill(&mut vars);
     vars
 }
 

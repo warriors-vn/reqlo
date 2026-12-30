@@ -621,6 +621,8 @@ impl Session {
         vars.insert(reqlo_core::template::ITERATION.to_string(), pass.to_string());
         vars.extend(values.iter().cloned());
         vars.extend(self.overrides.iter().cloned());
+        reqlo_core::secret_ref::read_all(&reqlo_core::secret_ref::unread(&vars))?;
+        reqlo_core::secret_ref::fill(&mut vars);
         Ok((request, ancestors, vars))
     }
 

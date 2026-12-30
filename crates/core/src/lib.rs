@@ -53,6 +53,7 @@ pub mod runner;
 pub mod script;
 pub mod sealed;
 pub mod search;
+pub mod secret_ref;
 pub mod snippet;
 pub mod sse;
 pub mod template;

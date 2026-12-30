@@ -244,6 +244,17 @@ impl Workbench {
             }
             _ => return,
         };
+        let unread = {
+            let (requests, _) =
+                runner::requests_in_order(&collection, folder.as_deref(), &self.data.requests, &self.data.folders);
+            self.unread_secrets(requests.iter().map(|r| self.ancestors_of(r)))
+        };
+        if !unread.is_empty() {
+            let then = move |this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
+                this.begin_run(target, scheduled, window, cx)
+            };
+            return self.read_secrets_then(unread, None, then, window, cx);
+        }
         self.stop_run(None, cx);
 
         let (requests, skipped) =
@@ -399,6 +410,7 @@ impl Workbench {
         let mut vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
         vars.insert(reqlo_core::template::ITERATION.to_string(), pass.to_string());
         vars.extend(values.iter().cloned());
+        reqlo_core::secret_ref::fill(&mut vars);
         Ok((request, ancestors, vars))
     }
 }

@@ -24,6 +24,7 @@ mod replace;
 mod run;
 mod sealed;
 mod search;
+mod secrets;
 mod settings;
 mod spec_sync;
 mod tabs;
@@ -668,6 +669,10 @@ impl Workbench {
         self.persist(&request, window, cx);
         let ancestors = self.ancestors_of(&request);
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        let unread = reqlo_core::secret_ref::unread(&vars);
+        if !unread.is_empty() {
+            return self.read_secrets_then(unread, Some(request.id.clone()), Self::send, window, cx);
+        }
         // A mock answers without the network, so it needs no token.
         if !request.mock.enabled && self.renew_token_then(&request, &ancestors, &vars, Self::send, window, cx) {
             return;
@@ -3159,6 +3164,9 @@ pub(crate) fn history_entry(
 ) -> HistoryEntry {
     const KEEP: usize = 256 * 1024;
     let body = String::from_utf8_lossy(&response.body[..response.body.len().min(KEEP)]).into_owned();
+    // What came out of a password manager stays out of History.
+    let mask = reqlo_core::secret_ref::mask;
+    let (resolved_url, body) = (mask(&prepared.url), mask(&body));
     HistoryEntry {
         id: new_id(),
         workspace_id: workspace_id.to_owned(),
@@ -3166,7 +3174,7 @@ pub(crate) fn history_entry(
         request_name: request.name.clone(),
         method: request.method,
         url: request.url.clone(),
-        resolved_url: Some(prepared.url.clone()),
+        resolved_url: Some(resolved_url.clone()),
         status: (response.status > 0).then_some(response.status),
         ok: response.is_ok(),
         duration_ms: response.duration.as_secs_f64() * 1000.0,
@@ -3174,7 +3182,7 @@ pub(crate) fn history_entry(
         executed_at: now_ms(),
         environment_id: env.as_ref().map(|e| e.0.clone()),
         environment_name: env.map(|e| e.1),
-        search_text: format!("{} {} {}", request.method.as_str(), request.name, prepared.url).to_lowercase(),
+        search_text: format!("{} {} {}", request.method.as_str(), request.name, resolved_url).to_lowercase(),
         snapshot: RequestSnapshot {
             request_id: Some(request.id.clone()),
             request_name: request.name.clone(),
@@ -3194,7 +3202,7 @@ pub(crate) fn history_entry(
         response_headers: response.headers.iter().cloned().collect(),
         response_body_truncated: response.body.len() > KEEP || response.truncated,
         response_body: body,
-        error_message: response.error.clone(),
+        error_message: response.error.as_deref().map(mask),
         ..HistoryEntry::default()
     }
 }
