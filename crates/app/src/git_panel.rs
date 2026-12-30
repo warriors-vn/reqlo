@@ -12,6 +12,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{prelude::*, *};
 use reqlo_core::git_cli::{self, ChangeKind, Status};
+use reqlo_core::git_diff::{self, FileDiff, State};
 use rust_i18n::t;
 
 /// The most changed files listed; the rest are counted.
@@ -37,6 +38,8 @@ pub struct GitPanel {
     busy: Option<Action>,
     /// What the last action did: (worked, text).
     said: Option<(bool, String)>,
+    /// The file whose changes are shown, and them once read.
+    open: Option<(String, Option<Result<FileDiff, String>>)>,
     /// Bumped on each refresh, so a slow answer for an older folder is dropped.
     asked: u64,
     _subscription: Subscription,
@@ -50,7 +53,16 @@ impl GitPanel {
                 cx.notify();
             }
         });
-        Self { dir: None, status: None, message, busy: None, said: None, asked: 0, _subscription: subscription }
+        Self {
+            dir: None,
+            status: None,
+            message,
+            busy: None,
+            said: None,
+            open: None,
+            asked: 0,
+            _subscription: subscription,
+        }
     }
 
     /// Shows the folder `dir`, or nothing.
@@ -59,6 +71,7 @@ impl GitPanel {
             self.dir = dir;
             self.status = None;
             self.said = None;
+            self.open = None;
         }
         self.refresh(cx);
     }
@@ -77,6 +90,13 @@ impl GitPanel {
             let _ = this.update(cx, |this, cx| {
                 if this.asked == asked {
                     this.status = Some(status);
+                    // The open file's changes are read again, or closed if it has none now.
+                    match this.open.as_ref().map(|(p, _)| p.clone()) {
+                        Some(path) if this.repo().is_some_and(|r| r.changes.iter().any(|c| c.path == path)) => {
+                            this.show(path, cx)
+                        }
+                        _ => this.open = None,
+                    }
                     cx.notify();
                 }
             });
@@ -126,6 +146,40 @@ impl GitPanel {
         cx.notify();
     }
 
+    /// Opens the changes of `path`, or closes them if they're open.
+    fn toggle(&mut self, path: String, cx: &mut Context<Self>) {
+        if self.open.as_ref().is_some_and(|(p, _)| *p == path) {
+            self.open = None;
+            return cx.notify();
+        }
+        self.show(path, cx);
+    }
+
+    fn show(&mut self, path: String, cx: &mut Context<Self>) {
+        let (Some(dir), Some(repo)) = (self.dir.clone(), self.repo()) else { return };
+        let changes = repo.changes.clone();
+        if self.open.as_ref().is_none_or(|(p, _)| *p != path) {
+            self.open = Some((path.clone(), None));
+        }
+        let task = cx.background_spawn({
+            let path = path.clone();
+            async move { git_diff::diff(&dir, &path, &changes) }
+        });
+        cx.spawn(async move |this, cx| {
+            let diff = task.await;
+            let _ = this.update(cx, |this, cx| {
+                if let Some((p, d)) = &mut this.open
+                    && *p == path
+                {
+                    *d = Some(diff);
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn repo(&self) -> Option<&git_cli::Repo> {
         self.status.as_ref()?.as_ref().ok()?.repo.as_ref()
     }
@@ -136,6 +190,7 @@ impl Render for GitPanel {
         let theme = cx.theme();
         let (muted, success, danger, warning, border) =
             (theme.muted_foreground, theme.success, theme.danger, theme.warning, theme.border);
+        let (selected, hover) = (theme.accent, theme.muted);
         let busy = self.busy;
         let said = self.said.clone().map(|(ok, text)| {
             div().text_xs().text_color(if ok { success } else { danger }).whitespace_normal().child(text)
@@ -182,23 +237,36 @@ impl Render for GitPanel {
                             .border_color(border)
                             .rounded_md()
                             .p_1()
-                            .children(repo.changes.iter().take(SHOWN).map(|c| {
+                            .children(repo.changes.iter().take(SHOWN).enumerate().map(|(i, c)| {
                                 let color = match c.kind {
                                     ChangeKind::Added => success,
                                     ChangeKind::Deleted | ChangeKind::Conflicted => danger,
                                     ChangeKind::Modified | ChangeKind::Renamed => warning,
                                 };
+                                let path = c.path.clone();
+                                let open = self.open.as_ref().is_some_and(|(p, _)| *p == c.path);
                                 h_flex()
+                                    .id(("git-change", i))
                                     .gap_2()
+                                    .px_1()
+                                    .rounded_sm()
                                     .text_xs()
+                                    .cursor_pointer()
+                                    .when(open, |el| el.bg(selected))
+                                    .hover(|el| el.bg(hover))
                                     .child(div().w(px(14.)).text_color(color).child(c.kind.letter()))
                                     .child(div().font_family("monospace").child(c.path.clone()))
+                                    .on_click(cx.listener(move |this, _, _, cx| this.toggle(path.clone(), cx)))
                             }))
                             .when(more > 0, |el| {
                                 el.child(div().text_xs().text_color(muted).child(t!("git.more", n = more).into_owned()))
                             })
                             .into_any_element(),
                     })
+                    .when(self.open.is_none() && !repo.changes.is_empty(), |el| {
+                        el.child(div().text_xs().text_color(muted).child(t!("git.hint").into_owned()))
+                    })
+                    .when_some(self.open.as_ref(), |el, (path, diff)| el.child(render_diff(path, diff.as_ref(), cx)))
                     .child(
                         h_flex()
                             .gap_2()
@@ -255,4 +323,92 @@ impl Render for GitPanel {
             .child(body)
             .children(said)
     }
+}
+
+/// The changes of one file: field by field, old value struck through.
+fn render_diff(path: &str, diff: Option<&Result<FileDiff, String>>, cx: &App) -> AnyElement {
+    let theme = cx.theme();
+    let (muted, success, danger, border) = (theme.muted_foreground, theme.success, theme.danger, theme.border);
+    let note = |text: String| div().text_xs().text_color(muted).child(text);
+    let side = |text: &str, added: bool| {
+        div()
+            .px_1()
+            .rounded_sm()
+            .font_family("monospace")
+            .whitespace_normal()
+            .text_color(if added { success } else { danger })
+            .bg(if added { success } else { danger }.opacity(0.08))
+            .when(text.is_empty(), |el| el.text_color(muted).child(t!("git.empty").into_owned()))
+            .when(!text.is_empty(), |el| el.child(text.to_owned()))
+    };
+    let body = match diff {
+        None => note(t!("git.reading_diff").into_owned()).into_any_element(),
+        Some(Err(e)) => div().text_xs().text_color(danger).child(e.clone()).into_any_element(),
+        Some(Ok(d)) => {
+            let renamed = d.renamed_from.clone().map(|from| note(t!("git.renamed", from = from).into_owned()));
+            let renamed_to = d.renamed_to.clone().map(|to| note(t!("git.renamed_to", to = to).into_owned()));
+            let state = match &d.state {
+                State::New => note(t!("git.new_file").into_owned()).into_any_element(),
+                State::Deleted => note(t!("git.deleted_file").into_owned()).into_any_element(),
+                State::Fields { fields, .. } if fields.is_empty() => {
+                    note(t!("git.no_field_changes").into_owned()).into_any_element()
+                }
+                State::Fields { fields, more } => v_flex()
+                    .gap_1()
+                    .children(fields.iter().map(|f| {
+                        let values = match &f.lines {
+                            Some(lines) => v_flex()
+                                .children(lines.iter().map(|l| match l.right_line {
+                                    Some(_) => side(&format!("+ {}", l.right), true),
+                                    None => side(&format!("- {}", l.left), false),
+                                }))
+                                .into_any_element(),
+                            None => v_flex()
+                                .children(
+                                    f.before
+                                        .as_deref()
+                                        .map(|v| side(v, false).when(!v.is_empty(), |el| el.line_through())),
+                                )
+                                .children(f.after.as_deref().map(|v| side(v, true)))
+                                .into_any_element(),
+                        };
+                        h_flex()
+                            .items_start()
+                            .gap_2()
+                            .text_xs()
+                            .child(
+                                div()
+                                    .w(px(180.))
+                                    .flex_none()
+                                    .font_family("monospace")
+                                    .text_color(muted)
+                                    .child(f.path.clone()),
+                            )
+                            .child(div().flex_1().min_w_0().child(values))
+                    }))
+                    .when(*more > 0, |el| el.child(note(t!("git.more_fields", n = more).into_owned())))
+                    .into_any_element(),
+                State::Lines(lines) => v_flex()
+                    .text_xs()
+                    .children(lines.iter().map(|l| match l.right_line {
+                        Some(_) => side(&format!("+ {}", l.right), true),
+                        None => side(&format!("- {}", l.left), false),
+                    }))
+                    .into_any_element(),
+            };
+            v_flex().gap_1().children(renamed).children(renamed_to).child(state).into_any_element()
+        }
+    };
+    v_flex()
+        .id("git-diff")
+        .max_h(px(320.))
+        .overflow_y_scroll()
+        .gap_1()
+        .p_2()
+        .border_1()
+        .border_color(border)
+        .rounded_md()
+        .child(div().text_xs().font_weight(FontWeight::SEMIBOLD).child(path.to_owned()))
+        .child(body)
+        .into_any_element()
 }

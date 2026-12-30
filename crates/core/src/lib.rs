@@ -15,6 +15,7 @@ pub mod export;
 pub mod faker;
 pub mod file;
 pub mod git_cli;
+pub mod git_diff;
 pub mod git_export;
 pub mod git_sync;
 pub mod graphql_schema;

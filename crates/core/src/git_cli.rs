@@ -148,6 +148,14 @@ fn parse_status(text: &str, prefix: &str) -> Repo {
     repo
 }
 
+/// The file at `path` (relative to `dir`) as the last commit has it, or
+/// None when it isn't there (or nothing was committed yet).
+pub fn committed(dir: &Path, path: &str) -> Result<Option<String>, String> {
+    let out =
+        git(dir).args(["show", &format!("HEAD:./{path}")]).output().map_err(|e| format!("Git couldn't start: {e}"))?;
+    Ok(out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
+}
+
 /// Makes `dir` a repository of its own.
 pub fn init(dir: &Path) -> Result<(), String> {
     run(dir, &["init"]).map(|_| ())
