@@ -457,6 +457,7 @@ keys:
   toggle_favorite: "Gắn hoặc bỏ sao request đang mở"
   search_requests: "Tìm request ở sidebar"
   search_workspace: "Tìm khắp workspace"
+  new_window: "Cửa sổ mới"
   toggle_sidebar: "Hiện hoặc ẩn sidebar"
   restore_workspace: "Khôi phục từ bản sao lưu"
   export_collection: "Xuất collection của mục đang mở"

@@ -68,6 +68,10 @@ impl Workbench {
     }
 
     fn save_tabs(&self) {
+        // The first window's tabs are the ones kept.
+        if self.secondary {
+            return;
+        }
         let _ = self.store.set_setting(&self.tabs_setting(), Some(&self.tabs.join(",")));
     }
 

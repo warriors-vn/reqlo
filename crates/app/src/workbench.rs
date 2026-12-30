@@ -121,6 +121,11 @@ pub struct Workbench {
     /// Per synced collection: a hash of what was last written, and the error
     /// if that write failed.
     git_synced: HashMap<String, (u64, Option<String>)>,
+    /// Opened from another window: no background work of its own.
+    secondary: bool,
+    /// The store's data version when last loaded, to notice another
+    /// window's changes.
+    data_version: i64,
     /// The request whose send-first requests just went, so it goes itself.
     sent_first: Option<String>,
     /// The requests open as tabs, in order.
@@ -180,7 +185,7 @@ pub struct Workbench {
 }
 
 impl Workbench {
-    pub fn new(store: Store, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(store: Store, secondary: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let workspace = store
             .setting("activeWorkspace")
             .ok()
@@ -277,6 +282,8 @@ impl Workbench {
             last_run_target: None,
             schedules: HashMap::new(),
             git_synced: HashMap::new(),
+            secondary,
+            data_version: 0,
             sent_first: None,
             tabs: Vec::new(),
             tab_scroll: ScrollHandle::new(),
@@ -322,9 +329,12 @@ impl Workbench {
         this._subscriptions.push(cx.observe_window_appearance(window, Self::on_system_appearance));
         this.refresh_env_select(window, cx);
         this.restore_runner_options(window, cx);
+        this.data_version = this.store.data_version();
         this.start_git_sync(window, cx);
-        this.check_for_update(window, cx);
-        this.restore_tabs();
+        if !secondary {
+            this.check_for_update(window, cx);
+            this.restore_tabs();
+        }
         this.prune_tabs();
         this.focus.focus(window, cx);
         // When the focused control goes away (a file picker's button replaced by

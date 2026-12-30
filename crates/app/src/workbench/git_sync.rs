@@ -14,12 +14,33 @@ impl Workbench {
         cx.spawn_in(window, async move |this, cx| {
             loop {
                 cx.background_executor().timer(GIT_SYNC_TICK).await;
-                if this.update_in(cx, |this, window, cx| this.git_sync_due(window, cx)).is_err() {
+                if this.update_in(cx, |this, window, cx| this.tick(window, cx)).is_err() {
                     return;
                 }
             }
         })
         .detach();
+    }
+
+    /// Every so often: takes in what another window saved, then writes out
+    /// the synced folders (the first window only, so they aren't raced).
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let version = self.store.data_version();
+        if version != self.data_version {
+            self.data_version = version;
+            self.reload(window, cx);
+        }
+        if !self.secondary {
+            self.git_sync_due(window, cx);
+        }
+    }
+
+    /// Opens a window of its own on the same data.
+    pub(super) fn new_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.store.reopen() {
+            Ok(store) => crate::open_window(store, true, false, cx),
+            Err(e) => self.notify_error(e.to_string(), window, cx),
+        }
     }
 
     /// The files for collection `id`, secrets left out as in an export.

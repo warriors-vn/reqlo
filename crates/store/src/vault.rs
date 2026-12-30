@@ -47,6 +47,11 @@ impl Vault {
         Self { cipher: Some(cipher), status, unreadable: Default::default() }
     }
 
+    /// The same key, for another connection to the same database.
+    pub fn share(&self) -> Self {
+        Self { cipher: self.cipher.clone(), status: self.status.clone(), unreadable: Default::default() }
+    }
+
     /// A key that lives in this process only.
     pub fn memory() -> Self {
         Self::with_key(&random::<32>(), Status::Memory)

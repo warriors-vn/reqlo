@@ -246,6 +246,26 @@ impl Store {
         Ok(Self { conn, vault: Vault::plain("not set up") })
     }
 
+    /// Another connection to the same database with the same secrets key,
+    /// for a second window.
+    pub fn reopen(&self) -> Result<Self> {
+        let path = self
+            .conn
+            .path()
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .ok_or_else(|| StoreError::Io(std::io::Error::other("an in-memory database can't be opened again")))?;
+        let mut store = Self::open(&path)?;
+        store.vault = self.vault.share();
+        Ok(store)
+    }
+
+    /// Changes when another connection, such as another window's, commits
+    /// a change; not for this connection's own.
+    pub fn data_version(&self) -> i64 {
+        self.conn.query_row("PRAGMA data_version", [], |r| r.get(0)).unwrap_or(0)
+    }
+
     pub fn put<T: Doc>(&self, doc: &T) -> Result<()> {
         self.conn.execute(
             "INSERT INTO docs (kind, id, workspace_id, sort, body) VALUES (?1, ?2, ?3, ?4, ?5)

@@ -74,7 +74,12 @@ impl Workbench {
 
         // "Collection:id=15;Folder:id=60": every so many minutes. The first
         // run of each comes one period after the app opens.
-        let saved = self.store.setting(SCHEDULES_SETTING).ok().flatten().unwrap_or_default();
+        // Scheduled runs belong to the first window, so they run once.
+        let saved = if self.secondary {
+            String::new()
+        } else {
+            self.store.setting(SCHEDULES_SETTING).ok().flatten().unwrap_or_default()
+        };
         let now = std::time::Instant::now();
         for part in saved.split(';') {
             let Some((key, minutes)) = part.split_once('=') else { continue };
@@ -113,6 +118,10 @@ impl Workbench {
 
     /// Runs the Runner's target every `minutes`, or no longer for `None`.
     fn set_schedule(&mut self, minutes: Option<u32>, cx: &mut Context<Self>) {
+        // Only the first window keeps schedules; here the picker goes back.
+        if self.secondary {
+            return self.sync_schedule(cx);
+        }
         let Some(key) = self.last_run_target.as_ref().and_then(schedule_key) else { return };
         match minutes {
             Some(m) if m > 0 => {
