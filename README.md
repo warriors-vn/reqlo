@@ -50,6 +50,7 @@ Features
 * **History**: every send is recorded and searchable, with side-by-side comparison.
 * **Code snippets**: copy a request as cURL, fetch, Axios, Python, Go, Rust, Java, Kotlin, Swift, Dart, C#, PHP, Ruby or PowerShell.
 * **Command palette** (Ctrl+K) and keyboard shortcuts for the common actions.
+* **Search the whole workspace** (Ctrl+Alt+F): find text in every request's URL, params, headers, body, auth, scripts, checks and docs, and in the variables and docs of collections, folders and environments. Each result says where it was found and shows the line; click it, or press Enter for the first, to open it. Secret values are never searched.
 
 Screenshots
 -----------

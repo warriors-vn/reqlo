@@ -52,6 +52,7 @@ actions!(
         ToggleRequestPanel,
         CopyCode,
         SwitchEnvironment,
+        SearchWorkspace,
     ]
 );
 
@@ -87,6 +88,7 @@ const GROUPS: &[(&str, &[Entry])] = &[
         "keys.group_navigation",
         &[
             (&OpenPalette, "keys.open_palette"),
+            (&SearchWorkspace, "keys.search_workspace"),
             (&OpenHistory, "keys.open_history"),
             (&NewEnvironment, "keys.new_environment"),
             (&OpenSettings, "keys.open_settings"),
@@ -173,6 +175,7 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-d", ToggleRequestPanel),
         bind!("secondary-shift-y", CopyCode),
         bind!("secondary-shift-e", SwitchEnvironment),
+        bind!("secondary-alt-f", SearchWorkspace),
     ];
     cx.bind_keys(bindings);
     let tree = KeyBindingContextPredicate::parse(TREE_CONTEXT).ok().map(std::rc::Rc::new);
@@ -215,6 +218,7 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &NextTab, window, cx| this.step_tab(1, window, cx)))
             .on_action(cx.listener(|this, _: &PreviousTab, window, cx| this.step_tab(-1, window, cx)))
             .on_action(cx.listener(|this, _: &OpenHistory, window, cx| this.open(Main::History, window, cx)))
+            .on_action(cx.listener(|this, _: &SearchWorkspace, window, cx| this.show_search(window, cx)))
             .on_action(cx.listener(|this, _: &NewEnvironment, window, cx| this.add_environment(window, cx)))
             .on_action(cx.listener(|this, _: &ImportCurl, window, cx| this.open_curl_import(window, cx)))
             .on_action(cx.listener(|this, _: &ImportFile, window, cx| this.import(window, cx)))

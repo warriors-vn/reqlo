@@ -18,6 +18,7 @@ mod preview;
 pub(crate) mod proxy;
 mod replace;
 mod run;
+mod search;
 mod settings;
 mod spec_sync;
 mod tabs;

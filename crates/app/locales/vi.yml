@@ -456,6 +456,7 @@ keys:
   rename_item: "Đổi tên mục đang mở"
   toggle_favorite: "Gắn hoặc bỏ sao request đang mở"
   search_requests: "Tìm request ở sidebar"
+  search_workspace: "Tìm khắp workspace"
   toggle_sidebar: "Hiện hoặc ẩn sidebar"
   restore_workspace: "Khôi phục từ bản sao lưu"
   export_collection: "Xuất collection của mục đang mở"
@@ -714,3 +715,19 @@ trend:
   failed:
     one: "%{n} lỗi"
     other: "%{n} lỗi"
+search:
+  placeholder: "Tìm trong URL, header, body, script, biến, docs…"
+  hint: "Gõ để tìm trong mọi request, collection, folder và environment. Giá trị bí mật không được tìm."
+  none: "Không tìm thấy gì"
+  many: "%{n} kết quả đầu"
+  found:
+    one: "%{n} kết quả"
+    other: "%{n} kết quả"
+  name: "Tên"
+  param: "Param %{key}"
+  header: "Header %{key}"
+  variable: "Biến %{key}"
+  pre_script: "Script trước khi gửi"
+  post_script: "Script sau response"
+  check: "Kiểm tra"
+  message: "Tin nhắn"

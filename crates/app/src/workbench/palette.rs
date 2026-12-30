@@ -130,7 +130,7 @@ impl Workbench {
     }
 
     /// Where a request lives: its collection and folders, or Drafts.
-    fn request_path(&self, request: &ApiRequest) -> String {
+    pub(super) fn request_path(&self, request: &ApiRequest) -> String {
         let Some(collection) = &request.collection_id else {
             return "Drafts".into();
         };

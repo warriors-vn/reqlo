@@ -457,6 +457,7 @@ keys:
   rename_item: "Rename the open item"
   toggle_favorite: "Star or unstar the open request"
   search_requests: "Search the sidebar's requests"
+  search_workspace: "Search the whole workspace"
   toggle_sidebar: "Show or hide the sidebar"
   restore_workspace: "Restore a workspace backup"
   export_collection: "Export the open item's collection"
@@ -715,3 +716,19 @@ trend:
   failed:
     one: "%{n} failed"
     other: "%{n} failed"
+search:
+  placeholder: "Search URLs, headers, bodies, scripts, variables, docs…"
+  hint: "Type to search every request, collection, folder and environment. Secret values are left out."
+  none: "Nothing found"
+  many: "The first %{n} results"
+  found:
+    one: "%{n} result"
+    other: "%{n} results"
+  name: "Name"
+  param: "Param %{key}"
+  header: "Header %{key}"
+  variable: "Variable %{key}"
+  pre_script: "Pre-request script"
+  post_script: "Post-response script"
+  check: "Check"
+  message: "Message"
