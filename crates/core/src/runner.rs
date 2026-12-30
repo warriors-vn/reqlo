@@ -336,7 +336,7 @@ pub fn failure(r: &Result) -> String {
         .unwrap_or_else(|| "Failed.".into())
 }
 
-fn counts(entries: &[Entry]) -> (usize, usize, usize) {
+pub(crate) fn counts(entries: &[Entry]) -> (usize, usize, usize) {
     let passed = entries.iter().filter(|e| matches!(e.outcome, Some((_, true)))).count();
     let failed = entries.iter().filter(|e| matches!(e.outcome, Some((_, false)))).count();
     (passed, failed, entries.len() - passed - failed)

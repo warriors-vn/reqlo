@@ -40,6 +40,7 @@ pub mod postman_export;
 pub mod redact;
 pub mod replace;
 pub mod resolve;
+pub mod run_html;
 pub mod runner;
 pub mod script;
 pub mod snippet;

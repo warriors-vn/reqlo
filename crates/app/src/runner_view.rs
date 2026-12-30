@@ -32,6 +32,7 @@ pub enum RunnerEvent {
 pub enum Report {
     Json,
     Junit,
+    Html,
 }
 
 #[derive(Clone)]
@@ -316,6 +317,10 @@ impl RunnerView {
         match format {
             Report::Json => (format!("{stem}-run.json"), runner::report_json(&self.label, &entries)),
             Report::Junit => (format!("{stem}-junit.xml"), runner::report_junit(&self.label, &entries)),
+            Report::Html => (
+                format!("{stem}-report.html"),
+                reqlo_core::run_html::report_html(&self.label, reqlo_core::model::now_ms(), &entries),
+            ),
         }
     }
 
@@ -592,6 +597,7 @@ impl Render for RunnerView {
                                             };
                                             menu.item(item("JSON report", Report::Json))
                                                 .item(item("JUnit XML (for CI)", Report::Junit))
+                                                .item(item("HTML report", Report::Html))
                                         }),
                                 )
                             })

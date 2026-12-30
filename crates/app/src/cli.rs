@@ -33,6 +33,7 @@ Options:
       --bail                Stop at the first failure
       --junit <file>        Write a JUnit XML report
       --json <file>         Write a JSON report
+      --html <file>         Write an HTML report to read or share
   -h, --help                Show this
 
 The run is kept under Past runs in the app, and each send in History. What
@@ -79,6 +80,7 @@ struct Options {
     delay: u64,
     bail: bool,
     junit: Option<String>,
+    html: Option<String>,
     json: Option<String>,
     include: bool,
     output: Option<String>,
@@ -124,6 +126,7 @@ fn parse(command: Command, args: &[String]) -> Result<Options, String> {
             "--bail" if run => o.bail = true,
             "--junit" if run => o.junit = Some(value()?),
             "--json" if run => o.json = Some(value()?),
+            "--html" if run => o.html = Some(value()?),
             "-c" | "--collection" if !run => o.collection = Some(value()?),
             "-i" | "--include" if !run => o.include = true,
             "-o" | "--output" if !run => o.output = Some(value()?),
@@ -463,6 +466,10 @@ fn run(options: Options) -> Result<bool, String> {
     for (file, text) in [
         (&options.junit, options.junit.as_ref().map(|_| runner::report_junit(&label, &entries))),
         (&options.json, options.json.as_ref().map(|_| runner::report_json(&label, &entries))),
+        (
+            &options.html,
+            options.html.as_ref().map(|_| reqlo_core::run_html::report_html(&label, record.finished_at, &entries)),
+        ),
     ] {
         if let (Some(file), Some(text)) = (file, text) {
             std::fs::write(file, text).map_err(|e| format!("can't write {file}: {e}"))?;
@@ -766,7 +773,7 @@ mod tests {
     fn options_are_read() {
         let o = parse(
             Command::Run,
-            &args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --junit out.xml"),
+            &args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --junit out.xml --html r.html"),
         )
         .unwrap();
         assert_eq!(o.target, "Shop");
@@ -776,6 +783,7 @@ mod tests {
         assert_eq!(o.delay, 50);
         assert!(o.bail);
         assert_eq!(o.junit.as_deref(), Some("out.xml"));
+        assert_eq!(o.html.as_deref(), Some("r.html"));
     }
 
     #[test]
