@@ -13,11 +13,8 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
-# Full debug info made each debug binary over 1 GB; file and line numbers
-# in backtraces are kept, dependencies carry none.
-[profile.dev]
-debug = "line-tables-only"
-
+# Full debug info in every dependency made each debug binary over 1 GB.
+# Our crates keep theirs for breakpoints and variables; dependencies carry none.
 [profile.dev.package."*"]
 debug = false
 
