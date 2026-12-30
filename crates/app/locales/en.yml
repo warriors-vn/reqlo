@@ -338,6 +338,18 @@ runner:
   between: "ms between requests"
   iterations: "Iterations"
   stop_on_failure: "Stop at the first failure"
+  schedule: "Schedule"
+  schedule_hint: "Run this by itself while Reqlo is open, and say when a request starts failing"
+  schedule_off: "Don't run on a schedule"
+  every_minutes:
+    one: "Every minute"
+    other: "Every %{n} minutes"
+  every_hours:
+    one: "Every hour"
+    other: "Every %{n} hours"
+  schedule_broke:
+    one: "Scheduled run of “%{name}”: 1 request newly fails."
+    other: "Scheduled run of “%{name}”: %{n} requests newly fail."
   retries: "Retries"
   retries_hint: "Send a request again, up to this many times (5 at most), when it gets no response, a 5xx or a 429. Failed checks aren't retried."
   choose_data: "Choose a CSV or JSON file…"

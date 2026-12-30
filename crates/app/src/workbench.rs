@@ -109,6 +109,9 @@ pub struct Workbench {
     run_flight: Option<InFlight>,
     /// What Run Again runs.
     last_run_target: Option<Main>,
+    /// Collections and folders run on a timer while the app is open: every
+    /// so many minutes, and when next.
+    schedules: HashMap<String, (u32, std::time::Instant)>,
     /// The requests open as tabs, in order.
     tabs: Vec<String>,
     /// The tab strip's scroll position: opening a tab brings it into view.
@@ -259,6 +262,7 @@ impl Workbench {
             mock: None,
             run_flight: None,
             last_run_target: None,
+            schedules: HashMap::new(),
             tabs: Vec::new(),
             tab_scroll: ScrollHandle::new(),
             last_request: None,

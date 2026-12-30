@@ -5,6 +5,8 @@
 
 use std::time::Duration;
 
+use gpui_kit::component::WindowExt as _;
+use gpui_kit::component::notification::Notification;
 use gpui_kit::{prelude::*, *};
 use reqlo_core::model::ApiRequest;
 use reqlo_core::{Ancestors, check, oauth2, resolve, runner, script};
@@ -18,11 +20,33 @@ use crate::runner_view::{Row, RowState, RunnerEvent, RunnerView};
 use crate::theme::request_badge;
 
 const OPTIONS_SETTING: &str = "runnerOptions";
+const SCHEDULES_SETTING: &str = "runSchedules";
+/// How often to look for a scheduled run that's due.
+const SCHEDULE_TICK: Duration = Duration::from_secs(10);
 
 /// The run going on, if any.
 pub(super) struct Run {
     target: Main,
     generation: u64,
+    /// Started by its schedule, not by hand.
+    scheduled: bool,
+}
+
+/// The key a target's schedule is kept under.
+fn schedule_key(target: &Main) -> Option<String> {
+    match target {
+        Main::Collection(id) => Some(format!("Collection:{id}")),
+        Main::Folder(id) => Some(format!("Folder:{id}")),
+        _ => None,
+    }
+}
+
+fn schedule_target(key: &str) -> Option<Main> {
+    match key.split_once(':')? {
+        ("Collection", id) => Some(Main::Collection(id.to_owned())),
+        ("Folder", id) => Some(Main::Folder(id.to_owned())),
+        _ => None,
+    }
 }
 
 /// Why a request in a run went no further: it failed, or the run stopped.
@@ -47,6 +71,69 @@ impl Workbench {
         let retries = runner::parse_retries(parts.next().unwrap_or("0"));
         self.runner.update(cx, |r, cx| r.set_options((delay, stop, repeat, retries), window, cx));
         self.refresh_runs(cx);
+
+        // "Collection:id=15;Folder:id=60": every so many minutes. The first
+        // run of each comes one period after the app opens.
+        let saved = self.store.setting(SCHEDULES_SETTING).ok().flatten().unwrap_or_default();
+        let now = std::time::Instant::now();
+        for part in saved.split(';') {
+            let Some((key, minutes)) = part.split_once('=') else { continue };
+            let Ok(minutes) = minutes.trim().parse::<u32>() else { continue };
+            if minutes > 0 && schedule_target(key).is_some() {
+                self.schedules.insert(key.to_owned(), (minutes, now + period(minutes)));
+            }
+        }
+        self.sync_schedule(cx);
+        cx.spawn_in(window, async move |this, cx| {
+            loop {
+                cx.background_executor().timer(SCHEDULE_TICK).await;
+                if this.update_in(cx, |this, window, cx| this.run_due_schedule(window, cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Starts the first scheduled run that's due, unless a run is going on:
+    /// then it waits for the next look.
+    fn run_due_schedule(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.run.is_some() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let due = self.schedules.iter().filter(|(_, (_, at))| *at <= now).min_by_key(|(_, (_, at))| *at);
+        let Some((key, &(minutes, _))) = due else { return };
+        let key = key.clone();
+        self.schedules.insert(key.clone(), (minutes, now + period(minutes)));
+        if let Some(target) = schedule_target(&key) {
+            self.begin_run(target, true, window, cx);
+        }
+    }
+
+    /// Runs the Runner's target every `minutes`, or no longer for `None`.
+    fn set_schedule(&mut self, minutes: Option<u32>, cx: &mut Context<Self>) {
+        let Some(key) = self.last_run_target.as_ref().and_then(schedule_key) else { return };
+        match minutes {
+            Some(m) if m > 0 => {
+                self.schedules.insert(key, (m, std::time::Instant::now() + period(m)));
+            }
+            _ => {
+                self.schedules.remove(&key);
+            }
+        }
+        let mut saved: Vec<String> = self.schedules.iter().map(|(k, (m, _))| format!("{k}={m}")).collect();
+        saved.sort();
+        let saved = saved.join(";");
+        let _ = self.store.set_setting(SCHEDULES_SETTING, (!saved.is_empty()).then_some(saved.as_str()));
+        self.sync_schedule(cx);
+    }
+
+    /// Tells the Runner the schedule of the target it shows.
+    fn sync_schedule(&mut self, cx: &mut Context<Self>) {
+        let minutes =
+            self.last_run_target.as_ref().and_then(schedule_key).and_then(|k| self.schedules.get(&k)).map(|(m, _)| *m);
+        self.runner.update(cx, |r, cx| r.set_schedule(minutes, cx));
     }
 
     /// Shows a kept run, against the one before it of the same target.
@@ -78,6 +165,7 @@ impl Workbench {
             self.show_record(record, cx);
         }
         self.runner.update(cx, |r, cx| r.set_past(past, cx));
+        self.sync_schedule(cx);
     }
 
     pub(super) fn on_runner_event(
@@ -93,7 +181,10 @@ impl Workbench {
                     self.start_run(target, window, cx);
                 }
             }
-            RunnerEvent::Stop => self.stop_run(Some("Stopped.".into()), cx),
+            RunnerEvent::Stop => {
+                self.stop_run(Some("Stopped.".into()), cx);
+            }
+            RunnerEvent::Schedule(minutes) => self.set_schedule(*minutes, cx),
             RunnerEvent::Export(format) => {
                 let (name, contents) = self.runner.read(cx).report(*format);
                 self.save_export(name, Ok(contents), None, window, cx);
@@ -124,6 +215,12 @@ impl Workbench {
 
     /// Runs the collection or folder, or shows its run when it's already going.
     pub(super) fn start_run(&mut self, target: Main, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_run(target, false, window, cx);
+    }
+
+    /// A scheduled run stays in the background and runs one plain pass:
+    /// the data file chosen in the Runner belongs to whatever ran by hand.
+    fn begin_run(&mut self, target: Main, scheduled: bool, window: &mut Window, cx: &mut Context<Self>) {
         if self.run.as_ref().is_some_and(|r| r.target == target) {
             return self.open(Main::Runner, window, cx);
         }
@@ -143,7 +240,7 @@ impl Workbench {
         let (requests, skipped) =
             runner::requests_in_order(&collection, folder.as_deref(), &self.data.requests, &self.data.folders);
         // The data file's rows, or repeats with no extra variables.
-        let data = self.runner.read(cx).iterations(cx);
+        let data = if scheduled { None } else { self.runner.read(cx).iterations(cx) };
         let iterations = data.as_ref().map_or(0, Vec::len);
         let passes: Vec<(Option<usize>, runner::Iteration)> = match data {
             Some(rows) => rows.into_iter().enumerate().map(|(ix, row)| (Some(ix + 1), row)).collect(),
@@ -170,10 +267,13 @@ impl Workbench {
 
         self.run_generation += 1;
         let generation = self.run_generation;
-        self.run = Some(Run { target: target.clone(), generation });
+        self.run = Some(Run { target: target.clone(), generation, scheduled });
         self.last_run_target = Some(target);
         self.runner.update(cx, |r, cx| r.start(kind, label, rows, skipped, iterations, cx));
-        self.open(Main::Runner, window, cx);
+        self.sync_schedule(cx);
+        if !scheduled {
+            self.open(Main::Runner, window, cx);
+        }
 
         cx.spawn_in(window, async move |this, cx| {
             let mut stopped = None;
@@ -228,9 +328,15 @@ impl Workbench {
                     break;
                 }
             }
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.run_is(generation) {
-                    this.stop_run(stopped, cx);
+                    let scheduled = this.run.as_ref().is_some_and(|r| r.scheduled);
+                    let broke = this.stop_run(stopped, cx);
+                    if scheduled && broke > 0 {
+                        let label = this.runner.read(cx).label().to_owned();
+                        let text = crate::i18n::plural("runner.schedule_broke", broke).replace("%{name}", &label);
+                        window.push_notification(Notification::error(text), cx);
+                    }
                 }
             });
         })
@@ -241,9 +347,10 @@ impl Workbench {
         self.run.as_ref().is_some_and(|r| r.generation == generation)
     }
 
-    /// Ends the run going on, saying why when it ended early.
-    pub(super) fn stop_run(&mut self, why: Option<String>, cx: &mut Context<Self>) {
-        let Some(run) = self.run.take() else { return };
+    /// Ends the run going on, saying why when it ended early. Says how many
+    /// requests newly fail against the run before.
+    pub(super) fn stop_run(&mut self, why: Option<String>, cx: &mut Context<Self>) -> usize {
+        let Some(run) = self.run.take() else { return 0 };
         if let Some(flight) = self.run_flight.take() {
             flight.cancel();
         }
@@ -252,17 +359,20 @@ impl Workbench {
             Main::Collection(id) | Main::Folder(id) => id.as_str(),
             _ => "",
         };
+        let mut broke = 0;
         if let Some(record) = self.runner.read(cx).record(&self.data.workspace.id, target_id) {
             if let Err(e) = self.store.add_run(&record) {
                 eprintln!("reqlo: couldn't keep the run: {e}");
             }
             if let Ok(Some(before)) = self.store.run_before(&record) {
                 let changes = runner::compare(&before, &record);
+                broke = changes.iter().filter(|c| **c == Some(runner::Change::Broke)).count();
                 self.runner.update(cx, |r, cx| r.set_comparison(changes, before.finished_at, cx));
             }
             self.refresh_runs(cx);
         }
         cx.notify();
+        broke
     }
 
     /// The request as it stands, with what it inherits and the data file's
@@ -282,6 +392,10 @@ impl Workbench {
         vars.extend(values.iter().cloned());
         Ok((request, ancestors, vars))
     }
+}
+
+fn period(minutes: u32) -> Duration {
+    Duration::from_secs(u64::from(minutes) * 60)
 }
 
 /// Sends one request of a run, returning what came of it and the rules it

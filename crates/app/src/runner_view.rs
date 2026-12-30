@@ -5,7 +5,7 @@ use rust_i18n::t;
 
 use crate::i18n::plural;
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
@@ -26,7 +26,12 @@ pub enum RunnerEvent {
     Export(Report),
     /// Show this kept run.
     ShowPast(String),
+    /// Run the target shown every so many minutes, or stop doing so.
+    Schedule(Option<u32>),
 }
+
+/// The periods a run can repeat at, in minutes.
+const SCHEDULES: [u32; 6] = [1, 5, 15, 30, 60, 180];
 
 #[derive(Clone, Copy)]
 pub enum Report {
@@ -78,6 +83,8 @@ pub struct RunnerView {
     /// Each row's change from the run before, and when that one ended.
     changes: Vec<Option<runner::Change>>,
     compared_with: Option<reqlo_core::model::Millis>,
+    /// How often the target shown runs by itself, in minutes.
+    schedule: Option<u32>,
 }
 
 impl EventEmitter<RunnerEvent> for RunnerView {}
@@ -103,7 +110,19 @@ impl RunnerView {
             past: Vec::new(),
             changes: Vec::new(),
             compared_with: None,
+            schedule: None,
         }
+    }
+
+    pub fn set_schedule(&mut self, minutes: Option<u32>, cx: &mut Context<Self>) {
+        if self.schedule != minutes {
+            self.schedule = minutes;
+            cx.notify();
+        }
+    }
+
+    pub fn label(&self) -> &str {
+        &self.label
     }
 
     /// How the run shown went against the one before it of the same target.
@@ -554,6 +573,37 @@ impl Render for RunnerView {
                                     .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(self.label.clone()))
                                     .child(div().text_sm().text_color(muted).child(count)),
                             )
+                            .when(!self.label.is_empty(), |el| {
+                                let view = cx.entity().downgrade();
+                                let current = self.schedule;
+                                let label = match current {
+                                    Some(m) => every(m),
+                                    None => t!("runner.schedule").into_owned(),
+                                };
+                                let button = Button::new("run-schedule")
+                                    .small()
+                                    .ghost()
+                                    .icon(IconName::Calendar)
+                                    .label(label)
+                                    .tooltip(t!("runner.schedule_hint").into_owned());
+                                let button = if current.is_some() { button.selected(true) } else { button };
+                                el.child(button.dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                                    let item = |label: String, minutes: Option<u32>| {
+                                        let view = view.clone();
+                                        PopupMenuItem::new(label).checked(current == minutes).on_click(
+                                            move |_, _, cx| {
+                                                let _ =
+                                                    view.update(cx, |_, cx| cx.emit(RunnerEvent::Schedule(minutes)));
+                                            },
+                                        )
+                                    };
+                                    menu = menu.item(item(t!("runner.schedule_off").into_owned(), None));
+                                    for m in SCHEDULES {
+                                        menu = menu.item(item(every(m), Some(m)));
+                                    }
+                                    menu
+                                }))
+                            })
                             .when(!self.running && !self.past.is_empty(), |el| {
                                 let view = cx.entity().downgrade();
                                 let past = self.past.clone();
@@ -701,5 +751,14 @@ impl Render for RunnerView {
                     ),
                 )
             }))
+    }
+}
+
+/// "Every 15 minutes", "Every hour", "Every 3 hours".
+fn every(minutes: u32) -> String {
+    if minutes % 60 == 0 {
+        crate::i18n::plural("runner.every_hours", (minutes / 60) as usize)
+    } else {
+        crate::i18n::plural("runner.every_minutes", minutes as usize)
     }
 }

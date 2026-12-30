@@ -337,6 +337,18 @@ runner:
   between: "ms giữa các request"
   iterations: "Số vòng"
   stop_on_failure: "Dừng ở lỗi đầu tiên"
+  schedule: "Lịch"
+  schedule_hint: "Tự chạy khi Reqlo đang mở, và báo khi có request bắt đầu lỗi"
+  schedule_off: "Không chạy theo lịch"
+  every_minutes:
+    one: "Mỗi phút"
+    other: "Mỗi %{n} phút"
+  every_hours:
+    one: "Mỗi giờ"
+    other: "Mỗi %{n} giờ"
+  schedule_broke:
+    one: "Lần chạy theo lịch của “%{name}”: 1 request mới bị lỗi."
+    other: "Lần chạy theo lịch của “%{name}”: %{n} request mới bị lỗi."
   retries: "Thử lại"
   retries_hint: "Gửi lại request tối đa chừng này lần (nhiều nhất 5) khi không có response, gặp 5xx hoặc 429. Check sai thì không thử lại."
   choose_data: "Chọn một file CSV hoặc JSON…"
