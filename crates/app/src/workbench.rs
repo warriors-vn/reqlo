@@ -7,6 +7,7 @@ pub(crate) mod cookies;
 mod env_compare;
 mod env_files;
 pub mod keys;
+mod load;
 mod menu;
 mod mock;
 mod onboarding;

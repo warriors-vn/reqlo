@@ -70,6 +70,16 @@ impl Workbench {
                 },
             ));
         }
+        if let Main::Request(id) = target
+            && wb.data.requests.iter().any(|r| &r.id == id && r.protocol == Protocol::Http)
+        {
+            let (this, target) = (this.clone(), target.clone());
+            menu = menu.item(PopupMenuItem::new(t!("load.menu").into_owned()).icon(Icon::new(Ph::Timer)).on_click(
+                move |_, window, cx| {
+                    let _ = this.update(cx, |wb, cx| wb.open_load_test(target.clone(), window, cx));
+                },
+            ));
+        }
         if matches!(target, Main::Request(_) | Main::Collection(_)) {
             menu = menu.item(item("Duplicate", IconName::Copy.into(), Workbench::duplicate));
         }

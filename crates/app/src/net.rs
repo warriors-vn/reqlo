@@ -254,6 +254,59 @@ impl Net {
         (InFlight { abort: task.abort_handle(), live: Some(live) }, rx)
     }
 
+    /// Sends one request `total` times, `concurrency` at once, reporting
+    /// each send as it finishes. Dropping the run stops it.
+    pub fn load(
+        &self,
+        prepared: Prepared,
+        total: usize,
+        concurrency: usize,
+    ) -> (LoadRun, futures_channel::mpsc::UnboundedReceiver<reqlo_core::load::Sample>) {
+        let (tx, rx) = futures_channel::mpsc::unbounded();
+        let next = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let prepared = Arc::new(prepared);
+        let tasks = (0..concurrency.clamp(1, total.max(1)))
+            .map(|_| {
+                let (client, next, prepared, tx) = (self.client.clone(), next.clone(), prepared.clone(), tx.clone());
+                self.runtime
+                    .spawn(async move {
+                        while next.fetch_add(1, Ordering::Relaxed) < total {
+                            let request = OutgoingRequest {
+                                url: prepared.url.clone(),
+                                method: prepared.method.as_str().to_owned(),
+                                headers: prepared.headers.clone(),
+                                body: prepared.body.clone(),
+                                follow_redirects: prepared.follow_redirects,
+                                verify_tls: prepared.verify_tls,
+                                digest: prepared.digest.clone(),
+                            };
+                            let started = Instant::now();
+                            let mut status = 0;
+                            let send = client.send(request, |h| status = h.status, |_| {});
+                            let outcome = if prepared.timeout_ms > 0 {
+                                match tokio::time::timeout(Duration::from_millis(prepared.timeout_ms), send).await {
+                                    Ok(r) => r.map_err(|e| e.to_string()),
+                                    Err(_) => Err(format!("Timed out after {} ms", prepared.timeout_ms)),
+                                }
+                            } else {
+                                send.await.map_err(|e| e.to_string())
+                            };
+                            let sample = reqlo_core::load::Sample {
+                                ms: started.elapsed().as_secs_f64() * 1000.0,
+                                status,
+                                error: outcome.err(),
+                            };
+                            if tx.unbounded_send(sample).is_err() {
+                                return;
+                            }
+                        }
+                    })
+                    .abort_handle()
+            })
+            .collect();
+        (LoadRun { tasks }, rx)
+    }
+
     /// Makes a gRPC call, its reply shown as a response: the messages as
     /// JSON, the trailers after the headers, and a failed status as the
     /// HTTP code gRPC's gateway would give it.
@@ -400,6 +453,19 @@ impl Net {
             None => self.runtime.spawn(reqlo_http::ws::run(target, command_rx, emit)),
         };
         WsConnection { commands, events: Some(events), abort: task.abort_handle() }
+    }
+}
+
+/// A load test going on; dropping it stops every worker.
+pub struct LoadRun {
+    tasks: Vec<tokio::task::AbortHandle>,
+}
+
+impl Drop for LoadRun {
+    fn drop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
+        }
     }
 }
 

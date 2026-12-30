@@ -43,6 +43,7 @@ Features
 * **Streaming responses**: `text/event-stream` renders live, event by event.
 * **WebSocket client**: a two-way message console with direction and size per frame, a filter, and saved drafts. Headers and auth go on the handshake.
 * **Socket.IO client**: join a namespace with an auth payload, emit events as `event {json}` lines, and show only the events you pick. Pings are answered for you.
+* **Load test**: right-click a request and choose Load test to send it many times, some at once. While it runs you see requests per second, p50/p95/p99, failures by status and a latency histogram.
 * **gRPC requests**: pick .proto files, choose a service method, write the message as JSON (a sample is filled in) and get the reply decoded back to JSON, with the status, metadata and trailers. Plain or TLS, unary calls for now.
 * **History**: every send is recorded and searchable, with side-by-side comparison.
 * **Code snippets**: copy a request as cURL, fetch, Axios, Python, Go, Rust, Java, C# or PHP.
