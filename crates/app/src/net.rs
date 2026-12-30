@@ -476,6 +476,20 @@ impl Net {
         Ok((port, InFlight { abort: task.abort_handle(), live: None }, rx))
     }
 
+    /// Starts the recording proxy on `port` or the next free one.
+    pub fn start_recorder(
+        &self,
+        port: u16,
+    ) -> Result<(u16, InFlight, futures_channel::mpsc::UnboundedReceiver<crate::record_proxy::Event>), String> {
+        let listener = self.runtime.block_on(crate::record_proxy::bind(port))?;
+        let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+        let (tx, rx) = futures_channel::mpsc::unbounded();
+        let task = self.runtime.spawn(crate::record_proxy::serve(listener, move |event| {
+            let _ = tx.unbounded_send(event);
+        }));
+        Ok((port, InFlight { abort: task.abort_handle(), live: None }, rx))
+    }
+
     /// Opens a WebSocket; its events arrive on the connection's receiver
     /// until `Closed`.
     /// Opens a WebSocket; with Socket.IO options, speaks Socket.IO over it.

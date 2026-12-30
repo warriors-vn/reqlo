@@ -20,6 +20,7 @@ mod picks;
 mod postman_dump;
 mod preview;
 pub(crate) mod proxy;
+mod record;
 mod replace;
 mod run;
 mod sealed;
@@ -113,6 +114,7 @@ pub struct Workbench {
     run: Option<run::Run>,
     /// The collection served on localhost, if any.
     mock: Option<mock::Running>,
+    recording: Option<record::Recording>,
     /// Counts runs, so a stopped one's late answers are ignored.
     run_generation: u64,
     /// The request the run is waiting on.
@@ -287,6 +289,7 @@ impl Workbench {
             run: None,
             run_generation: 0,
             mock: None,
+            recording: None,
             run_flight: None,
             last_run_target: None,
             schedules: HashMap::new(),
@@ -2625,7 +2628,7 @@ impl Workbench {
                                     .dropdown_menu({
                                         let this = cx.entity().downgrade();
                                         move |menu, _, _| {
-                                            let (a, b) = (this.clone(), this.clone());
+                                            let (a, b, c) = (this.clone(), this.clone(), this.clone());
                                             menu.item(
                                                 PopupMenuItem::new(t!("sidebar.import_file").into_owned()).on_click(
                                                     move |_, window, cx| {
@@ -2637,6 +2640,14 @@ impl Workbench {
                                                 PopupMenuItem::new(t!("sidebar.import_folder").into_owned()).on_click(
                                                     move |_, window, cx| {
                                                         let _ = b.update(cx, |this, cx| this.import_folder(window, cx));
+                                                    },
+                                                ),
+                                            )
+                                            .item(
+                                                PopupMenuItem::new(t!("record.start").into_owned()).on_click(
+                                                    move |_, window, cx| {
+                                                        let _ =
+                                                            c.update(cx, |this, cx| this.start_recording(window, cx));
                                                     },
                                                 ),
                                             )
@@ -2758,6 +2769,7 @@ impl Workbench {
                         )
                     })
                     .children(self.mock_button(cx))
+                    .children(self.recording_button(cx))
                     .child(
                         Button::new("globals")
                             .ghost()

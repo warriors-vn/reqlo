@@ -18,6 +18,7 @@ mod i18n;
 mod kv_editor;
 mod mock_server;
 mod net;
+mod record_proxy;
 mod request_editor;
 mod response_view;
 mod runner_view;

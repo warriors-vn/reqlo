@@ -11,7 +11,7 @@ use crate::export::Export;
 use crate::import::{array, collection, kv, looks_like_json, str_at};
 use crate::model::{
     ApiRequest, Auth, AuthType, BodyDrafts, BodyType, Collection, Folder, FormDataKind, FormDataRow, HttpMethod, Kv,
-    new_id,
+    MockExample, new_id,
 };
 
 /// Browser-internal traffic that gets captured with a page but isn't an API
@@ -64,6 +64,10 @@ pub fn parse(v: &Value) -> (Export, Vec<String>) {
         let position = *next;
         *next += 1;
         let mut r = convert_request(&request, &url, &mut warnings);
+        if let Some(example) = entry.get("response").and_then(recorded_example) {
+            r.mock.content_type = example.content_type.clone();
+            r.mock.examples.push(example);
+        }
         r.collection_id = Some(collection_id.clone());
         r.folder_id = Some(folder_id.clone());
         r.position = position as f64;
@@ -83,6 +87,19 @@ pub fn parse(v: &Value) -> (Export, Vec<String>) {
     }
     let doc = Collection { id: collection_id, name: "Imported from HAR".into(), ..Collection::default() };
     (collection(doc, folders, requests), warnings)
+}
+
+/// The response a call got, as a mock example to answer with: only when the
+/// HAR kept its text (not base64, which is binary or compressed).
+fn recorded_example(response: &Value) -> Option<MockExample> {
+    let status = response.get("status").and_then(Value::as_u64).filter(|s| (100..600).contains(s))? as u16;
+    let content = response.get("content")?;
+    if str_at(content, "encoding") == "base64" {
+        return None;
+    }
+    let body = content.get("text").and_then(Value::as_str)?.to_owned();
+    let content_type = str_at(content, "mimeType").to_owned();
+    Some(MockExample { name: format!("Recorded {status}"), status, content_type, body, ..MockExample::default() })
 }
 
 fn rows(list: &[Value]) -> Vec<Kv> {
@@ -237,5 +254,25 @@ mod tests {
         assert_eq!(warnings.len(), 3, "{warnings:?}");
         assert!(warnings[1].starts_with("3 entries were skipped"));
         assert!(warnings[2].contains("cookies"));
+        assert!(c.requests.iter().all(|r| r.mock.examples.is_empty()), "no response, no example");
+    }
+
+    #[test]
+    fn a_kept_response_becomes_an_example() {
+        let (c, _) = parse_text(
+            r#"{"log": {"entries": [
+              {"request": {"method": "GET", "url": "https://api.shop/users/7"},
+               "response": {"status": 200, "content": {"mimeType": "application/json", "text": "{\"id\":7}"}}},
+              {"request": {"method": "GET", "url": "https://api.shop/logo.png"},
+               "response": {"status": 200, "content": {"mimeType": "image/png", "text": "iVBO", "encoding": "base64"}}}
+            ]}}"#,
+        );
+        let example = &c.requests[0].mock.examples[0];
+        assert_eq!(
+            (example.name.as_str(), example.status, example.body.as_str()),
+            ("Recorded 200", 200, r#"{"id":7}"#)
+        );
+        assert!(!c.requests[0].mock.enabled, "sending still goes to the server");
+        assert!(c.requests[1].mock.examples.is_empty());
     }
 }

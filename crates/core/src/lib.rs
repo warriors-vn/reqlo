@@ -45,6 +45,7 @@ pub mod postman;
 pub mod postman_dump;
 pub mod postman_env;
 pub mod postman_export;
+pub mod record;
 pub mod redact;
 pub mod replace;
 pub mod resolve;

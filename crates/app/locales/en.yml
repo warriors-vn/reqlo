@@ -660,6 +660,20 @@ curl:
 window:
   already_open: "Reqlo is already open"
   second: "Changes made in one window aren't shown in the other, and saving from the older one can overwrite them. Keep one open, and reopen this one to see the latest."
+record:
+  start: "Record calls through a proxy…"
+  title: "Recording through a proxy"
+  stopped: "Not recording."
+  badge: "Recording · %{n}"
+  badge_hint: "The recording proxy on port %{port}: what it caught, and saving it as a collection"
+  copy: "Copy the proxy address"
+  hint: "Point an app, a script or a test run at this proxy and every http:// call it makes is passed on and recorded: curl -x %{proxy} …, or HTTP_PROXY=%{proxy}. https:// calls go through too but can't be read, so they aren't recorded."
+  empty: "Nothing yet. Calls through the proxy show up here."
+  tunnels: "Passed on unread (https): %{hosts}"
+  stop: "Stop, keep nothing"
+  save: "Save %{n} as a collection"
+  saved: "Saved %{what} as “%{name}”, a folder for each host, each response kept as a mock example. Auth headers and cookies are kept too: review them before you share it."
+  collection_name: "Recorded %{when}"
 mock:
   start: "Serve its mocks on localhost"
   stop: "Stop the mock server"
