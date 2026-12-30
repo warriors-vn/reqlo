@@ -40,6 +40,33 @@ fn json_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result
     Ok(())
 }
 
+/// The `.json` and `.bru` files under `dir` with their text, relative and
+/// `/`-separated, leaving out hidden folders such as `.git` and
+/// `node_modules`: what a collection folder (one Reqlo wrote for Git, a
+/// Bruno one, a Postman data dump) is read from.
+pub fn folder_files(dir: &Path) -> Vec<(String, String)> {
+    let mut files = Vec::new();
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(at) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&at) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.') && name != "node_modules" && files.len() < 5000 {
+                    stack.push(path);
+                }
+            } else if name.ends_with(".bru") || name.ends_with(".json") {
+                let Ok(text) = std::fs::read_to_string(&path) else { continue };
+                let Ok(rel) = path.strip_prefix(dir) else { continue };
+                let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
+                files.push((rel, text));
+            }
+        }
+    }
+    files
+}
+
 /// Removes the folders under `dir` left empty, not `dir` itself.
 fn prune_empty(dir: &Path) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };

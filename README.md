@@ -30,6 +30,7 @@ Features
 * **New version notice**: once a day Reqlo asks GitHub for the latest release and tells you once when a newer one is out, with a link to what's new; turn it off in Settings.
 * **More than one window**: Ctrl+Alt+N (⌘⌥N) opens another window on the same data, with its own tabs; what one window saves shows up in the others within a couple of seconds.
 * **Password-protected workspace export**: a workspace export leaves secrets out, unless you give it a password: then it keeps them and encrypts the whole file (AES-256-GCM, with a key drawn from the password by PBKDF2-SHA256). Importing it asks for the password.
+* **`reqlo run` in CI**: run a collection folder or file straight from the repo, with a Docker image and a GitHub Action for it ([below](#in-ci)).
 * **Secrets from your password manager**: give a variable the value `op://vault/item/field` (1Password), `bw://item/field` (Bitwarden) or `vault://path#field` (HashiCorp Vault) and Reqlo reads it with `op`, `bw` or `vault` when a send or run needs it, in the app and in `reqlo run`. What it reads stays in memory for five minutes and is masked in History.
 * **Daily backups**: once a day Reqlo copies its whole database into a `backups` folder beside it and keeps the last 7; Settings lists them, and any one brings this workspace back as it was that day, with Undo. Settings turns it off.
 * **Big responses stay smooth**: a body of several megabytes, up to 128 MB, is shown whole: JSON pretty-printed in the background and drawn a screenful of lines at a time, with its own search that jumps between matches; double-click a line to copy it.
@@ -95,6 +96,27 @@ reqlo run "Shop API" --env Staging --data orders.csv --junit results.xml
 ```
 
 It prints each request's result and exits 0 when all pass, 1 when any fails, and 2 when it can't run. `--folder` runs one folder, `--iterations` repeats the run, `--bail` stops at the first failure, `--retries 2` sends a request again when it gets no response, a 5xx or a 429, `--json` writes a JSON report, and `--html` writes a one-page HTML report to attach to the job. `--var name=value` sets a variable over the environment's. Run `reqlo run --help` for every option.
+
+#### In CI
+
+Instead of a collection's name, give `reqlo run` a file or folder in the repo: a collection synced to a folder for Git, a Bruno folder, or a Reqlo, Postman, Insomnia or OpenAPI file. `--env-file` takes a Postman environment or globals file, or a `.env` file. Nothing of the app's data is read or kept, so it runs on a fresh machine:
+
+```sh
+reqlo run api/ --env-file .env.staging --var token=$API_TOKEN --junit results.xml
+```
+
+The Docker image `ghcr.io/warriors-vn/reqlo` has just the command line, and the GitHub Action wraps it:
+
+```yaml
+- uses: warriors-vn/reqlo@main
+  with:
+    collection: api/
+    env-file: .env.staging
+    vars: token=${{ secrets.API_TOKEN }}
+    junit: results.xml
+```
+
+`docker run --rm -v "$PWD:/work" ghcr.io/warriors-vn/reqlo run api/` does the same anywhere else (GitLab, Jenkins, a laptop).
 
 `reqlo send` sends one saved request and writes the response body to stdout, so it pipes into other tools:
 

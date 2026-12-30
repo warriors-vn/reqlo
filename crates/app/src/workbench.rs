@@ -1837,26 +1837,7 @@ impl Workbench {
         if dir.is_file() {
             return self.import_file(dir, window, cx);
         }
-        let mut files = Vec::new();
-        let mut stack = vec![dir.to_path_buf()];
-        while let Some(at) = stack.pop() {
-            let Ok(entries) = std::fs::read_dir(&at) else { continue };
-            for entry in entries.flatten() {
-                let path = entry.path();
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if path.is_dir() {
-                    // Not into .git, node_modules and the like.
-                    if !name.starts_with('.') && name != "node_modules" && files.len() < 5000 {
-                        stack.push(path);
-                    }
-                } else if name.ends_with(".bru") || name.ends_with(".json") {
-                    let Ok(text) = std::fs::read_to_string(&path) else { continue };
-                    let Ok(rel) = path.strip_prefix(dir) else { continue };
-                    let rel = rel.components().map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/");
-                    files.push((rel, text));
-                }
-            }
-        }
+        let mut files = reqlo_core::git_sync::folder_files(dir);
         if reqlo_core::git_export::looks_like(&files) {
             return self.sync_git_folder(&files, window, cx);
         }

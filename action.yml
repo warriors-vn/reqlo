@@ -1,0 +1,73 @@
+name: Reqlo run
+description: Run a Reqlo collection kept in the repo and fail the job when a request's checks fail.
+branding:
+  icon: send
+  color: blue
+
+inputs:
+  collection:
+    description: >-
+      The collection to run: a folder Reqlo synced for Git, a Bruno folder, or a Reqlo, Postman,
+      Insomnia or OpenAPI file, relative to the repo.
+    required: true
+  env-file:
+    description: A Postman environment or globals file, or a .env file, for the variables.
+    required: false
+  environment:
+    description: An environment by name, when the collection file carries some.
+    required: false
+  folder:
+    description: Run only this folder of the collection.
+    required: false
+  vars:
+    description: "Variables over everything else, one name=value a line (put secrets in from secrets: ...)."
+    required: false
+  data:
+    description: A CSV or JSON data file, one iteration per row.
+    required: false
+  junit:
+    description: Where to write a JUnit XML report.
+    required: false
+  html:
+    description: Where to write an HTML report.
+    required: false
+  args:
+    description: Any other options of reqlo run, such as --bail or --retries 2.
+    required: false
+  version:
+    description: The Reqlo image tag to use.
+    required: false
+    default: latest
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COLLECTION: ${{ inputs.collection }}
+        ENV_FILE: ${{ inputs.env-file }}
+        ENVIRONMENT: ${{ inputs.environment }}
+        FOLDER: ${{ inputs.folder }}
+        VARS: ${{ inputs.vars }}
+        DATA: ${{ inputs.data }}
+        JUNIT: ${{ inputs.junit }}
+        HTML: ${{ inputs.html }}
+        ARGS: ${{ inputs.args }}
+        IMAGE: ghcr.io/warriors-vn/reqlo:${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        args=(run "$COLLECTION")
+        [[ -n "$ENV_FILE" ]] && args+=(--env-file "$ENV_FILE")
+        [[ -n "$ENVIRONMENT" ]] && args+=(--env "$ENVIRONMENT")
+        [[ -n "$FOLDER" ]] && args+=(--folder "$FOLDER")
+        [[ -n "$DATA" ]] && args+=(--data "$DATA")
+        [[ -n "$JUNIT" ]] && args+=(--junit "$JUNIT")
+        [[ -n "$HTML" ]] && args+=(--html "$HTML")
+        while IFS= read -r line; do
+          [[ -n "${line// }" ]] && args+=(--var "$line")
+        done <<< "$VARS"
+        read -r -a extra <<< "$ARGS"
+        args+=("${extra[@]}")
+        # Host networking, so services the job started on localhost answer.
+        docker run --rm --network host --user "$(id -u):$(id -g)" \
+          -v "$GITHUB_WORKSPACE:/work" -w /work "$IMAGE" "${args[@]}"

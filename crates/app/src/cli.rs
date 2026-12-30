@@ -16,9 +16,15 @@ use crate::workbench::{Main, history_entry, post_script_context, pre_script_cont
 
 const RUN_USAGE: &str = "\
 Usage: reqlo run <collection> [options]
+       reqlo run <file or folder> [options]
 
 Runs every request in a collection, or in one of its folders, the way the
 Runner does. Exits 0 when all pass, 1 when any fails, 2 when it can't run.
+
+The collection can be a file or folder instead of one in the app: a folder
+Reqlo exported or synced for Git, a Bruno folder, or a Reqlo, Postman,
+Insomnia or OpenAPI file. Nothing of the app is read or kept then, which
+suits CI.
 
 Options:
   -f, --folder <name>       Run only this folder of the collection
@@ -26,6 +32,9 @@ Options:
   -e, --env <name>          The environment (default: the one selected in the app;
                             \"none\" for none)
       --var <name=value>    Set a variable over everything else; repeatable
+      --env-file <file>     Use a Postman environment or globals file, or a
+                            .env file (with a file or folder to run)
+  -c, --collection <name>   Which collection of a workspace file to run
   -d, --data <file>         A CSV or JSON file: one iteration per row, its
                             columns as variables
   -n, --iterations <n>      Run this many times, without a data file
@@ -87,6 +96,9 @@ struct Options {
     json: Option<String>,
     include: bool,
     output: Option<String>,
+    env_file: Option<String>,
+    /// The database to use instead of the app's.
+    store: Option<std::path::PathBuf>,
 }
 
 fn parse(command: Command, args: &[String]) -> Result<Options, String> {
@@ -137,7 +149,8 @@ fn parse(command: Command, args: &[String]) -> Result<Options, String> {
             "--junit" if run => o.junit = Some(value()?),
             "--json" if run => o.json = Some(value()?),
             "--html" if run => o.html = Some(value()?),
-            "-c" | "--collection" if !run => o.collection = Some(value()?),
+            "-c" | "--collection" => o.collection = Some(value()?),
+            "--env-file" if run => o.env_file = Some(value()?),
             "-i" | "--include" if !run => o.include = true,
             "-o" | "--output" if !run => o.output = Some(value()?),
             f if f.starts_with('-') && f.len() > 1 => return Err(format!("Unknown option {f}.")),
@@ -301,8 +314,11 @@ impl Session {
     /// The workspace and environment the options name, and a client set up
     /// with the saved proxy, certificates and cookies.
     fn open(options: &Options) -> Result<Self, String> {
-        let path = Store::default_path();
-        let store = Store::open_sealed(&path).map_err(|e| format!("can't open {}: {e}", path.display()))?;
+        let store = match &options.store {
+            Some(path) => Store::open(path),
+            None => Store::open_sealed(&Store::default_path()),
+        }
+        .map_err(|e| format!("can't open the database: {e}"))?;
         let workspaces = store.workspaces().map_err(|e| e.to_string())?;
         let workspace = match &options.workspace {
             Some(w) => find(&workspaces, w, "workspace", |w| &w.id, |w| &w.name)?.clone(),
@@ -337,7 +353,122 @@ impl Session {
     }
 }
 
-fn run(options: Options) -> Result<bool, String> {
+/// A database of its own, for running a file or folder, gone once the run
+/// is.
+struct Scratch(std::path::PathBuf);
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        for end in ["", "-wal", "-shm", "-journal"] {
+            let mut path = self.0.clone().into_os_string();
+            path.push(end);
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// When the collection named is a file or folder, brings it into a scratch
+/// database and points `options` at it.
+fn from_files(options: &mut Options) -> Result<Option<Scratch>, String> {
+    use reqlo_core::export::Export;
+    use reqlo_core::model::{Collection, Workspace};
+
+    let at = std::path::Path::new(&options.target);
+    if !at.exists() {
+        if options.env_file.is_some() {
+            return Err(format!("--env-file is for running a file or folder, and there's no “{}”.", options.target));
+        }
+        return Ok(None);
+    }
+    let (export, mut environments, warnings) = if at.is_dir() {
+        let files = reqlo_core::git_sync::folder_files(at);
+        if reqlo_core::git_export::looks_like(&files) {
+            let (export, warnings) = reqlo_core::git_export::read(&files)?;
+            (Export::Collection(export), Vec::new(), warnings)
+        } else if files.iter().any(|(p, _)| p.ends_with(".bru")) {
+            let mut c = reqlo_core::bruno::parse_folder(&files);
+            if let Export::Collection(col) = &mut c.export
+                && col.collection.name.is_empty()
+            {
+                col.collection.name = at.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            }
+            (c.export, c.environments, c.warnings)
+        } else {
+            return Err(format!(
+                "{} isn't a collection folder: it has neither a _collection.json nor .bru files.",
+                at.display()
+            ));
+        }
+    } else {
+        let text = std::fs::read_to_string(at).map_err(|e| format!("can't read {}: {e}", at.display()))?;
+        let imported = reqlo_core::import::parse(&text).map_err(|e| format!("{}: {e}", at.display()))?;
+        (imported.export, imported.environments, imported.warnings)
+    };
+    for w in &warnings {
+        eprintln!("reqlo: {w}");
+    }
+
+    let path =
+        std::env::temp_dir().join(format!("reqlo-run-{}-{}.db", std::process::id(), reqlo_core::model::new_id()));
+    let scratch = Scratch(path.clone());
+    let store = Store::open(&path).map_err(|e| format!("can't make a scratch database: {e}"))?;
+    let failed = |e: reqlo_store::StoreError| e.to_string();
+    let workspace = Workspace { name: "CI".into(), ..Workspace::default() };
+    store.put(&workspace).map_err(failed)?;
+    let ws = store.import(export, &workspace.id).map_err(failed)?;
+    let mut globals = Vec::new();
+    if let Some(file) = &options.env_file {
+        let text = std::fs::read_to_string(file).map_err(|e| format!("can't read {file}: {e}"))?;
+        let name = std::path::Path::new(file).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        match reqlo_core::postman_env::read(&text) {
+            Some(p) if p.globals => globals = p.variables,
+            Some(p) => {
+                environments.push(Environment { name: p.name, variables: p.variables, ..Environment::default() })
+            }
+            None => environments.push(Environment {
+                name: reqlo_core::dotenv::environment_name(&name),
+                variables: reqlo_core::dotenv::variables(&reqlo_core::dotenv::parse(&text).pairs),
+                ..Environment::default()
+            }),
+        }
+        // The file's environment is the one used, unless --env names another.
+        if options.env.is_none() {
+            options.env = environments.last().map(|e| e.id.clone());
+        }
+    }
+    for mut env in environments {
+        env.workspace_id = ws.clone();
+        store.put(&env).map_err(failed)?;
+    }
+    if !globals.is_empty() {
+        let mut w = store.workspaces().map_err(failed)?.into_iter().find(|w| w.id == ws).ok_or("the workspace went")?;
+        w.globals = globals;
+        store.put(&w).map_err(failed)?;
+    }
+    let imported = store.workspaces().map_err(failed)?.into_iter().find(|w| w.id == ws).ok_or("the workspace went")?;
+    let collections: Vec<Collection> = store.load(imported).map_err(failed)?.collections;
+    let collection = match (&options.collection, collections.as_slice()) {
+        (Some(c), _) => find(&collections, c, "collection", |x| &x.id, |x| &x.name)?,
+        (None, [one]) => one,
+        (None, []) => return Err(format!("There's no collection in {}.", at.display())),
+        (None, _) => {
+            let names: Vec<String> = collections.iter().map(|c| format!("“{}”", c.name)).collect();
+            return Err(format!(
+                "{} holds {} collections: pick one with --collection ({}).",
+                at.display(),
+                names.len(),
+                names.join(", ")
+            ));
+        }
+    };
+    options.target = collection.id.clone();
+    options.workspace = Some(ws);
+    options.store = Some(path);
+    Ok(Some(scratch))
+}
+
+fn run(mut options: Options) -> Result<bool, String> {
+    let _scratch = from_files(&mut options)?;
     let mut session = Session::open(&options)?;
     let data = &session.data;
     let collection = find(&data.collections, &options.target, "collection", |c| &c.id, |c| &c.name)?.clone();
@@ -789,6 +920,55 @@ mod tests {
 
     fn args(text: &str) -> Vec<String> {
         text.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn a_folder_in_the_repo_runs_without_the_app() {
+        use reqlo_core::export::CollectionExport;
+        use reqlo_core::model::Collection;
+        let dir = std::env::temp_dir().join(format!("reqlo-cli-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let collection = Collection { name: "Shop".into(), ..Collection::default() };
+        let request = ApiRequest {
+            name: "Ping".into(),
+            url: "{{base}}/ping".into(),
+            collection_id: Some(collection.id.clone()),
+            ..ApiRequest::default()
+        };
+        let export = CollectionExport {
+            schema: "reqlo.collection".into(),
+            version: reqlo_core::export::SCHEMA_VERSION,
+            exported_at: 0,
+            collection,
+            folders: Vec::new(),
+            requests: vec![request],
+        };
+        for f in reqlo_core::git_export::files(&export) {
+            let path = dir.join("api").join(&f.path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, f.content).unwrap();
+        }
+        std::fs::write(dir.join(".env.staging"), "base=http://localhost:9\n").unwrap();
+
+        let mut o = parse(
+            Command::Run,
+            &args(&format!("{} --env-file {}", dir.join("api").display(), dir.join(".env.staging").display())),
+        )
+        .unwrap();
+        let scratch = from_files(&mut o).unwrap().expect("a folder is read");
+        let session = Session::open(&o).unwrap();
+        assert_eq!(session.data.collections[0].name, "Shop");
+        assert_eq!(session.data.requests[0].name, "Ping");
+        let env = session.env.as_ref().expect("the file's environment is used");
+        assert_eq!((env.name.as_str(), env.variables[0].value.as_str()), ("staging", "http://localhost:9"));
+        let db = scratch.0.clone();
+        drop(session);
+        drop(scratch);
+        assert!(!db.exists(), "the scratch database goes with the run");
+
+        let mut o = parse(Command::Run, &args("Shop --env-file x.env")).unwrap();
+        assert!(from_files(&mut o).is_err(), "--env-file needs a file or folder to run");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
