@@ -45,6 +45,7 @@ pub mod resolve;
 pub mod run_html;
 pub mod runner;
 pub mod script;
+pub mod sealed;
 pub mod search;
 pub mod snippet;
 pub mod sse;

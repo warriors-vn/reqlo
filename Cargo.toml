@@ -12,3 +12,8 @@ publish = false
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Password-protected exports draw their key with 600k PBKDF2 rounds: slow
+# enough unoptimized to stall a debug build for seconds.
+[profile.dev.package.ring]
+opt-level = 3

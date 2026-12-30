@@ -18,6 +18,7 @@ mod preview;
 pub(crate) mod proxy;
 mod replace;
 mod run;
+mod sealed;
 mod search;
 mod settings;
 mod spec_sync;
@@ -1853,6 +1854,14 @@ impl Workbench {
                 );
             }
         };
+        if reqlo_core::sealed::is_sealed(&text) {
+            return self.ask_import_password(path.to_path_buf(), text, window, cx);
+        }
+        self.import_text(path, text, window, cx);
+    }
+
+    /// Imports a file's text, already read (and opened, if it was sealed).
+    fn import_text(&mut self, path: &std::path::Path, text: String, window: &mut Window, cx: &mut Context<Self>) {
         let file_name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(incoming) = env_files::Incoming::read(&file_name, &text) {
             return self.import_variables(None, &file_name, incoming, window, cx);
@@ -1952,7 +1961,8 @@ impl Workbench {
         self.reload(window, cx);
     }
 
-    fn export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The workspace without its secrets, in the clear.
+    fn export_plain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut export = match self.store.export_workspace(&self.data.workspace.id) {
             Ok(Some(e)) => e,
             Ok(None) => return,
