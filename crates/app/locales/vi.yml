@@ -196,6 +196,16 @@ request:
   times_out: "Hết giờ sau %{after}"
   attach_failed: "Không đính kèm được %{path}: %{error}"
   error: "Lỗi: %{error}"
+big:
+  find: "Tìm trong body"
+  preparing: "Đang định dạng body…"
+  searching: "Đang tìm…"
+  lines: "%{n} dòng"
+  none: "Không thấy"
+  hit: "%{at} / %{n}"
+  hit_many: "%{at} / hơn %{n}"
+  copied: "Đã chép dòng"
+  copy_hint: "Bấm đúp một dòng để chép"
 response:
   version: "Phiên bản HTTP của response"
   filter: "Lọc JSON: $.data.items[*].id"
@@ -228,7 +238,7 @@ response:
     one: "Đã copy 1 dòng dạng CSV."
     other: "Đã copy %{n} dòng dạng CSV."
   preview_failed: "Không mở được bản xem trước: %{error}"
-  clipped: "Đang hiện %{shown} đầu tiên trong %{total} dạng văn bản. Lưu ra file để xem hết."
+  clipped: "Đang hiện %{shown} đầu tiên của %{total}: phần sau không được giữ lại."
   table_size: "%{rows}, %{columns}"
   rows:
     one: "1 dòng"

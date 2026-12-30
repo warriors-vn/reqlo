@@ -2,6 +2,7 @@
 //! variables, inheritance and turning a saved request into wire bytes.
 
 pub mod aws_sigv4;
+pub mod big_text;
 pub mod bruno;
 pub mod check;
 pub mod compare;

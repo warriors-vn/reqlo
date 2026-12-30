@@ -3,6 +3,7 @@
 mod assertion_editor;
 mod assets;
 mod auth_editor;
+mod big_view;
 mod cli;
 mod code_view;
 mod curl_import;

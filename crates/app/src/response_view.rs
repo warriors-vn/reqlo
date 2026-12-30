@@ -31,7 +31,11 @@ impl ResponseView {
             return;
         }
         let Some(body) = self.panes().iter().position(|p| *p == Pane::Body) else { return };
-        if self.tab != body {
+        if self.clipped {
+            self.tab = body;
+            self.big.update(cx, |b, cx| b.focus_search(window, cx));
+            cx.notify();
+        } else if self.tab != body {
             self.tab = body;
             cx.notify();
             cx.on_next_frame(window, |this, window, cx| this.open_search(window, cx));
@@ -100,7 +104,7 @@ enum Pane {
 /// arrives.
 const MAX_EVENTS: usize = 1000;
 const MAX_LIVE_TEXT: usize = 100 * 1024;
-/// Bodies over this are shown cut, as plain text: pretty-printing,
+/// Bodies over this are drawn by `BigView` rather than the editor:
 /// highlighting and wrapping megabytes in the editor freezes the window.
 const MAX_SHOWN: usize = 1024 * 1024;
 /// The most rows the Table pane draws; Copy CSV takes them all.
@@ -123,8 +127,9 @@ pub struct ResponseView {
     pretty: bool,
     /// The body isn't text.
     binary: bool,
-    /// The body is over `MAX_SHOWN`, so Body shows only its start.
+    /// The body is over `MAX_SHOWN`, so `big` draws it.
     clipped: bool,
+    big: Entity<crate::big_view::BigView>,
     /// Whether "Save as mock" is offered: only for the open request's own
     /// response, not a history entry's.
     mockable: bool,
@@ -235,17 +240,6 @@ fn show(editor: &Entity<EditorState>, text: String, language: &str, window: &mut
     });
 }
 
-/// The start of a body too large to show whole, as text.
-fn clipped_body(response: &Response) -> String {
-    let head = &response.body[..response.body.len().min(MAX_SHOWN)];
-    let mut text = String::from_utf8_lossy(head).into_owned();
-    // A character the cut split in two.
-    while text.ends_with('\u{FFFD}') {
-        text.pop();
-    }
-    text
-}
-
 /// The highlighting for a response body, from its Content-Type, or from the
 /// text itself when the server didn't say.
 pub fn language_for(response: &Response, shown: &str) -> &'static str {
@@ -298,6 +292,7 @@ impl ResponseView {
             pretty: false,
             binary: false,
             clipped: false,
+            big: cx.new(|cx| crate::big_view::BigView::new(window, cx)),
             mockable: false,
             trend: Vec::new(),
             json: None,
@@ -433,9 +428,17 @@ impl ResponseView {
 
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.panes();
-        self.clipped = response.as_ref().is_some_and(|r| r.body.len() > MAX_SHOWN);
+        self.clipped = response.as_ref().is_some_and(|r| r.body.len() > MAX_SHOWN && r.error.is_none());
+        match response.as_ref().filter(|_| self.clipped) {
+            Some(r) => {
+                let json = language_for_type(r.content_type(), &String::from_utf8_lossy(&r.body[..64])) == "json";
+                let body = r.body.clone();
+                self.big.update(cx, |b, cx| b.set(body, json, cx));
+            }
+            None => self.big.update(cx, |b, _| b.clear()),
+        }
         let (text, language, raw) = match &response {
-            Some(r) if self.clipped => (clipped_body(r), "text", String::new()),
+            Some(_) if self.clipped => (String::new(), "text", String::new()),
             Some(r) => {
                 let text = display_body(r);
                 let language = language_for(r, &text);
@@ -444,7 +447,11 @@ impl ResponseView {
             None => Default::default(),
         };
         self.pretty = language == "json" && raw != text;
-        self.binary = response.as_ref().is_some_and(|r| r.error.is_none() && std::str::from_utf8(&r.body).is_err());
+        self.binary = response.as_ref().is_some_and(|r| {
+            // A big body is checked by its start: the whole would take a while.
+            let body = if self.clipped { &r.body[..r.body.len().min(64 * 1024)] } else { &r.body[..] };
+            r.error.is_none() && std::str::from_utf8(body).is_err_and(|e| e.error_len().is_some())
+        });
         self.json = response
             .as_ref()
             .filter(|r| language == "json" && !self.clipped && r.error.is_none())
@@ -608,17 +615,19 @@ impl Render for ResponseView {
         } else if pane == Pane::Body && self.clipped {
             v_flex()
                 .size_full()
-                .child(
-                    div().px_3().py_1().text_xs().text_color(muted).child(
-                        t!(
-                            "response.clipped",
-                            shown = crate::theme::format_bytes(MAX_SHOWN),
-                            total = crate::theme::format_bytes(r.body.len()),
-                        )
-                        .into_owned(),
-                    ),
-                )
-                .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))
+                .when(r.truncated, |el| {
+                    el.child(
+                        div().px_3().py_1().text_xs().text_color(muted).child(
+                            t!(
+                                "response.clipped",
+                                shown = crate::theme::format_bytes(r.body.len()),
+                                total = crate::theme::format_bytes(r.size),
+                            )
+                            .into_owned(),
+                        ),
+                    )
+                })
+                .child(div().flex_1().min_h_0().child(self.big.clone()))
                 .into_any_element()
         } else if pane == Pane::Body && self.json.is_some() {
             v_flex()
@@ -1100,18 +1109,8 @@ fn render_timing(total: std::time::Duration, timing: reqlo_http::Timing, cx: &Ap
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SHOWN, clipped_body, language_for, mock_problem};
+    use super::{language_for, mock_problem};
     use crate::net::Response;
-
-    #[test]
-    fn a_clipped_body_does_not_end_in_half_a_character() {
-        // "é" is two bytes: the cut lands between them.
-        let mut body = vec![b'a'; MAX_SHOWN - 1];
-        body.extend("é".repeat(10).as_bytes());
-        let text = clipped_body(&Response { body, ..Response::default() });
-        assert_eq!(text.len(), MAX_SHOWN - 1);
-        assert!(text.ends_with('a'));
-    }
 
     fn response(content_type: Option<&str>) -> Response {
         Response {

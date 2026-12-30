@@ -197,6 +197,16 @@ request:
   times_out: "Times out after %{after}"
   attach_failed: "Couldn't attach %{path}: %{error}"
   error: "Error: %{error}"
+big:
+  find: "Find in body"
+  preparing: "Formatting the body…"
+  searching: "Searching…"
+  lines: "%{n} lines"
+  none: "Not found"
+  hit: "%{at} of %{n}"
+  hit_many: "%{at} of over %{n}"
+  copied: "Line copied"
+  copy_hint: "Double-click a line to copy it"
 response:
   version: "The HTTP version the response came over"
   filter: "Filter JSON: $.data.items[*].id"
@@ -229,7 +239,7 @@ response:
     one: "Copied 1 row as CSV."
     other: "Copied %{n} rows as CSV."
   preview_failed: "Couldn't open the preview: %{error}"
-  clipped: "Showing the first %{shown} of %{total} as plain text. Save it to a file to see it all."
+  clipped: "Showing the first %{shown} of %{total}: the rest wasn't kept."
   table_size: "%{rows}, %{columns}"
   rows:
     one: "1 row"

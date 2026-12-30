@@ -13,7 +13,7 @@ use reqlo_http::{ClientCert, CookieHeader, CookieStore, HttpClient, OutgoingRequ
 use url::Url;
 
 /// The most body kept in memory for display; the rest is counted, not kept.
-pub const MAX_BODY: usize = 50 * 1024 * 1024;
+pub const MAX_BODY: usize = 128 * 1024 * 1024;
 
 /// How long a browser sign-in may take.
 const SIGN_IN_TIMEOUT: Duration = Duration::from_secs(300);
