@@ -49,6 +49,11 @@ settings:
   backup_hint: Export saves a backup file, leaving out tokens, passwords and keys typed into requests. Restore replaces this workspace, history included, and keeps it so you can undo.
   danger_zone: Danger zone
   erase: Erase all local data
+backup:
+  switch: "Back up every day, keeping the last %{n}"
+  restore: Restore
+  confirm_title: "Restore the backup from %{day}?"
+  empty: this backup holds no workspace.
 restore:
   confirm_title: Restore a workspace backup?
   confirm_text: The workspace in the backup file replaces this one. This one is kept, so the restore can be undone.

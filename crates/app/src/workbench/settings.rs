@@ -139,6 +139,18 @@ impl Workbench {
             }
             Err(e) => return self.notify_error(failed(e.to_string()), window, cx),
         };
+        self.restore_export(backup, window, cx);
+    }
+
+    /// Makes `backup` this workspace, keeping the one it replaces so the
+    /// restore can be undone.
+    pub(super) fn restore_export(
+        &mut self,
+        backup: export::WorkspaceExport,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let failed = |why: String| t!("restore.failed", why = why).into_owned();
         let title = t!("restore.done", name = backup.workspace.name).into_owned();
         let counts = [
             plural("restore.requests", backup.requests.len()),
@@ -230,6 +242,8 @@ impl Workbench {
             let Some(wb) = this.upgrade() else { return dialog };
             let language = crate::i18n::picked(&wb.read(cx).store);
             let update_check = wb.read(cx).update_check_on();
+            let auto_backup = wb.read(cx).auto_backup_on();
+            let backups = wb.read(cx).backups_dir().map(|d| super::backup::list(&d)).unwrap_or_default();
             let (appearance, can_undo, name, collections, requests, environments, proxy, certs) = {
                 let wb = wb.read(cx);
                 (
@@ -405,7 +419,44 @@ impl Workbench {
                                         )
                                     }),
                             )
-                            .child(div().text_xs().text_color(muted).child(t!("settings.backup_hint").into_owned())),
+                            .child(div().text_xs().text_color(muted).child(t!("settings.backup_hint").into_owned()))
+                            .child(
+                                Switch::new("settings-auto-backup")
+                                    .checked(auto_backup)
+                                    .label(t!("backup.switch", n = super::backup::KEEP).into_owned())
+                                    .on_click({
+                                        let wb = wb.downgrade();
+                                        move |on: &bool, _, cx| {
+                                            let on = *on;
+                                            let _ = wb.update(cx, |wb, cx| wb.set_auto_backup(on, cx));
+                                        }
+                                    }),
+                            )
+                            .children(backups.into_iter().enumerate().map(|(i, b)| {
+                                let wb = wb.downgrade();
+                                let size = crate::theme::format_bytes(b.size as usize);
+                                h_flex()
+                                    .justify_between()
+                                    .gap_4()
+                                    .py_1()
+                                    .border_b_1()
+                                    .border_color(border)
+                                    .text_sm()
+                                    .child(div().child(b.day.clone()))
+                                    .child(
+                                        h_flex().gap_2().child(div().text_xs().text_color(muted).child(size)).child(
+                                            Button::new(("restore-day", i))
+                                                .outline()
+                                                .xsmall()
+                                                .label(t!("backup.restore").into_owned())
+                                                .on_click(move |_, window, cx| {
+                                                    let b = b.clone();
+                                                    let _ = wb
+                                                        .update(cx, |wb, cx| wb.confirm_restore_backup(b, window, cx));
+                                                }),
+                                        ),
+                                    )
+                            })),
                     )
                     .child(
                         section(t!("settings.danger_zone")).child(

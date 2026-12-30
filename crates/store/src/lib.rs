@@ -246,6 +246,28 @@ impl Store {
         Ok(Self { conn, vault: Vault::plain("not set up") })
     }
 
+    /// Where the database is, unless it is in memory.
+    pub fn path(&self) -> Option<PathBuf> {
+        self.conn.path().filter(|p| !p.is_empty()).map(PathBuf::from)
+    }
+
+    /// Copies the database at `db` to a new file `to`, whole and consistent
+    /// even while the app writes to it. Its own connection, so it can run
+    /// off the UI thread.
+    pub fn backup_file(db: &Path, to: &Path) -> Result<()> {
+        let conn = Connection::open(db)?;
+        conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
+        Ok(())
+    }
+
+    /// A backup made by `backup_file`, read-only, its secrets opened with
+    /// this store's key.
+    pub fn open_backup(&self, path: &Path) -> Result<Self> {
+        let conn = Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        conn.query_row("SELECT count(*) FROM docs", [], |r| r.get::<_, i64>(0))?;
+        Ok(Self { conn, vault: self.vault.share() })
+    }
+
     /// Another connection to the same database with the same secrets key,
     /// for a second window.
     pub fn reopen(&self) -> Result<Self> {
@@ -792,6 +814,30 @@ mod tests {
             ..ApiRequest::default()
         };
         (ws, c, f, r)
+    }
+
+    #[test]
+    fn a_backup_is_the_whole_database_secrets_still_sealed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("reqlo.db");
+        let store = Store::open(&path).unwrap().with_vault(Vault::memory()).unwrap();
+        let (mut ws, c, _, r) = sample();
+        ws.globals.push(reqlo_core::model::Kv { secret: Some(true), ..reqlo_core::model::Kv::new("token", "hunter2") });
+        store.put(&ws).unwrap();
+        store.put(&c).unwrap();
+        store.put(&r).unwrap();
+        let copy = dir.path().join("backups").join("reqlo-2026-12-30.db");
+        std::fs::create_dir_all(copy.parent().unwrap()).unwrap();
+        // Taken while `store` still has the database open.
+        Store::backup_file(&store.path().unwrap(), &copy).unwrap();
+        assert!(!std::fs::read(&copy).unwrap().windows(7).any(|w| w == b"hunter2"));
+        store.put(&ApiRequest { name: "after".into(), ..r.clone() }).unwrap();
+        let backup = store.open_backup(&copy).unwrap();
+        let export = backup.export_workspace(&ws.id).unwrap().unwrap();
+        assert_eq!(export.workspace.globals, ws.globals);
+        assert_eq!(export.requests, vec![r]);
+        assert!(Store::backup_file(&path, &copy).is_err(), "an existing file isn't overwritten");
+        assert!(store.open_backup(&dir.path().join("none.db")).is_err());
     }
 
     #[test]

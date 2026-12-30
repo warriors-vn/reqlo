@@ -30,6 +30,7 @@ Features
 * **New version notice**: once a day Reqlo asks GitHub for the latest release and tells you once when a newer one is out, with a link to what's new; turn it off in Settings.
 * **More than one window**: Ctrl+Alt+N (⌘⌥N) opens another window on the same data, with its own tabs; what one window saves shows up in the others within a couple of seconds.
 * **Password-protected workspace export**: a workspace export leaves secrets out, unless you give it a password: then it keeps them and encrypts the whole file (AES-256-GCM, with a key drawn from the password by PBKDF2-SHA256). Importing it asks for the password.
+* **Daily backups**: once a day Reqlo copies its whole database into a `backups` folder beside it and keeps the last 7; Settings lists them, and any one brings this workspace back as it was that day, with Undo. Settings turns it off.
 * **Big responses stay smooth**: a body of several megabytes, up to 128 MB, is shown whole: JSON pretty-printed in the background and drawn a screenful of lines at a time, with its own search that jumps between matches; double-click a line to copy it.
 * **Filter JSON responses**: type a path such as `$.data.items[*].id` or `$..name` under a JSON body to see only that part; the filter stays for the next send.
 * **JSON as a table**: a JSON array of objects, or the part a filter picks, opens in a Table tab; click a column to sort it, and copy the rows as CSV.

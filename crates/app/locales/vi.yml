@@ -48,6 +48,11 @@ settings:
   backup_hint: Xuất ra một file sao lưu, bỏ qua token, mật khẩu và key đã gõ trong request. Khôi phục sẽ thay workspace này, kể cả lịch sử, và giữ lại bản cũ để hoàn tác được.
   danger_zone: Vùng nguy hiểm
   erase: Xoá toàn bộ dữ liệu trên máy
+backup:
+  switch: "Tự sao lưu mỗi ngày, giữ %{n} bản gần nhất"
+  restore: Khôi phục
+  confirm_title: "Khôi phục bản sao lưu ngày %{day}?"
+  empty: bản sao lưu này không có workspace nào.
 restore:
   confirm_title: Khôi phục từ bản sao lưu?
   confirm_text: Workspace trong file sao lưu sẽ thay workspace này. Bản hiện tại được giữ lại nên có thể hoàn tác.

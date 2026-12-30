@@ -1,6 +1,7 @@
 //! The main window: the collection tree on the left, the open request and its
 //! response on the right.
 
+mod backup;
 pub(crate) mod certs;
 mod compare_example;
 pub(crate) mod cookies;
@@ -340,6 +341,7 @@ impl Workbench {
         this.data_version = this.store.data_version();
         this.start_git_sync(window, cx);
         if !secondary {
+            this.start_backups(window, cx);
             this.check_for_update(window, cx);
             this.restore_tabs();
         }
