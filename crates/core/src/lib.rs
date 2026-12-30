@@ -38,6 +38,7 @@ pub mod openapi;
 pub mod openapi_export;
 pub mod openapi_sync;
 pub mod postman;
+pub mod postman_dump;
 pub mod postman_env;
 pub mod postman_export;
 pub mod redact;

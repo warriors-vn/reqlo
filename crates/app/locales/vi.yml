@@ -779,3 +779,10 @@ words:
   docs_dblclick: "Bấm đúp để sửa."
   auth_inherit: "Kế thừa"
   auth_none: "Không xác thực"
+
+postman_dump:
+  done: "Đã import từ Postman: %{collections}, %{environments} và %{globals} trong Globals."
+  not_postman: "%{path} là file zip nhưng không phải bản export dữ liệu của Postman: Reqlo chỉ import zip chứa collection và environment của Postman."
+  collections:
+    one: "1 collection"
+    other: "%{n} collection"

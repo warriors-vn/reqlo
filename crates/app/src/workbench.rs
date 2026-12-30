@@ -15,6 +15,7 @@ mod mock;
 mod onboarding;
 mod palette;
 mod picks;
+mod postman_dump;
 mod preview;
 pub(crate) mod proxy;
 mod replace;
@@ -1843,6 +1844,9 @@ impl Workbench {
         if reqlo_core::git_export::looks_like(&files) {
             return self.sync_git_folder(&files, window, cx);
         }
+        if reqlo_core::postman_dump::looks_like(&files) {
+            return self.import_postman_dump(reqlo_core::postman_dump::parse(&files), window, cx);
+        }
         files.retain(|(p, _)| p.ends_with(".bru") || p == "bruno.json");
         if !files.iter().any(|(p, _)| p.ends_with(".bru")) {
             return self.notify_error(t!("import.not_bruno", path = dir.display()).into_owned(), window, cx);
@@ -1864,6 +1868,23 @@ impl Workbench {
     }
 
     fn import_file(&mut self, path: &std::path::Path, window: &mut Window, cx: &mut Context<Self>) {
+        // Postman's "Export data" comes as a zip.
+        if let Ok(bytes) = std::fs::read(path)
+            && bytes.starts_with(b"PK\x03\x04")
+        {
+            let files = match reqlo_core::postman_dump::unzip(&bytes) {
+                Ok(files) => files,
+                Err(e) => return self.notify_error(e, window, cx),
+            };
+            if !reqlo_core::postman_dump::looks_like(&files) {
+                return self.notify_error(
+                    t!("postman_dump.not_postman", path = path.display()).into_owned(),
+                    window,
+                    cx,
+                );
+            }
+            return self.import_postman_dump(reqlo_core::postman_dump::parse(&files), window, cx);
+        }
         let text = match std::fs::read_to_string(path) {
             Ok(t) => t,
             Err(e) => {

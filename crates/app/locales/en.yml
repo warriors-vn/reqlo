@@ -780,3 +780,10 @@ words:
   docs_dblclick: "Double-click to edit."
   auth_inherit: "Inherit"
   auth_none: "No auth"
+
+postman_dump:
+  done: "Imported from Postman: %{collections}, %{environments} and %{globals} of globals."
+  not_postman: "%{path} is a zip, but not a Postman data export: Reqlo imports zips of Postman collections and environments."
+  collections:
+    one: "1 collection"
+    other: "%{n} collections"

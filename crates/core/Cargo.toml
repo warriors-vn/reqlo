@@ -25,3 +25,4 @@ sha1 = "0.11"
 sha2 = "0.11"
 url = "2.5.9"
 uuid = { version = "1.30.0", features = ["v4"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
