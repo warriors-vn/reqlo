@@ -20,6 +20,7 @@ icons! {
     "arrow-u-down-left",
     "broom",
     "git-diff",
+    "chart-line",
     "tree-structure",
     "sparkle",
     "shield-slash",
@@ -161,6 +162,7 @@ pub enum Ph {
     ShieldSlash,
     ShieldCheck,
     GitDiff,
+    ChartLine,
 }
 
 impl IconNamed for Ph {
@@ -183,6 +185,7 @@ impl IconNamed for Ph {
             Ph::ShieldSlash => "icons/shield-slash.svg",
             Ph::ShieldCheck => "icons/shield-check.svg",
             Ph::GitDiff => "icons/git-diff.svg",
+            Ph::ChartLine => "icons/chart-line.svg",
         }
         .into()
     }

@@ -461,7 +461,9 @@ impl Workbench {
                 let response = self.responses.get(id).cloned();
                 let sending = self.in_flight.as_ref().is_some_and(|(rid, _)| rid == id);
                 self.editor.update(cx, |e, cx| e.set_last_response(response.as_ref(), cx));
+                let trend = self.store.trend(id, TREND_SENDS).unwrap_or_default();
                 self.response.update(cx, |r, cx| {
+                    r.set_trend(trend, cx);
                     r.set_response(response, window, cx);
                     r.set_sending(sending, cx);
                 });
@@ -1295,10 +1297,14 @@ impl Workbench {
     fn finish(&mut self, id: String, response: Response, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_cookies();
         self.responses.insert(id.clone(), response.clone());
+        let trend = self.store.trend(&id, TREND_SENDS).unwrap_or_default();
         if self.main == Main::Request(id) {
             self.editor.update(cx, |e, cx| e.set_sending(false, cx));
             self.editor.update(cx, |e, cx| e.set_last_response(Some(&response), cx));
-            self.response.update(cx, |r, cx| r.set_response(Some(response), window, cx));
+            self.response.update(cx, |r, cx| {
+                r.set_trend(trend, cx);
+                r.set_response(Some(response), window, cx)
+            });
         }
         cx.notify();
     }
@@ -3107,6 +3113,8 @@ pub(crate) fn history_entry(
 /// Every sidebar row is this tall, with a pixel between rows, so the tree can
 /// be a uniform list.
 const TREE_ROW: f32 = 29.;
+/// How many of a request's last sends its trend chart shows.
+const TREND_SENDS: usize = 30;
 
 /// How far a tick of edge scrolling moves the tree for a drag at `pointer`:
 /// nothing in the middle, faster the nearer the pointer is to an edge (or past

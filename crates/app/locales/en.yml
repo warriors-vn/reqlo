@@ -704,3 +704,14 @@ spec_sync:
   gone:
     one: "%{n} request is no longer in the spec, and was kept:"
     other: "%{n} requests are no longer in the spec, and were kept:"
+trend:
+  hint: "How the last sends went"
+  title: "Response trend"
+  median: "median"
+  no_status: "no response"
+  sends:
+    one: "%{n} send"
+    other: "%{n} sends"
+  failed:
+    one: "%{n} failed"
+    other: "%{n} failed"

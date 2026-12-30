@@ -315,6 +315,27 @@ impl Store {
         self.list(Some(workspace_id), Some(limit))
     }
 
+    /// The request's last `limit` sends, oldest first, for its trend chart.
+    pub fn trend(&self, request_id: &str, limit: usize) -> Result<Vec<reqlo_core::trend::Point>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT json_extract(body, '$.executedAt'), json_extract(body, '$.durationMs'),
+               json_extract(body, '$.status'), json_extract(body, '$.ok')
+             FROM docs WHERE kind = 'history' AND json_extract(body, '$.requestId') = ?1
+             ORDER BY json_extract(body, '$.executedAt') DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![request_id, limit as i64], |r| {
+            Ok(reqlo_core::trend::Point {
+                at: r.get::<_, Option<i64>>(0)?.unwrap_or(0) as _,
+                ms: r.get::<_, Option<f64>>(1)?.unwrap_or(0.0),
+                status: r.get::<_, Option<i64>>(2)?.map(|s| s as u16),
+                ok: r.get::<_, Option<bool>>(3)?.unwrap_or(false),
+            })
+        })?;
+        let mut points = rows.collect::<std::result::Result<Vec<_>, _>>()?;
+        points.reverse();
+        Ok(points)
+    }
+
     pub fn add_history(&self, entry: &HistoryEntry) -> Result<()> {
         self.put(entry)?;
         // Pinned and favorite entries are what people come back for: kept

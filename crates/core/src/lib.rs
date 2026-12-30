@@ -49,6 +49,7 @@ pub mod snippet;
 pub mod sse;
 pub mod template;
 pub mod tree;
+pub mod trend;
 pub mod url_query;
 pub mod ws;
 

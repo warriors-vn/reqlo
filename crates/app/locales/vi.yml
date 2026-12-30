@@ -703,3 +703,14 @@ spec_sync:
   gone:
     one: "%{n} request không còn trong spec (vẫn giữ lại):"
     other: "%{n} request không còn trong spec (vẫn giữ lại):"
+trend:
+  hint: "Các lần gửi gần đây ra sao"
+  title: "Xu hướng response"
+  median: "trung vị"
+  no_status: "không có response"
+  sends:
+    one: "%{n} lần gửi"
+    other: "%{n} lần gửi"
+  failed:
+    one: "%{n} lỗi"
+    other: "%{n} lỗi"

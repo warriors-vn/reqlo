@@ -128,6 +128,8 @@ pub struct ResponseView {
     /// Whether "Save as mock" is offered: only for the open request's own
     /// response, not a history entry's.
     mockable: bool,
+    /// The open request's recent sends, oldest first, for the trend chart.
+    trend: Vec<reqlo_core::trend::Point>,
     /// A JSON body, parsed, for the filter.
     json: Option<serde_json::Value>,
     /// The body as Body shows it when nothing filters it.
@@ -297,6 +299,7 @@ impl ResponseView {
             binary: false,
             clipped: false,
             mockable: false,
+            trend: Vec::new(),
             json: None,
             shown: String::new(),
             filter,
@@ -423,6 +426,11 @@ impl ResponseView {
         }
     }
 
+    pub fn set_trend(&mut self, trend: Vec<reqlo_core::trend::Point>, cx: &mut Context<Self>) {
+        self.trend = trend;
+        cx.notify();
+    }
+
     pub fn set_response(&mut self, response: Option<Response>, window: &mut Window, cx: &mut Context<Self>) {
         let before = self.panes();
         self.clipped = response.as_ref().is_some_and(|r| r.body.len() > MAX_SHOWN);
@@ -514,6 +522,7 @@ impl Render for ResponseView {
                 None => div().text_color(muted).child(format_duration(r.duration)).into_any_element(),
             })
             .child(div().text_color(muted).child(format_bytes(r.size)))
+            .when(self.trend.len() >= 2, |el| el.child(render_trend(&self.trend, cx)))
             .when(!r.version.is_empty(), |el| {
                 el.child(
                     div()
@@ -957,6 +966,64 @@ fn fxhash(bytes: &[u8]) -> u64 {
 fn format_phase(d: std::time::Duration) -> String {
     let ms = d.as_secs_f64() * 1000.0;
     if ms < 10.0 { format!("{ms:.1} ms") } else { format_duration(d) }
+}
+
+/// How the request's recent sends went: a line of their times, the failed
+/// ones marked, with the median, the p95 and the failures above it.
+fn render_trend(points: &[reqlo_core::trend::Point], cx: &App) -> AnyElement {
+    use gpui_kit::component::chart::BarChart;
+    let theme = cx.theme();
+    let (ok, bad, muted) = (theme.chart_2, theme.danger, theme.muted_foreground);
+    let summary = reqlo_core::trend::summary(points);
+    let data: Vec<(usize, reqlo_core::trend::Point)> = points.iter().cloned().enumerate().collect();
+    let now = reqlo_core::model::now_ms();
+    let ms = |v: f64| format_duration(std::time::Duration::from_secs_f64(v / 1000.0));
+    let head = format!(
+        "{} · {} {} · p95 {} · {}",
+        crate::i18n::plural("trend.sends", summary.count),
+        t!("trend.median").into_owned(),
+        ms(summary.median_ms),
+        ms(summary.p95_ms),
+        crate::i18n::plural("trend.failed", summary.failed),
+    );
+    Popover::new("trend-popover")
+        .trigger(
+            Button::new("trend")
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(crate::assets::Ph::ChartLine))
+                .tooltip(t!("trend.hint").into_owned()),
+        )
+        .content(move |_, _, _| {
+            let data = data.clone();
+            v_flex()
+                .gap_2()
+                .p_1()
+                .w(px(420.))
+                .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("trend.title").into_owned()))
+                .child(div().text_xs().text_color(muted).child(head.clone()))
+                .child(
+                    div().h(px(160.)).child(
+                        BarChart::new(data)
+                            .band(|(i, _)| SharedString::from((i + 1).to_string()))
+                            .value(|(_, p)| p.ms)
+                            .fill(move |(_, p), _, _, _| if p.ok { ok } else { bad })
+                            .label_axis(false)
+                            .value_axis(true)
+                            .value_tick_format(ms)
+                            .tooltip_title(move |(_, p)| {
+                                let at = crate::i18n::ago(p.at, now);
+                                SharedString::from(match p.status {
+                                    Some(s) => format!("{s} · {at}"),
+                                    None => format!("{} · {at}", t!("trend.no_status")),
+                                })
+                            })
+                            .tooltip_value(move |_, v| SharedString::from(ms(v))),
+                    ),
+                )
+                .into_any_element()
+        })
+        .into_any_element()
 }
 
 /// The duration, opening where it went: a waterfall of the send's phases.
