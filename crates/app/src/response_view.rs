@@ -137,6 +137,8 @@ pub struct ResponseView {
     trend: Vec<reqlo_core::trend::Point>,
     /// A JSON body, parsed, for the filter.
     json: Option<serde_json::Value>,
+    /// An XML body as received, for the XPath filter.
+    xml: Option<String>,
     /// The body as Body shows it when nothing filters it.
     shown: String,
     /// A JSONPath that cuts Body down; kept from one response to the next.
@@ -213,12 +215,18 @@ pub fn mock_problem(response: &Response) -> Option<String> {
     }
 }
 
-/// Pretty-prints JSON; anything else is shown as text (lossy for binary).
+/// Pretty-prints JSON and indents XML; anything else is shown as text
+/// (lossy for binary).
 pub fn display_body(response: &Response) -> String {
     let text = String::from_utf8_lossy(&response.body);
     let looks_json = response.content_type().contains("json") || text.trim_start().starts_with(['{', '[']);
     if looks_json && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) {
         return serde_json::to_string_pretty(&value).unwrap_or_else(|_| text.into_owned());
+    }
+    let ct = response.content_type();
+    let looks_xml = (ct.contains("xml") && !ct.contains("html")) || text.trim_start().starts_with("<?xml");
+    if looks_xml && let Some(pretty) = reqlo_core::xml_path::pretty(&text) {
+        return pretty;
     }
     text.into_owned()
 }
@@ -296,6 +304,7 @@ impl ResponseView {
             mockable: false,
             trend: Vec::new(),
             json: None,
+            xml: None,
             shown: String::new(),
             filter,
             filter_note: None,
@@ -309,8 +318,25 @@ impl ResponseView {
     /// Shows in Body the part of the JSON body the filter picks, or all of
     /// it when the filter is empty.
     fn apply_filter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(json) = &self.json else { return };
         let path = self.filter.read(cx).value().trim().to_owned();
+        if let Some(xml) = &self.xml {
+            if path.is_empty() {
+                self.filter_note = None;
+                show(&self.body, self.shown.clone(), "xml", window, cx);
+            } else {
+                match reqlo_core::xml_path::select(xml, &path) {
+                    Ok(found) => {
+                        let n = found.len();
+                        self.filter_note =
+                            (n > 1).then(|| (false, format!("{n} match{}", if n == 1 { "" } else { "es" })));
+                        show(&self.body, found.join("\n"), "xml", window, cx);
+                    }
+                    Err(e) => self.filter_note = Some((true, e.to_string())),
+                }
+            }
+            return cx.notify();
+        }
+        let Some(json) = &self.json else { return };
         if path.is_empty() {
             self.filter_note = None;
             show(&self.body, self.shown.clone(), "json", window, cx);
@@ -446,7 +472,7 @@ impl ResponseView {
             }
             None => Default::default(),
         };
-        self.pretty = language == "json" && raw != text;
+        self.pretty = matches!(language, "json" | "xml") && raw != text;
         self.binary = response.as_ref().is_some_and(|r| {
             // A big body is checked by its start: the whole would take a while.
             let body = if self.clipped { &r.body[..r.body.len().min(64 * 1024)] } else { &r.body[..] };
@@ -456,10 +482,17 @@ impl ResponseView {
             .as_ref()
             .filter(|r| language == "json" && !self.clipped && r.error.is_none())
             .and_then(|r| serde_json::from_slice(&r.body).ok());
+        self.xml = response
+            .as_ref()
+            .filter(|r| language == "xml" && !self.clipped && r.error.is_none())
+            .map(|_| raw.clone())
+            .filter(|raw| reqlo_core::xml_path::pretty(raw).is_some());
+        let placeholder = if self.xml.is_some() { t!("response.filter_xml") } else { t!("response.filter") };
+        self.filter.update(cx, |f, cx| f.set_placeholder(placeholder.into_owned(), window, cx));
         self.shown = text.clone();
         show(&self.body, text, language, window, cx);
         self.table = None;
-        if self.json.is_some() && !self.filter.read(cx).value().trim().is_empty() {
+        if (self.xml.is_some() || self.json.is_some()) && !self.filter.read(cx).value().trim().is_empty() {
             self.apply_filter(window, cx);
         } else {
             self.filter_note = None;
@@ -468,7 +501,7 @@ impl ResponseView {
             self.sort_table();
         }
         if self.pretty {
-            show(&self.raw, raw, "json", window, cx);
+            show(&self.raw, raw, language, window, cx);
         }
         let events = response
             .as_ref()
@@ -629,7 +662,7 @@ impl Render for ResponseView {
                 })
                 .child(div().flex_1().min_h_0().child(self.big.clone()))
                 .into_any_element()
-        } else if pane == Pane::Body && self.json.is_some() {
+        } else if pane == Pane::Body && (self.json.is_some() || self.xml.is_some()) {
             v_flex()
                 .size_full()
                 .child(div().flex_1().min_h_0().child(Editor::new(&self.body).readonly(true).h_full()))

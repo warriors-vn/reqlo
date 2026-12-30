@@ -6847,6 +6847,7 @@ dependencies = [
  "prost-reflect",
  "protox",
  "ring",
+ "roxmltree",
  "rquickjs",
  "rustls-pki-types",
  "serde",

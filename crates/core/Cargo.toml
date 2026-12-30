@@ -17,6 +17,7 @@ prost = "0.14.6"
 prost-reflect = { version = "0.16", features = ["serde"] }
 protox = "0.10"
 ring = "0.17"
+roxmltree = "0.21"
 rquickjs = "0.15.0"
 rustls-pki-types = "1.16"
 serde = { version = "1.0.230", features = ["derive"] }

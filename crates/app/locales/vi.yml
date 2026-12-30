@@ -214,6 +214,7 @@ big:
 response:
   version: "Phiên bản HTTP của response"
   filter: "Lọc JSON: $.data.items[*].id"
+  filter_xml: "Lọc XML bằng XPath: //item[@id='7']/name"
   sending: "Đang gửi…"
   truncated: "Body đã bị cắt bớt khi hiển thị"
   mocked: "Từ mock"

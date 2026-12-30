@@ -64,6 +64,7 @@ pub mod trend;
 pub mod update_check;
 pub mod url_query;
 pub mod ws;
+pub mod xml_path;
 
 pub use inherit::Ancestors;
 pub use model::*;

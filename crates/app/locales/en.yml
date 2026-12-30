@@ -215,6 +215,7 @@ big:
 response:
   version: "The HTTP version the response came over"
   filter: "Filter JSON: $.data.items[*].id"
+  filter_xml: "Filter XML with XPath: //item[@id='7']/name"
   sending: "Sending…"
   truncated: "Body truncated for display"
   mocked: "Mocked"

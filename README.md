@@ -37,6 +37,7 @@ Features
 * **Daily backups**: once a day Reqlo copies its whole database into a `backups` folder beside it and keeps the last 7; Settings lists them, and any one brings this workspace back as it was that day, with Undo. Settings turns it off.
 * **Big responses stay smooth**: a body of several megabytes, up to 128 MB, is shown whole: JSON pretty-printed in the background and drawn a screenful of lines at a time, with its own search that jumps between matches; double-click a line to copy it.
 * **Filter JSON responses**: type a path such as `$.data.items[*].id` or `$..name` under a JSON body to see only that part; the filter stays for the next send.
+* **XML and SOAP responses**: shown indented, with the body as received under Raw. Filter them with XPath (`//User[@id='2']/Name`, `//item[last()]/@id`, `count(//item)`); a prefixed name such as `soap:Body` matches whatever namespace it is in. The same paths work in Extract and in Tests' body checks when the response is XML.
 * **JSON as a table**: a JSON array of objects, or the part a filter picks, opens in a Table tab; click a column to sort it, and copy the rows as CSV.
 * **Timing details**: click the duration to see where it went: DNS lookup, TCP connect, TLS handshake, waiting for the first byte, and the download, or that the send reused an open connection.
 * **Response trend**: the chart icon beside the duration shows the request's last 30 sends from history: how long each took, the failed ones in red, with the median, the p95 and how many failed.

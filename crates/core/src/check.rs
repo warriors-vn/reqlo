@@ -12,18 +12,26 @@ pub const MAX_PARSE: usize = 1_000_000;
 #[derive(Debug, Clone, PartialEq)]
 pub enum JsonBody {
     Parsed(Value),
+    /// An XML body, as text: paths in it are XPath.
+    Xml(String),
     NotJson,
     TooLarge,
 }
 
 impl JsonBody {
-    /// Parsed only when the response says it is JSON.
+    /// Parsed only when the response says it is JSON, or kept as XML when
+    /// it says that.
     pub fn read(content_type: &str, body: &[u8]) -> Self {
-        if !content_type.to_ascii_lowercase().contains("json") || body.is_empty() {
+        let ct = content_type.to_ascii_lowercase();
+        let xml = ct.contains("xml");
+        if !(ct.contains("json") || xml) || body.is_empty() {
             return Self::NotJson;
         }
         if body.len() > MAX_PARSE {
             return Self::TooLarge;
+        }
+        if xml {
+            return std::str::from_utf8(body).map_or(Self::NotJson, |t| Self::Xml(t.to_owned()));
         }
         serde_json::from_slice(body).map_or(Self::NotJson, Self::Parsed)
     }
@@ -195,19 +203,25 @@ fn evaluate_one(rule: &AssertionRule, observed: &Observed) -> Outcome {
             }
         }
         AssertionKind::JsonBody => {
-            let value = match observed.json {
-                JsonBody::Parsed(v) => v,
+            let path = &rule.path;
+            let actual = match observed.json {
+                JsonBody::Parsed(v) => match resolve_path(v, path) {
+                    Some(found) => stringify(found),
+                    None => return outcome(false, format!("{path} not found in response")),
+                },
+                JsonBody::Xml(text) => match crate::xml_path::value(text, path) {
+                    Ok(found) => found,
+                    Err(crate::xml_path::XmlError::NoMatch) => {
+                        return outcome(false, format!("{path} not found in response"));
+                    }
+                    Err(e) => return outcome(false, e.to_string()),
+                },
                 JsonBody::TooLarge => return outcome(false, "Response is too large to evaluate".into()),
                 JsonBody::NotJson => return outcome(false, "Response is not valid JSON".into()),
-            };
-            let path = &rule.path;
-            let Some(found) = resolve_path(value, path) else {
-                return outcome(false, format!("{path} not found in response"));
             };
             match op {
                 AssertionOperator::Exists => outcome(true, format!("{path} exists")),
                 AssertionOperator::Equals => {
-                    let actual = stringify(found);
                     let passed = &actual == expected;
                     outcome(
                         passed,
@@ -218,7 +232,7 @@ fn evaluate_one(rule: &AssertionRule, observed: &Observed) -> Outcome {
                         },
                     )
                 }
-                _ => describe(path, &stringify(found), true),
+                _ => describe(path, &actual, true),
             }
         }
         AssertionKind::Schema => {
@@ -229,7 +243,7 @@ fn evaluate_one(rule: &AssertionRule, observed: &Observed) -> Outcome {
             let value = match observed.json {
                 JsonBody::Parsed(v) => v,
                 JsonBody::TooLarge => return outcome(false, "Response is too large to evaluate".into()),
-                JsonBody::NotJson => return outcome(false, "Response is not valid JSON".into()),
+                JsonBody::NotJson | JsonBody::Xml(_) => return outcome(false, "Response is not valid JSON".into()),
             };
             let path = rule.path.trim();
             let (value, subject) = if path.is_empty() {
@@ -338,6 +352,16 @@ pub fn extract(rules: &[ExtractRule], json: &JsonBody) -> Extracted {
     let mut out = Extracted::default();
     let value = match json {
         JsonBody::Parsed(v) => v,
+        JsonBody::Xml(text) => {
+            for rule in active_extracts(rules) {
+                let name = rule.variable_name.trim().to_owned();
+                match crate::xml_path::value(text, rule.path.trim()) {
+                    Ok(found) => out.values.push((name, found)),
+                    Err(_) => out.failed.push(name),
+                }
+            }
+            return out;
+        }
         // Report every rule rather than skip silently.
         JsonBody::TooLarge => {
             out.failed = active_extracts(rules).map(|r| r.variable_name.trim().to_owned()).collect();
@@ -500,6 +524,22 @@ mod tests {
         assert_eq!(out.values, vec![("TOKEN".into(), "abc".into()), ("uid".into(), "5".into())]);
         assert_eq!(out.failed, vec!["gone".to_owned()]);
         assert_eq!(extract(&rules, &JsonBody::read("text/plain", b"{}")), Extracted::default());
+        let xml = JsonBody::read("application/xml", br#"<r><token>abc</token><user id="5"/></r>"#);
+        let rules = [
+            ExtractRule { path: "//token".into(), variable_name: "t".into(), ..ExtractRule::default() },
+            ExtractRule { path: "/r/user/@id".into(), variable_name: "id".into(), ..ExtractRule::default() },
+            ExtractRule { path: "//gone".into(), variable_name: "g".into(), ..ExtractRule::default() },
+        ];
+        let got = extract(&rules, &xml);
+        assert_eq!(got.values, [("t".to_owned(), "abc".to_owned()), ("id".to_owned(), "5".to_owned())]);
+        assert_eq!(got.failed, ["g"]);
+        let observed = Observed { status: Some(200), headers: &[], duration_ms: 1, json: &xml };
+        let check = |path: &str, op, expected: &str| {
+            evaluate(&[rule(AssertionKind::JsonBody, path, op, expected)], &observed)[0].passed
+        };
+        assert!(check("count(//user)", AssertionOperator::Equals, "1"));
+        assert!(check("//token", AssertionOperator::Contains, "b"));
+        assert!(!check("//nope", AssertionOperator::Exists, ""));
 
         let mut vars = vec![Kv { enabled: false, ..Kv::new("uid", "old") }];
         merge_variables(&mut vars, &out.values);
