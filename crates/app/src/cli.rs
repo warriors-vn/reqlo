@@ -30,6 +30,8 @@ Options:
                             columns as variables
   -n, --iterations <n>      Run this many times, without a data file
       --delay <ms>          Wait between requests
+      --retries <n>         Send a request again, up to n times (max 5), when
+                            it gets no response, a 5xx or a 429
       --bail                Stop at the first failure
       --junit <file>        Write a JUnit XML report
       --json <file>         Write a JSON report
@@ -81,6 +83,7 @@ struct Options {
     bail: bool,
     junit: Option<String>,
     html: Option<String>,
+    retries: u32,
     json: Option<String>,
     include: bool,
     output: Option<String>,
@@ -124,6 +127,13 @@ fn parse(command: Command, args: &[String]) -> Result<Options, String> {
                 o.delay = o.delay.min(runner::MAX_DELAY_MS);
             }
             "--bail" if run => o.bail = true,
+            "--retries" if run => {
+                let text = value()?;
+                o.retries = match text.trim().parse::<u32>() {
+                    Ok(n) if n <= runner::MAX_RETRIES => n,
+                    _ => return Err(format!("--retries takes 0 to {}, not “{text}”.", runner::MAX_RETRIES)),
+                };
+            }
             "--junit" if run => o.junit = Some(value()?),
             "--json" if run => o.json = Some(value()?),
             "--html" if run => o.html = Some(value()?),
@@ -395,10 +405,20 @@ fn run(options: Options) -> Result<bool, String> {
             if ix > 0 && options.delay > 0 {
                 std::thread::sleep(Duration::from_millis(options.delay));
             }
-            let (result, rules) = match session.run_one(&r.id, &pass) {
-                Ok((result, rules, _)) => (result, rules),
-                Err(e) => (runner::Result::failed(e), Vec::new()),
+            let mut attempt = 1;
+            let (mut result, rules) = loop {
+                let (result, rules) = match session.run_one(&r.id, &pass) {
+                    Ok((result, rules, _)) => (result, rules),
+                    Err(e) => (runner::Result::failed(e), Vec::new()),
+                };
+                if attempt > options.retries || !runner::worth_retrying(&result) {
+                    break (result, rules);
+                }
+                println!("{}", paint.dim(&format!("  … {}, trying again", runner::failure(&result))));
+                std::thread::sleep(Duration::from_millis(runner::retry_wait_ms(attempt)));
+                attempt += 1;
             };
+            runner::record_attempts(&mut result, attempt);
             let passed = result.passed(&rules);
             print_row(&paint, &rows[ix], &result, passed);
             rows[ix].result = Some(result);
@@ -773,7 +793,7 @@ mod tests {
     fn options_are_read() {
         let o = parse(
             Command::Run,
-            &args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --junit out.xml --html r.html"),
+            &args("Shop --folder Orders -e Staging --iterations 3 --delay=50 --bail --retries 2 --junit out.xml --html r.html"),
         )
         .unwrap();
         assert_eq!(o.target, "Shop");
@@ -784,6 +804,7 @@ mod tests {
         assert!(o.bail);
         assert_eq!(o.junit.as_deref(), Some("out.xml"));
         assert_eq!(o.html.as_deref(), Some("r.html"));
+        assert_eq!(o.retries, 2);
     }
 
     #[test]

@@ -131,7 +131,12 @@ fn row(e: &Entry) -> String {
         "<tr class=\"{class}{open}\"><td><span class=\"dot {class}\"></span></td><td>{iteration}{method}{}</td>\
          <td>{status}</td><td class=\"num\">{}</td><td class=\"num\">{checks}</td></tr>",
         esc(name),
-        if r.status.is_some() { duration(r.duration_ms) } else { String::new() },
+        match (r.status.is_some(), r.attempts) {
+            (true, 0 | 1) => duration(r.duration_ms),
+            (true, n) => format!("{} <span class=\"muted\">· {n} tries</span>", duration(r.duration_ms)),
+            (false, 0 | 1) => String::new(),
+            (false, n) => format!("<span class=\"muted\">{n} tries</span>"),
+        },
     );
     if !detail.is_empty() {
         let _ = write!(out, "<tr class=\"detail {class}\"><td></td><td colspan=\"4\">{detail}</td></tr>");

@@ -337,6 +337,8 @@ runner:
   between: "ms giữa các request"
   iterations: "Số vòng"
   stop_on_failure: "Dừng ở lỗi đầu tiên"
+  retries: "Thử lại"
+  retries_hint: "Gửi lại request tối đa chừng này lần (nhiều nhất 5) khi không có response, gặp 5xx hoặc 429. Check sai thì không thử lại."
   choose_data: "Chọn một file CSV hoặc JSON…"
   iteration_count:
     one: "1 vòng"

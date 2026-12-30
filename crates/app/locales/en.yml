@@ -338,6 +338,8 @@ runner:
   between: "ms between requests"
   iterations: "Iterations"
   stop_on_failure: "Stop at the first failure"
+  retries: "Retries"
+  retries_hint: "Send a request again, up to this many times (5 at most), when it gets no response, a 5xx or a 429. Failed checks aren't retried."
   choose_data: "Choose a CSV or JSON file…"
   iteration_count:
     one: "1 iteration"

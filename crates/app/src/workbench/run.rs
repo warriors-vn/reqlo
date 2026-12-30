@@ -44,7 +44,8 @@ impl Workbench {
         let delay = runner::parse_delay(parts.next().unwrap_or("0"));
         let stop = parts.next() == Some("true");
         let repeat = runner::parse_iterations(parts.next().unwrap_or("1"));
-        self.runner.update(cx, |r, cx| r.set_options((delay, stop, repeat), window, cx));
+        let retries = runner::parse_retries(parts.next().unwrap_or("0"));
+        self.runner.update(cx, |r, cx| r.set_options((delay, stop, repeat, retries), window, cx));
         self.refresh_runs(cx);
     }
 
@@ -164,8 +165,8 @@ impl Workbench {
                 steps.push((r.id.clone(), values.clone()));
             }
         }
-        let (delay, stop_on_failure, repeat) = self.runner.read(cx).options(cx);
-        let _ = self.store.set_setting(OPTIONS_SETTING, Some(&format!("{delay},{stop_on_failure},{repeat}")));
+        let (delay, stop_on_failure, repeat, retries) = self.runner.read(cx).options(cx);
+        let _ = self.store.set_setting(OPTIONS_SETTING, Some(&format!("{delay},{stop_on_failure},{repeat},{retries}")));
 
         self.run_generation += 1;
         let generation = self.run_generation;
@@ -192,11 +193,23 @@ impl Workbench {
                 if !live {
                     return;
                 }
-                let (result, rules) = match run_one(&this, generation, id, values, cx).await {
-                    Ok((result, rules)) => (result, rules),
-                    Err(Halt::Failed(result)) => (*result, Vec::new()),
-                    Err(Halt::Stopped) => return,
+                let mut attempt = 1;
+                let (mut result, rules) = loop {
+                    let (result, rules) = match run_one(&this, generation, id, values, cx).await {
+                        Ok((result, rules)) => (result, rules),
+                        Err(Halt::Failed(result)) => (*result, Vec::new()),
+                        Err(Halt::Stopped) => return,
+                    };
+                    if attempt > retries || !runner::worth_retrying(&result) {
+                        break (result, rules);
+                    }
+                    cx.background_executor().timer(Duration::from_millis(runner::retry_wait_ms(attempt))).await;
+                    if !this.update(cx, |this, _| this.run_is(generation)).unwrap_or(false) {
+                        return;
+                    }
+                    attempt += 1;
                 };
+                runner::record_attempts(&mut result, attempt);
                 let passed = result.passed(&rules);
                 let carry_on = this
                     .update(cx, |this, cx| {

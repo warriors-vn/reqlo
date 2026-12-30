@@ -143,6 +143,43 @@ pub fn parse_iterations(text: &str) -> usize {
         .map_or(1, |n| (n.round() as usize).min(MAX_ITERATIONS))
 }
 
+/// The most times a request is sent again after a flaky failure.
+pub const MAX_RETRIES: u32 = 5;
+
+pub fn parse_retries(text: &str) -> u32 {
+    text.trim()
+        .parse::<f64>()
+        .ok()
+        .filter(|n| n.is_finite() && *n >= 1.0)
+        .map_or(0, |n| (n.round() as u32).min(MAX_RETRIES))
+}
+
+/// Whether sending again could help: no response at all, a server error,
+/// or "too many requests". A wrong answer or a failed check comes back the
+/// same, so those aren't retried.
+pub fn worth_retrying(r: &Result) -> bool {
+    match r.status {
+        None => r.error.is_some(),
+        Some(s) => s == 429 || (500..=599).contains(&s),
+    }
+}
+
+/// How long to wait before retry `n` (1 for the first): 500 ms, doubling,
+/// at most 8 s.
+pub fn retry_wait_ms(n: u32) -> u64 {
+    (500u64 << n.saturating_sub(1).min(4)).min(8_000)
+}
+
+/// Marks a result that took `attempts` sends.
+pub fn record_attempts(r: &mut Result, attempts: u32) {
+    if attempts > 1 {
+        r.attempts = attempts;
+        if r.note.is_none() {
+            r.note = Some(format!("Took {attempts} tries."));
+        }
+    }
+}
+
 /// One iteration's values: a data file's row, as variables.
 pub type Iteration = Vec<(String, String)>;
 
@@ -266,6 +303,8 @@ pub struct Result {
     pub script_error: Option<String>,
     /// Worth knowing, but not a failure.
     pub note: Option<String>,
+    /// Sends it took, when a retry was needed; 0 for one.
+    pub attempts: u32,
 }
 
 impl Result {
@@ -379,6 +418,9 @@ pub fn report_json(title: &str, entries: &[Entry]) -> String {
                     }
                     if !ok {
                         item["problem"] = failure(r).into();
+                    }
+                    if r.attempts > 1 {
+                        item["attempts"] = r.attempts.into();
                     }
                 }
             }
@@ -637,6 +679,23 @@ mod tests {
         assert_eq!(parse_iterations("x"), 1);
         assert_eq!(parse_iterations(" 5 "), 5);
         assert_eq!(parse_iterations("1e9"), MAX_ITERATIONS);
+        assert_eq!(parse_retries(""), 0);
+        assert_eq!(parse_retries("2"), 2);
+        assert_eq!(parse_retries("99"), MAX_RETRIES);
+    }
+
+    #[test]
+    fn retries_only_what_might_change() {
+        let status = |s: u16| Result { status: Some(s), ..Result::default() };
+        assert!(worth_retrying(&Result::failed("connection refused")));
+        assert!(worth_retrying(&status(503)) && worth_retrying(&status(429)));
+        assert!(!worth_retrying(&status(404)) && !worth_retrying(&status(200)));
+        assert_eq!((retry_wait_ms(1), retry_wait_ms(2), retry_wait_ms(9)), (500, 1000, 8000));
+        let mut r = status(200);
+        record_attempts(&mut r, 1);
+        assert_eq!((r.attempts, r.note.as_deref()), (0, None));
+        record_attempts(&mut r, 3);
+        assert_eq!((r.attempts, r.note.as_deref()), (3, Some("Took 3 tries.")));
     }
 
     #[test]

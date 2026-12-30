@@ -64,6 +64,7 @@ pub struct RunnerView {
     delay: Entity<InputState>,
     /// How many times to run without a data file.
     repeat: Entity<InputState>,
+    retries: Entity<InputState>,
     stop_on_failure: bool,
     /// A data file's name and rows: the run goes through its requests once per row.
     data: Option<(String, Vec<runner::Iteration>)>,
@@ -93,6 +94,7 @@ impl RunnerView {
             stopped: None,
             delay: cx.new(|cx| InputState::new(window, cx).placeholder("0")),
             repeat: cx.new(|cx| InputState::new(window, cx).placeholder("1")),
+            retries: cx.new(|cx| InputState::new(window, cx).placeholder("0")),
             stop_on_failure: false,
             data: None,
             data_error: None,
@@ -249,18 +251,20 @@ impl RunnerView {
     }
 
     /// The pause between requests in milliseconds, whether to stop at the
-    /// first failure, and how many times to run without a data file.
-    pub fn options(&self, cx: &App) -> (u64, bool, usize) {
+    /// first failure, how many times to run without a data file, and how
+    /// many times to send a flaky failure again.
+    pub fn options(&self, cx: &App) -> (u64, bool, usize, u32) {
         (
             runner::parse_delay(&self.delay.read(cx).value()),
             self.stop_on_failure,
             runner::parse_iterations(&self.repeat.read(cx).value()),
+            runner::parse_retries(&self.retries.read(cx).value()),
         )
     }
 
     pub fn set_options(
         &mut self,
-        (delay, stop_on_failure, repeat): (u64, bool, usize),
+        (delay, stop_on_failure, repeat, retries): (u64, bool, usize, u32),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -268,6 +272,8 @@ impl RunnerView {
         self.delay.update(cx, |d, cx| d.set_value(text, window, cx));
         let text = if repeat <= 1 { String::new() } else { repeat.to_string() };
         self.repeat.update(cx, |d, cx| d.set_value(text, window, cx));
+        let text = if retries == 0 { String::new() } else { retries.to_string() };
+        self.retries.update(cx, |d, cx| d.set_value(text, window, cx));
         self.stop_on_failure = stop_on_failure;
         cx.notify();
     }
@@ -632,6 +638,19 @@ impl Render for RunnerView {
                                     div().w(px(64.)).child(Input::new(&self.repeat).small().id("run-iterations")),
                                 ))
                             })
+                            .child(
+                                h_flex()
+                                    .id("run-retries-label")
+                                    .gap_2()
+                                    .child(t!("runner.retries").into_owned())
+                                    .child(div().w(px(56.)).child(Input::new(&self.retries).small().id("run-retries")))
+                                    .tooltip(|window, cx| {
+                                        gpui_kit::component::tooltip::Tooltip::new(
+                                            t!("runner.retries_hint").into_owned(),
+                                        )
+                                        .build(window, cx)
+                                    }),
+                            )
                             .child(
                                 Checkbox::new("run-stop-on-failure")
                                     .checked(self.stop_on_failure)
