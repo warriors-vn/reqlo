@@ -13,6 +13,14 @@ lto = "thin"
 codegen-units = 1
 strip = true
 
+# Full debug info made each debug binary over 1 GB; file and line numbers
+# in backtraces are kept, dependencies carry none.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 # Password-protected exports draw their key with 600k PBKDF2 rounds: slow
 # enough unoptimized to stall a debug build for seconds.
 [profile.dev.package.ring]
