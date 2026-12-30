@@ -1,6 +1,6 @@
 //! Postman Collection Format v2.1 (and the near-identical v2.0): folders,
 //! requests, bodies, auth and collection variables. Scripts come across
-//! switched off, as comments, since `pm.*` doesn't exist here.
+//! on, since `pm.*` runs here, unless they call a part of it that doesn't.
 
 use std::collections::BTreeMap;
 
@@ -41,18 +41,30 @@ pub fn parse(v: &Value) -> (Export, Vec<String>) {
         warnings: Vec::new(),
         path_vars: BTreeMap::new(),
     };
-    walk(&mut ctx, array(v, "item"), None);
+    let shared = Shared::default().with("the collection", v.get("event"));
+    if !shared.pre.is_empty() || !shared.post.is_empty() {
+        ctx.warnings.push(
+            "The collection's scripts were copied into each of its requests, ahead of their own: Reqlo runs \
+             scripts per request."
+                .into(),
+        );
+    }
+    walk(&mut ctx, array(v, "item"), None, &shared);
 
-    let scripted = ctx
-        .requests
-        .iter()
-        .filter(|r| !r.pre_request_script.source.is_empty() || !r.post_response_script.source.is_empty())
-        .count();
-    if scripted > 0 {
-        ctx.warnings.push(format!(
-            "{scripted} request(s) had Postman scripts. They came across switched off, as comments: pm.* isn't \
-             available in Reqlo, so port them before turning them on."
-        ));
+    for r in &ctx.requests {
+        let mut gaps: Vec<&str> = crate::script::postman_gaps(&r.pre_request_script.source);
+        for gap in crate::script::postman_gaps(&r.post_response_script.source) {
+            if !gaps.contains(&gap) {
+                gaps.push(gap);
+            }
+        }
+        if !gaps.is_empty() {
+            ctx.warnings.push(format!(
+                "“{}”: its script was turned off because it uses {}, which Reqlo doesn't run yet.",
+                r.name,
+                gaps.join(", ")
+            ));
+        }
     }
 
     let mut variables = kv_rows(array(v, "variable"));
@@ -72,7 +84,28 @@ pub fn parse(v: &Value) -> (Export, Vec<String>) {
     (collection(collection_doc, ctx.folders, ctx.requests), ctx.warnings)
 }
 
-fn walk(ctx: &mut Ctx, items: &[Value], parent: Option<String>) {
+/// Collection and folder scripts, which Postman runs before a request's
+/// own, each with where it came from.
+#[derive(Clone, Default)]
+struct Shared {
+    pre: Vec<(String, String)>,
+    post: Vec<(String, String)>,
+}
+
+impl Shared {
+    fn with(&self, origin: &str, events: Option<&Value>) -> Shared {
+        let mut next = self.clone();
+        for (listen, list) in [("prerequest", &mut next.pre), ("test", &mut next.post)] {
+            let source = script_text(events, listen);
+            if !source.is_empty() {
+                list.push((origin.to_owned(), source));
+            }
+        }
+        next
+    }
+}
+
+fn walk(ctx: &mut Ctx, items: &[Value], parent: Option<String>, shared: &Shared) {
     for (index, item) in items.iter().enumerate() {
         let name = str_at(item, "name");
         // An item with an `item` array, even an empty one, is a folder.
@@ -92,9 +125,12 @@ fn walk(ctx: &mut Ctx, items: &[Value], parent: Option<String>) {
             };
             let id = folder.id.clone();
             ctx.folders.push(folder);
-            walk(ctx, children, Some(id));
+            let inner = shared.with(&format!("the folder “{name}”"), item.get("event"));
+            walk(ctx, children, Some(id), &inner);
         } else if let Some(request) = item.get("request") {
-            let mut r = convert_request(ctx, name, request, item.get("event"), parent.clone(), index);
+            let mut r = convert_request(ctx, name, request, parent.clone(), index);
+            r.pre_request_script = convert_script(&shared.pre, script_text(item.get("event"), "prerequest"));
+            r.post_response_script = convert_script(&shared.post, script_text(item.get("event"), "test"));
             r.mock = convert_examples(array(item, "response"));
             ctx.requests.push(r);
         }
@@ -156,7 +192,6 @@ fn convert_request(
     ctx: &mut Ctx,
     name: &str,
     request: &Value,
-    events: Option<&Value>,
     folder_id: Option<String>,
     position: usize,
 ) -> ApiRequest {
@@ -196,14 +231,12 @@ fn convert_request(
         body_type,
         body_drafts,
         auth,
-        pre_request_script: convert_script(events, "prerequest"),
-        post_response_script: convert_script(events, "test"),
         docs: description(request.get("description")),
         ..ApiRequest::default()
     }
 }
 
-fn convert_script(events: Option<&Value>, listen: &str) -> ScriptConfig {
+fn script_text(events: Option<&Value>, listen: &str) -> String {
     let exec = events
         .and_then(Value::as_array)
         .and_then(|list| list.iter().find(|e| str_at(e, "listen") == listen))
@@ -214,17 +247,30 @@ fn convert_script(events: Option<&Value>, listen: &str) -> ScriptConfig {
         Some(other) => text(other),
         None => String::new(),
     };
-    let source = source.trim();
+    source.trim().to_owned()
+}
+
+fn convert_script(shared: &[(String, String)], own: String) -> ScriptConfig {
+    let source = if shared.is_empty() {
+        own
+    } else {
+        let mut parts: Vec<String> = shared.iter().map(|(origin, s)| format!("// From {origin}:\n{s}")).collect();
+        if !own.is_empty() {
+            parts.push(format!("// This request's own:\n{own}"));
+        }
+        parts.join("\n\n")
+    };
+    let source = source.as_str();
     if source.is_empty() {
         return ScriptConfig::default();
     }
-    let commented: Vec<String> = source.lines().map(|l| format!("// {l}")).collect();
+    let gaps = crate::script::postman_gaps(source);
+    if gaps.is_empty() {
+        return ScriptConfig { enabled: true, source: format!("{source}\n") };
+    }
     ScriptConfig {
         enabled: false,
-        source: format!(
-            "// Imported from Postman: pm.* isn't supported here; port it, then enable.\n{}\n",
-            commented.join("\n")
-        ),
+        source: format!("// Turned off on import: uses {}, which Reqlo doesn't run yet.\n{source}\n", gaps.join(", ")),
     }
 }
 
@@ -463,7 +509,8 @@ mod tests {
                         "query": [{"key": "full", "value": "1"}, {"key": "debug", "value": "1", "disabled": true}],
                         "variable": [{"key": "id", "value": "42"}]}
               }},
-              {"name": "Create", "event": [{"listen": "test", "script": {"exec": ["pm.test('ok')"]}}],
+              {"name": "Create", "event": [{"listen": "test", "script": {"exec": ["pm.test('ok')"]}},
+                                           {"listen": "prerequest", "script": {"exec": ["pm.sendRequest('x')"]}}],
                "request": {"method": "POST", "url": "{{base}}/users", "auth": {"type": "noauth"},
                  "body": {"mode": "raw", "raw": "{\"a\":1}"}}}
             ]},
@@ -490,8 +537,13 @@ mod tests {
         let create = &c.requests[1];
         assert_eq!((create.body_type, create.body_drafts.json.as_str()), (BodyType::Json, "{\"a\":1}"));
         assert_eq!(create.auth.kind, AuthType::None);
-        assert!(!create.post_response_script.enabled);
-        assert!(create.post_response_script.source.contains("// pm.test('ok')"));
+        assert!(create.post_response_script.enabled);
+        assert_eq!(create.post_response_script.source, "pm.test('ok')\n");
+        assert!(!create.pre_request_script.enabled);
+        assert_eq!(
+            create.pre_request_script.source,
+            "// Turned off on import: uses pm.sendRequest, which Reqlo doesn't run yet.\npm.sendRequest('x')\n"
+        );
 
         let upload = &c.requests[2];
         assert_eq!(upload.folder_id, None);
@@ -500,7 +552,8 @@ mod tests {
         assert_eq!(upload.body_drafts.form_data[1].value, "Ann");
 
         assert_eq!(warnings.len(), 2, "{warnings:?}");
-        assert!(warnings[0].contains("“Upload”") && warnings[1].contains("1 request(s) had Postman scripts"));
+        assert!(warnings[0].contains("“Upload”"), "{warnings:?}");
+        assert!(warnings[1].contains("“Create”: its script was turned off because it uses pm.sendRequest"));
     }
 
     #[test]
@@ -508,5 +561,31 @@ mod tests {
         assert_eq!(replace_path_var("/a/:id/b/:idx?q#f", "id"), "/a/{{id}}/b/:idx?q#f");
         assert_eq!(replace_path_var("/a/:id", "id"), "/a/{{id}}");
         assert_eq!(strip_query("https://a.b/x?y=1#frag"), "https://a.b/x#frag");
+    }
+
+    #[test]
+    fn collection_and_folder_scripts_run_ahead_of_the_request() {
+        let (c, warnings) = parse_text(
+            &serde_json::json!({
+                "info": {"name": "S", "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
+                "event": [{"listen": "prerequest", "script": {"exec": ["pm.variables.set('a', 1)"]}}],
+                "item": [{"name": "F", "event": [{"listen": "test", "script": {"exec": ["pm.test('f')"]}}],
+                    "item": [
+                        {"name": "R", "request": {"url": "x"},
+                         "event": [{"listen": "test", "script": {"exec": ["pm.test('r')"]}}]},
+                        {"name": "Bare", "request": {"url": "y"}}
+                    ]}]
+            })
+            .to_string(),
+        );
+        assert!(warnings[0].starts_with("The collection's scripts were copied"), "{warnings:?}");
+        let r = &c.requests[0];
+        assert_eq!(r.pre_request_script.source, "// From the collection:\npm.variables.set('a', 1)\n");
+        assert_eq!(
+            r.post_response_script.source,
+            "// From the folder “F”:\npm.test('f')\n\n// This request's own:\npm.test('r')\n"
+        );
+        assert!(r.pre_request_script.enabled && r.post_response_script.enabled);
+        assert_eq!(c.requests[1].post_response_script.source, "// From the folder “F”:\npm.test('f')\n");
     }
 }

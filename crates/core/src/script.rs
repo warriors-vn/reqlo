@@ -80,6 +80,38 @@ pub struct Outcome {
     pub error: Option<String>,
 }
 
+/// The parts of Postman's script API that a script here can't use yet,
+/// named as a script would write them, in the order first used.
+pub fn postman_gaps(source: &str) -> Vec<&'static str> {
+    const GAPS: &[(&str, &str)] = &[
+        ("pm.sendRequest", "pm.sendRequest"),
+        ("pm.visualizer", "pm.visualizer"),
+        ("pm.cookies", "pm.cookies"),
+        ("pm.vault", "pm.vault"),
+        ("setNextRequest", "setNextRequest"),
+        ("skipRequest", "pm.execution.skipRequest"),
+        ("require(", "require()"),
+    ];
+    let mut found: Vec<(usize, &'static str)> = GAPS
+        .iter()
+        .filter_map(|(needle, name)| {
+            // A line that is only a comment doesn't count.
+            source
+                .lines()
+                .scan(0, |at, line| {
+                    let start = *at;
+                    *at += line.len() + 1;
+                    Some((start, line))
+                })
+                .filter(|(_, line)| !line.trim_start().starts_with("//"))
+                .find_map(|(start, line)| line.find(needle).map(|i| start + i))
+                .map(|at| (at, *name))
+        })
+        .collect();
+    found.sort();
+    found.into_iter().map(|(_, name)| name).collect()
+}
+
 pub fn run_pre(source: &str, request: &RequestContext) -> Outcome {
     run(source, request, None)
 }
@@ -658,6 +690,13 @@ mod tests {
         let out = run_pre("while (true) {}", &request());
         assert_eq!(out.error.as_deref(), Some("The script timed out after 2s."));
         assert!(started.elapsed() < TIMEOUT + Duration::from_secs(2));
+    }
+
+    #[test]
+    fn names_the_postman_calls_that_dont_run_here() {
+        let source = "// pm.sendRequest in a comment\nconst x = require('lodash');\npm.sendRequest(url, cb);\npm.test('a', () => {});\npostman.setNextRequest(null);";
+        assert_eq!(postman_gaps(source), ["require()", "pm.sendRequest", "setNextRequest"]);
+        assert!(postman_gaps("pm.test('ok', () => pm.response.to.be.ok);").is_empty());
     }
 
     fn names(out: &Outcome) -> Vec<(&str, bool, &str)> {
