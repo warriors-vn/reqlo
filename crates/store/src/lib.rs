@@ -448,6 +448,9 @@ impl Store {
         let c = &mut export.collection;
         c.workspace_id.clone_from(&ws);
         restore::defaults(&mut c.defaults, &existing.defaults);
+        if c.spec_source.is_none() {
+            c.spec_source.clone_from(&existing.spec_source);
+        }
         if *c != *existing {
             self.put(c)?;
         }

@@ -19,6 +19,7 @@ pub(crate) mod proxy;
 mod replace;
 mod run;
 mod settings;
+mod spec_sync;
 mod tabs;
 mod tree;
 
@@ -1849,10 +1850,15 @@ impl Workbench {
         if let Some(incoming) = env_files::Incoming::read(&file_name, &text) {
             return self.import_variables(None, &file_name, incoming, window, cx);
         }
-        let imported = match import::parse(&text) {
+        let mut imported = match import::parse(&text) {
             Ok(p) => p,
             Err(e) => return self.notify_error(e, window, cx),
         };
+        // Remembered, to sync with the spec when it changes.
+        if let (Source::OpenApi, Export::Collection(c)) = (imported.source, &mut imported.export) {
+            let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+            c.collection.spec_source = Some(path.display().to_string());
+        }
         self.finish_import(imported, window, cx);
     }
 
@@ -2786,6 +2792,16 @@ impl Workbench {
                                 .on_click(
                                     cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
                                 ),
+                        )
+                    })
+                    .when_some(self.spec_of(&target), |el, (id, path)| {
+                        el.child(
+                            Button::new("settings-spec-sync")
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .label(t!("spec_sync.button").into_owned())
+                                .tooltip(t!("spec_sync.hint", path = path).into_owned())
+                                .on_click(cx.listener(move |this, _, window, cx| this.sync_spec(&id, window, cx))),
                         )
                     })
                     .when(container, |el| {

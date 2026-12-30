@@ -695,3 +695,12 @@ code:
   copied: "Copied"
   note: "Variables are filled in and auth is applied, so the code may hold secrets. Files are read from where they were chosen."
   undefined: "%{names} isn't defined, so it was left empty."
+spec_sync:
+  button: "Sync with spec"
+  hint: "Read %{path} again: new operations, parameters and headers come in, your edits stay"
+  not_openapi: "%{path} isn't an OpenAPI 3 spec any more, so nothing was synced."
+  same: "“%{name}” already matches its spec."
+  done: "Synced “%{name}” with its spec: %{added} added, %{updated} updated."
+  gone:
+    one: "%{n} request is no longer in the spec, and was kept:"
+    other: "%{n} requests are no longer in the spec, and were kept:"

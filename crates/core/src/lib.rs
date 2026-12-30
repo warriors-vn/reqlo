@@ -35,6 +35,7 @@ pub mod model;
 pub mod oauth2;
 pub mod openapi;
 pub mod openapi_export;
+pub mod openapi_sync;
 pub mod postman;
 pub mod postman_env;
 pub mod postman_export;

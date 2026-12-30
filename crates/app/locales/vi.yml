@@ -694,3 +694,12 @@ code:
   copied: "Đã chép"
   note: "Biến đã được điền và auth đã được áp dụng, nên code có thể chứa bí mật. File được đọc từ chỗ đã chọn."
   undefined: "%{names} chưa được định nghĩa nên để trống."
+spec_sync:
+  button: "Đồng bộ theo spec"
+  hint: "Đọc lại %{path}: thêm operation, param và header mới, giữ nguyên chỉnh sửa của bạn"
+  not_openapi: "%{path} không còn là spec OpenAPI 3 nên chưa đồng bộ gì."
+  same: "“%{name}” đã khớp với spec."
+  done: "Đã đồng bộ “%{name}” theo spec: thêm %{added}, cập nhật %{updated}."
+  gone:
+    one: "%{n} request không còn trong spec (vẫn giữ lại):"
+    other: "%{n} request không còn trong spec (vẫn giữ lại):"

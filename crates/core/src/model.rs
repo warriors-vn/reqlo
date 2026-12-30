@@ -804,6 +804,9 @@ pub struct Collection {
     /// Notes in Markdown.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub docs: String,
+    /// The OpenAPI file it was made from, read again to sync with it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub spec_source: Option<String>,
     pub created_at: Millis,
 }
 
@@ -816,6 +819,7 @@ impl Default for Collection {
             position: 0.0,
             defaults: RequestDefaults::default(),
             docs: String::new(),
+            spec_source: None,
             created_at: now_ms(),
         }
     }

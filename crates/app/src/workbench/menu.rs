@@ -94,6 +94,15 @@ impl Workbench {
                 let _ = this.update(cx, |wb, cx| wb.toggle_mock(id.clone(), window, cx));
             }));
         }
+        if let Some((id, _)) = wb.spec_of(target) {
+            let this = this.clone();
+            menu =
+                menu.item(PopupMenuItem::new(t!("spec_sync.button").into_owned()).icon(IconName::RefreshCw).on_click(
+                    move |_, window, cx| {
+                        let _ = this.update(cx, |wb, cx| wb.sync_spec(&id, window, cx));
+                    },
+                ));
+        }
         if matches!(target, Main::Collection(_)) {
             menu = menu.item(item("Export…", IconName::ArrowUp.into(), |wb, target, window, cx| {
                 if let Main::Collection(id) = target {
