@@ -326,7 +326,8 @@ impl RequestEditor {
         let pre_script = script_editor(
             "// Runs before sending. Read request.url, request.headers, environment.\n\
              // environment.ts = Date.now();\n\
-             // return { headers: { \"X-Signature\": sign(request.body) } };",
+             // return { headers: { \"X-Signature\": crypto.hmacSha256(\"secret\", request.body) } };\n\
+             // Also: crypto.sha256/sha1/sha512/md5, base64Encode/Decode, btoa, atob, uuid().",
             window,
             cx,
         );

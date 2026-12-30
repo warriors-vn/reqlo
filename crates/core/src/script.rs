@@ -5,13 +5,20 @@
 //! Both phases share one harness. A pre-request script sees the request
 //! about to go out and may return headers to set and variables to save; a
 //! post-response script also sees the response and can declare tests.
+//!
+//! The only things bound in from Rust are pure helpers: hashes, HMAC,
+//! Base64 and random ids, under `crypto`, plus `btoa`/`atob`.
 
 use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
-use rquickjs::{CatchResultExt, CaughtError, Context, Function, Runtime};
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use hmac::Hmac;
+use rquickjs::{CatchResultExt, CaughtError, Context, Ctx, Exception, Function, Object, Runtime};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use sha2::Digest as _;
 
 pub const TIMEOUT: Duration = Duration::from_secs(2);
 const MEMORY_LIMIT: usize = 64 << 20;
@@ -118,6 +125,7 @@ fn run(source: &str, request: &RequestContext, response: Option<&ResponseContext
         let globals = ctx.globals();
         globals.set("__CTX__", request_json).map_err(|e| e.to_string())?;
         globals.set("__RES__", response_json).map_err(|e| e.to_string())?;
+        bind_helpers(&ctx).map_err(|e| e.to_string())?;
         let finish: Function = ctx.eval(harness).catch(&ctx).map_err(describe)?;
         if let Err(e) = ctx.drain_jobs() {
             let thrown = e.into_value(&ctx).map_err(|e| e.to_string())?;
@@ -237,6 +245,86 @@ fn timeout_aware(message: String) -> String {
     }
 }
 
+/// How a digest is written out.
+fn encode(bytes: &[u8], encoding: Option<&str>) -> Result<String, String> {
+    match encoding.unwrap_or("hex") {
+        "hex" => Ok(bytes.iter().map(|b| format!("{b:02x}")).collect()),
+        "base64" => Ok(STANDARD.encode(bytes)),
+        "base64url" => Ok(URL_SAFE_NO_PAD.encode(bytes)),
+        other => Err(format!("unknown encoding \"{other}\": use \"hex\", \"base64\" or \"base64url\"")),
+    }
+}
+
+/// A hash of `text`, or an HMAC of it when there is a key.
+pub fn digest(algorithm: &str, key: Option<&str>, text: &str, encoding: Option<&str>) -> Result<String, String> {
+    fn mac<M: hmac::Mac + hmac::KeyInit>(key: &str, text: &str) -> Vec<u8> {
+        let mut mac = <M as hmac::KeyInit>::new_from_slice(key.as_bytes()).expect("HMAC takes a key of any length");
+        mac.update(text.as_bytes());
+        mac.finalize().into_bytes().to_vec()
+    }
+    let bytes = match (algorithm, key) {
+        ("md5", None) => md5::Md5::digest(text).to_vec(),
+        ("sha1", None) => sha1::Sha1::digest(text).to_vec(),
+        ("sha256", None) => sha2::Sha256::digest(text).to_vec(),
+        ("sha512", None) => sha2::Sha512::digest(text).to_vec(),
+        ("md5", Some(key)) => mac::<Hmac<md5::Md5>>(key, text),
+        ("sha1", Some(key)) => mac::<Hmac<sha1::Sha1>>(key, text),
+        ("sha256", Some(key)) => mac::<Hmac<sha2::Sha256>>(key, text),
+        ("sha512", Some(key)) => mac::<Hmac<sha2::Sha512>>(key, text),
+        (other, _) => return Err(format!("unknown algorithm \"{other}\"")),
+    };
+    encode(&bytes, encoding)
+}
+
+/// Text from Base64, standard or URL-safe, padded or not.
+fn base64_decode(text: &str) -> Result<String, String> {
+    let clean: String = text.trim().trim_end_matches('=').replace('-', "+").replace('_', "/");
+    let bytes = base64::engine::general_purpose::STANDARD_NO_PAD
+        .decode(clean)
+        .map_err(|_| "base64Decode(): that isn't Base64".to_owned())?;
+    String::from_utf8(bytes).map_err(|_| "base64Decode(): the decoded bytes aren't UTF-8 text".to_owned())
+}
+
+fn bind_helpers(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+    fn thrown<T>(ctx: &Ctx<'_>, result: Result<T, String>) -> rquickjs::Result<T> {
+        result.map_err(|message| Exception::throw_type(ctx, &message))
+    }
+    let native = Object::new(ctx.clone())?;
+    native.set(
+        "digest",
+        Function::new(
+            ctx.clone(),
+            |ctx: Ctx<'_>, algorithm: String, key: Option<String>, text: String, encoding: Option<String>| {
+                thrown(&ctx, digest(&algorithm, key.as_deref(), &text, encoding.as_deref()))
+            },
+        )?,
+    )?;
+    native.set(
+        "b64encode",
+        Function::new(ctx.clone(), |text: String, url: Option<bool>| {
+            if url.unwrap_or(false) { URL_SAFE_NO_PAD.encode(text) } else { STANDARD.encode(text) }
+        })?,
+    )?;
+    native.set(
+        "b64decode",
+        Function::new(ctx.clone(), |ctx: Ctx<'_>, text: String| thrown(&ctx, base64_decode(&text)))?,
+    )?;
+    native.set("uuid", Function::new(ctx.clone(), || uuid::Uuid::new_v4().to_string())?)?;
+    native.set(
+        "randomHex",
+        Function::new(ctx.clone(), |bytes: Option<u32>| {
+            let n = bytes.unwrap_or(16).min(1024) as usize;
+            let mut out = String::with_capacity(n * 2);
+            while out.len() < n * 2 {
+                out.push_str(&uuid::Uuid::new_v4().simple().to_string());
+            }
+            out.truncate(n * 2);
+            out
+        })?,
+    )?;
+    ctx.globals().set("__NATIVE__", native)
+}
+
 fn harness(source: &str) -> String {
     format!(
         r#"(function () {{
@@ -262,6 +350,32 @@ fn harness(source: &str) -> String {
       }},
     }});
   }}
+
+  const crypto = (function (n) {{
+    // No body is empty text, so a request without one still signs.
+    const text = (v) => {{
+      if (typeof v === "string") return v;
+      if (v === undefined || v === null) return "";
+      return typeof v === "object" ? JSON.stringify(v) : String(v);
+    }};
+    const out = {{
+      uuid: () => n.uuid(),
+      randomUUID: () => n.uuid(),
+      randomHex: (bytes) => n.randomHex(bytes === undefined ? 16 : Number(bytes)),
+      base64Encode: (v) => n.b64encode(text(v), false),
+      base64UrlEncode: (v) => n.b64encode(text(v), true),
+      base64Decode: (v) => n.b64decode(text(v)),
+    }};
+    for (const algo of ["md5", "sha1", "sha256", "sha512"]) {{
+      out[algo] = (v, encoding) => n.digest(algo, null, text(v), encoding);
+      const name = "hmac" + algo[0].toUpperCase() + algo.slice(1);
+      out[name] = (key, v, encoding) => n.digest(algo, text(key), text(v), encoding);
+    }}
+    return Object.freeze(out);
+  }})(__NATIVE__);
+  const uuid = crypto.uuid;
+  const btoa = crypto.base64Encode;
+  const atob = crypto.base64Decode;
 
   const env = {{
     get(key) {{ return environment[key]; }},
@@ -448,6 +562,48 @@ mod tests {
     fn has_no_ambient_capabilities() {
         let out = run_pre("return { environment: { t: typeof fetch + typeof require + typeof std } }", &request());
         assert_eq!(out.environment, [("t".to_owned(), "undefinedundefinedundefined".to_owned())]);
+    }
+
+    #[test]
+    fn crypto_helpers_hash_sign_and_encode() {
+        let out = run_pre(
+            r#"return { environment: {
+                sha: crypto.sha256("abc"),
+                md5: crypto.md5("abc"),
+                sha1: crypto.sha1("abc", "base64"),
+                hmac: crypto.hmacSha256("key", "The quick brown fox jumps over the lazy dog"),
+                b64: btoa("hé"),
+                back: atob("aMOp"),
+                url: crypto.base64UrlEncode("??>"),
+                id: uuid(),
+                hex: crypto.randomHex(4),
+                empty: crypto.md5(null),
+                obj: String(crypto.sha256({ a: 1 }) === crypto.sha256('{"a":1}')),
+            } }"#,
+            &request(),
+        );
+        assert_eq!(out.error, None);
+        let get = |k: &str| out.environment.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap();
+        assert_eq!(get("sha"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(get("md5"), "900150983cd24fb0d6963f7d28e17f72");
+        assert_eq!(get("sha1"), "qZk+NkcGgWq6PiVxeFDCbJzQ2J0=");
+        assert_eq!(get("hmac"), "f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8");
+        assert_eq!(get("b64"), "aMOp");
+        assert_eq!(get("back"), "hé");
+        assert_eq!(get("url"), "Pz8-");
+        assert_eq!(get("id").len(), 36);
+        assert_eq!(get("hex").len(), 8);
+        assert_eq!(get("obj"), "true");
+        assert_eq!(get("empty"), "d41d8cd98f00b204e9800998ecf8427e");
+    }
+
+    #[test]
+    fn crypto_helpers_say_what_went_wrong() {
+        let out = run_pre(r#"crypto.sha256("x", "bin")"#, &request());
+        assert!(out.error.as_deref().unwrap_or_default().contains("unknown encoding \"bin\""), "{:?}", out.error);
+        let out = run_pre("atob('%%%')", &request());
+        assert!(out.error.as_deref().unwrap_or_default().contains("isn't Base64"), "{:?}", out.error);
+        assert_eq!(digest("sha512", None, "", None).unwrap().len(), 128);
     }
 
     #[test]
