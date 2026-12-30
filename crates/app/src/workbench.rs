@@ -7,6 +7,7 @@ pub(crate) mod cookies;
 mod depends;
 mod env_compare;
 mod env_files;
+mod git_history;
 mod git_sync;
 pub mod keys;
 mod load;

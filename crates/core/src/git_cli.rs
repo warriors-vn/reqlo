@@ -156,6 +156,65 @@ pub fn committed(dir: &Path, path: &str) -> Result<Option<String>, String> {
     Ok(out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned()))
 }
 
+/// One commit that changed a file.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Commit {
+    pub hash: String,
+    pub short: String,
+    /// Seconds since the epoch.
+    pub when: i64,
+    pub author: String,
+    pub subject: String,
+    /// The file's path in that commit, from the repository's top, which a
+    /// rename since makes differ from today's.
+    pub path: String,
+}
+
+/// The last `limit` commits that changed the file at `path` (relative to
+/// `dir`), newest first, following it through renames.
+pub fn log(dir: &Path, path: &str, limit: usize) -> Result<Vec<Commit>, String> {
+    let text = run(
+        dir,
+        &[
+            "log",
+            "--follow",
+            &format!("-n{limit}"),
+            "--format=%x1e%H%x1f%h%x1f%at%x1f%an%x1f%s",
+            "--name-only",
+            "--",
+            &format!("./{path}"),
+        ],
+    )
+    .or_else(|e| if e.contains("does not have any commits") { Ok(String::new()) } else { Err(e) })?;
+    Ok(parse_log(&text))
+}
+
+fn parse_log(text: &str) -> Vec<Commit> {
+    text.split('\x1e')
+        .filter_map(|record| {
+            let mut lines = record.lines();
+            let head = lines.next()?;
+            let mut f = head.split('\x1f');
+            let (hash, short, when, author) = (f.next()?, f.next()?, f.next()?, f.next()?);
+            let subject = f.next().unwrap_or_default();
+            let path = lines.map(str::trim).find(|l| !l.is_empty())?;
+            Some(Commit {
+                hash: hash.into(),
+                short: short.into(),
+                when: when.parse().unwrap_or(0),
+                author: author.into(),
+                subject: subject.into(),
+                path: path.into(),
+            })
+        })
+        .collect()
+}
+
+/// The file at `path` (from the repository's top) as commit `hash` has it.
+pub fn file_at(dir: &Path, hash: &str, path: &str) -> Result<String, String> {
+    run(dir, &["show", &format!("{hash}:{path}")])
+}
+
 /// Makes `dir` a repository of its own.
 pub fn init(dir: &Path) -> Result<(), String> {
     run(dir, &["init"]).map(|_| ())
@@ -272,9 +331,24 @@ mod tests {
         pull(&api).unwrap();
         assert_eq!(std::fs::read_to_string(api.join("get.json")).unwrap(), "{\"a\":1}");
 
-        std::fs::remove_file(api.join("get.json")).unwrap();
+        let history = log(&api, "get.json", 10).unwrap();
+        let subjects: Vec<&str> = history.iter().map(|c| c.subject.as_str()).collect();
+        assert_eq!(subjects, ["Edit", "Add get"]);
+        assert_eq!(history[1].path, "api/get.json");
+        assert_eq!(file_at(&api, &history[1].hash, &history[1].path).unwrap(), "{}");
+        // Renamed: still followed.
+        sh(&a, &["mv", "api/get.json", "api/list.json"]);
+        commit(&api, "Rename").unwrap();
+        let history = log(&api, "list.json", 10).unwrap();
+        assert_eq!((history.len(), history[2].path.as_str()), (3, "api/get.json"));
+        assert!(log(&api, "nothing.json", 10).unwrap().is_empty());
+        std::fs::remove_file(api.join("list.json")).unwrap();
         let repo = status(&api).unwrap().repo.unwrap();
         assert_eq!(repo.changes[0].kind, ChangeKind::Deleted);
+        let fresh = temp("fresh");
+        sh(&fresh, &["init", "-q"]);
+        assert!(log(&fresh, "x.json", 5).unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&fresh);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

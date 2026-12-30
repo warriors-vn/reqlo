@@ -26,6 +26,13 @@ pub struct FileDiff {
     pub state: State,
 }
 
+impl FileDiff {
+    /// Whether nothing but the save time differs.
+    pub fn is_same(&self) -> bool {
+        matches!(&self.state, State::Fields { fields, more } if fields.is_empty() && *more == 0)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum State {
     /// Not in the last commit.

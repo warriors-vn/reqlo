@@ -80,6 +80,16 @@ impl Workbench {
                 },
             ));
         }
+        if let Main::Request(id) = target
+            && wb.request_git_file(id).is_some()
+        {
+            let (this, target) = (this.clone(), target.clone());
+            menu = menu.item(PopupMenuItem::new(t!("git.history").into_owned()).icon(Icon::new(Ph::GitDiff)).on_click(
+                move |_, window, cx| {
+                    let _ = this.update(cx, |wb, cx| wb.open_git_history(target.clone(), window, cx));
+                },
+            ));
+        }
         if matches!(target, Main::Request(_) | Main::Collection(_)) {
             menu = menu.item(item("Duplicate", IconName::Copy.into(), Workbench::duplicate));
         }

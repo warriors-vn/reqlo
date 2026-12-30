@@ -326,7 +326,7 @@ impl Render for GitPanel {
 }
 
 /// The changes of one file: field by field, old value struck through.
-fn render_diff(path: &str, diff: Option<&Result<FileDiff, String>>, cx: &App) -> AnyElement {
+pub(crate) fn render_diff(path: &str, diff: Option<&Result<FileDiff, String>>, cx: &App) -> AnyElement {
     let theme = cx.theme();
     let (muted, success, danger, border) = (theme.muted_foreground, theme.success, theme.danger, theme.border);
     let note = |text: String| div().text_xs().text_color(muted).child(text);

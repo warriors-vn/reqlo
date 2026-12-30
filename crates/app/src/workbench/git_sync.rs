@@ -44,7 +44,7 @@ impl Workbench {
     }
 
     /// The files for collection `id`, secrets left out as in an export.
-    fn git_files(&self, id: &str) -> Option<Vec<git_export::GitFile>> {
+    pub(super) fn git_files(&self, id: &str) -> Option<Vec<git_export::GitFile>> {
         let mut export = self.store.export_collection(&self.data, id)?;
         redact::Redactor::default().collection_export(&mut export);
         Some(git_export::files(&export))
