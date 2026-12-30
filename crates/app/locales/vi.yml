@@ -837,6 +837,13 @@ update:
   current: "Đây là Reqlo %{current}."
   latest: "Bạn đang dùng bản mới nhất (%{current})."
   failed: "Không kiểm tra được bản mới. Kiểm tra kết nối mạng rồi thử lại."
+  install: "Cập nhật ngay"
+  downloading: "Đang tải Reqlo %{version}…"
+  installed: "Đã cài Reqlo %{version}. Mở lại để dùng bản mới."
+  restart: "Mở lại"
+  restart_failed: "Không mở lại được Reqlo: %{error}. Đóng app rồi mở lại."
+  install_failed: "Không cập nhật được: %{error}."
+  done: "Đã cập nhật lên Reqlo %{version}."
 words:
   key: "Khoá"
   value: "Giá trị"

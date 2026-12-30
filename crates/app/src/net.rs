@@ -66,6 +66,26 @@ pub struct Net {
     pub cookies: Arc<CookieJar>,
 }
 
+/// A GET's body, when it answers 2xx within `timeout`.
+pub(crate) async fn fetch(url: String, accept: &str, timeout: Duration) -> Option<Vec<u8>> {
+    let client = HttpClient::new(&user_agent()).ok()?;
+    let request = OutgoingRequest {
+        url,
+        method: "GET".into(),
+        headers: vec![("Accept".into(), accept.into())],
+        body: None,
+        follow_redirects: true,
+        verify_tls: true,
+        digest: None,
+        http_version: reqlo_http::HttpVersion::Auto,
+    };
+    let mut status = 0;
+    let mut body = Vec::new();
+    let send = client.send(request, |h| status = h.status, |chunk| body.extend_from_slice(&chunk));
+    tokio::time::timeout(timeout, send).await.ok()?.ok()?;
+    (200..300).contains(&status).then_some(body)
+}
+
 fn user_agent() -> String {
     format!("Reqlo/{}", env!("CARGO_PKG_VERSION"))
 }
@@ -280,25 +300,19 @@ impl Net {
     pub fn fetch_text(&self, url: String, accept: &'static str) -> oneshot::Receiver<Option<String>> {
         let (tx, rx) = oneshot::channel();
         self.runtime.spawn(async move {
-            let text = async {
-                let client = HttpClient::new(&user_agent()).ok()?;
-                let request = OutgoingRequest {
-                    url,
-                    method: "GET".into(),
-                    headers: vec![("Accept".into(), accept.into())],
-                    body: None,
-                    follow_redirects: true,
-                    verify_tls: true,
-                    digest: None,
-                    http_version: reqlo_http::HttpVersion::Auto,
-                };
-                let mut status = 0;
-                let mut body = Vec::new();
-                let send = client.send(request, |h| status = h.status, |chunk| body.extend_from_slice(&chunk));
-                tokio::time::timeout(Duration::from_secs(15), send).await.ok()?.ok()?;
-                (200..300).contains(&status).then(|| String::from_utf8_lossy(&body).into_owned())
-            };
-            let _ = tx.send(text.await);
+            let body = fetch(url, accept, Duration::from_secs(15)).await;
+            let _ = tx.send(body.map(|b| String::from_utf8_lossy(&b).into_owned()));
+        });
+        rx
+    }
+
+    /// Downloads the newer release in `release` (GitHub's release JSON),
+    /// checks it and puts it in place of this program; gives the program to
+    /// start next.
+    pub fn install_update(&self, release: String) -> oneshot::Receiver<Result<std::path::PathBuf, String>> {
+        let (tx, rx) = oneshot::channel();
+        self.runtime.spawn(async move {
+            let _ = tx.send(crate::self_update::install(&release).await);
         });
         rx
     }

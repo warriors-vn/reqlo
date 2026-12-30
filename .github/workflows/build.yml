@@ -44,6 +44,10 @@ jobs:
           key: ${{ matrix.target }}
 
       - run: cargo build --release --locked -p reqlo --target ${{ matrix.target }}
+        env:
+          # The public half of RELEASE_SIGNING_KEY: the in-app update checks
+          # downloads against it. Unset, it checks SHA256SUMS only.
+          REQLO_RELEASE_PUBKEY: ${{ vars.RELEASE_PUBLIC_KEY }}
 
       - name: Package
         env:
@@ -91,6 +95,10 @@ jobs:
           key: ${{ matrix.target }}
 
       - run: cargo build --release --locked -p reqlo --target ${{ matrix.target }}
+        env:
+          # The public half of RELEASE_SIGNING_KEY: the in-app update checks
+          # downloads against it. Unset, it checks SHA256SUMS only.
+          REQLO_RELEASE_PUBKEY: ${{ vars.RELEASE_PUBLIC_KEY }}
 
       - name: Package
         shell: pwsh
@@ -124,6 +132,10 @@ jobs:
           key: ${{ matrix.target }}
 
       - run: cargo build --release --locked -p reqlo --target ${{ matrix.target }}
+        env:
+          # The public half of RELEASE_SIGNING_KEY: the in-app update checks
+          # downloads against it. Unset, it checks SHA256SUMS only.
+          REQLO_RELEASE_PUBKEY: ${{ vars.RELEASE_PUBLIC_KEY }}
 
       - name: Bundle Reqlo.app
         run: |

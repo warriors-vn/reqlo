@@ -101,7 +101,19 @@ impl Workbench {
         let url = release.url;
         let mut note =
             Notification::info(message.into_owned()).title(t!("update.title").into_owned()).id::<UpdateNote>();
-        if !url.is_empty() {
+        if crate::self_update::archive_for_this_machine(body).is_some() && !crate::self_update::package_managed() {
+            let this = cx.entity().downgrade();
+            let (body, version) = (body.to_owned(), release.version.clone());
+            note = note.action(move |_, _, _| {
+                let (this, body, version) = (this.clone(), body.clone(), version.clone());
+                Button::new("update-install").small().primary().label(t!("update.install").into_owned()).on_click(
+                    move |_, window, cx| {
+                        let (body, version) = (body.clone(), version.clone());
+                        let _ = this.update(cx, |this, cx| this.install_update(body, version, window, cx));
+                    },
+                )
+            });
+        } else if !url.is_empty() {
             note = note.action(move |_, _, _| {
                 let url = url.clone();
                 Button::new("update-open")
@@ -112,5 +124,40 @@ impl Workbench {
             });
         }
         window.push_notification(note, cx);
+    }
+
+    /// Downloads, checks and puts the release in place, then offers to
+    /// start it.
+    fn install_update(&mut self, release: String, version: String, window: &mut Window, cx: &mut Context<Self>) {
+        let message = t!("update.downloading", version = version).into_owned();
+        window.push_notification(Notification::info(message).autohide(false).id::<UpdateNote>(), cx);
+        let done = self.net.install_update(release);
+        cx.spawn_in(window, async move |_, cx| {
+            let result = done.await.unwrap_or_else(|_| Err("stopped".into()));
+            let _ = cx.update(|window, cx| {
+                let note = match result {
+                    Ok(program) => {
+                        let message = t!("update.installed", version = version).into_owned();
+                        Notification::success(message).autohide(false).action(move |_, _, _| {
+                            let program = program.clone();
+                            Button::new("update-restart")
+                                .small()
+                                .primary()
+                                .label(t!("update.restart").into_owned())
+                                .on_click(move |_, window, cx| match crate::self_update::relaunch(&program) {
+                                    Ok(()) => cx.quit(),
+                                    Err(error) => {
+                                        let message = t!("update.restart_failed", error = error).into_owned();
+                                        window.push_notification(Notification::error(message).id::<UpdateNote>(), cx);
+                                    }
+                                })
+                        })
+                    }
+                    Err(error) => Notification::error(t!("update.install_failed", error = error).into_owned()),
+                };
+                window.push_notification(note.id::<UpdateNote>(), cx);
+            });
+        })
+        .detach();
     }
 }

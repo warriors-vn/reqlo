@@ -22,6 +22,7 @@ mod record_proxy;
 mod request_editor;
 mod response_view;
 mod runner_view;
+mod self_update;
 mod theme;
 mod var_suggest;
 mod workbench;
@@ -61,9 +62,19 @@ fn main() {
     // other's changes, so a second one warns. The lock goes with the process.
     let lock = std::fs::File::options().create(true).truncate(false).write(true).open(path.with_extension("lock"));
     let alone = match &lock {
-        Ok(file) => file.try_lock().is_ok(),
+        Ok(file) => {
+            // Started by an update: the copy it replaced may still be closing.
+            let tries = if std::env::var_os(self_update::UPDATED_ENV).is_some() { 100 } else { 1 };
+            (0..tries).any(|i| {
+                if i > 0 {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                file.try_lock().is_ok()
+            })
+        }
         Err(_) => true,
     };
+    self_update::clean_up();
 
     gpui_kit::application().with_assets(assets::AppAssets).run(move |cx| {
         gpui_kit::init(cx);
@@ -110,6 +121,12 @@ pub(crate) fn open_window(store: Store, secondary: bool, other_process: bool, cx
                     .title(t!("window.already_open").into_owned())
                     .autohide(false);
                 window.push_notification(note, cx);
+            });
+        }
+        if !secondary && std::env::var_os(self_update::UPDATED_ENV).is_some() {
+            window.defer(cx, |window, cx| {
+                let message = t!("update.done", version = env!("CARGO_PKG_VERSION")).into_owned();
+                window.push_notification(Notification::success(message), cx);
             });
         }
         cx.new(|cx| workbench::Workbench::new(store, secondary, window, cx))

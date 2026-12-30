@@ -838,6 +838,13 @@ update:
   current: "This is Reqlo %{current}."
   latest: "You have the latest version (%{current})."
   failed: "Couldn't check for a new version. Check the connection and try again."
+  install: "Update now"
+  downloading: "Downloading Reqlo %{version}…"
+  installed: "Reqlo %{version} is installed. Restart to use it."
+  restart: "Restart"
+  restart_failed: "Couldn't restart Reqlo: %{error}. Close it and open it again."
+  install_failed: "Couldn't update: %{error}."
+  done: "Updated to Reqlo %{version}."
 words:
   key: "Key"
   value: "Value"

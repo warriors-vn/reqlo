@@ -7,6 +7,7 @@ publish.workspace = true
 
 [dependencies]
 base64 = "0.23.1"
+flate2 = "1"
 form_urlencoded = "1.2.3"
 hmac = "0.13"
 markdown = "1.0"
