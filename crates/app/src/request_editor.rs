@@ -336,14 +336,16 @@ impl RequestEditor {
             "// Runs before sending. Read request.url, request.headers, environment.\n\
              // environment.ts = Date.now();\n\
              // return { headers: { \"X-Signature\": crypto.hmacSha256(\"secret\", request.body) } };\n\
-             // Also: crypto.sha256/sha1/sha512/md5, base64Encode/Decode, btoa, atob, uuid().",
+             // Also: crypto.sha256/sha1/sha512/md5, base64Encode/Decode, btoa, atob, uuid().\n\
+             // Postman scripts run too: pm.request.headers.add(...), pm.environment.set(...).",
             window,
             cx,
         );
         let post_script = script_editor(
             "// Runs after the response arrives.\n\
              // test(\"is ok\", () => expect(response.status).toBe(200));\n\
-             // environment.token = response.json().token;",
+             // environment.token = response.json().token;\n\
+             // Or as in Postman: pm.test(\"ok\", () => pm.response.to.have.status(200));",
             window,
             cx,
         );

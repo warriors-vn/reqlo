@@ -465,6 +465,7 @@ fn harness(source: &str) -> String {
     }};
   }}
 
+{pm}
   function __run__() {{
 {source}
   }}
@@ -472,6 +473,13 @@ fn harness(source: &str) -> String {
   try {{
     const result = __run__();
     const out = (result === undefined || result === null) ? {{}} : result;
+    // pm.request.headers.add() and the old tests["name"] = passed.
+    if (Object.keys(__pmHeaders__).length && out && typeof out === "object" && !Array.isArray(out)) {{
+      out.headers = Object.assign({{}}, __pmHeaders__, out.headers || {{}});
+    }}
+    for (const name of Object.keys(tests)) {{
+      __tests__.push({{ name, passed: !!tests[name], message: tests[name] ? "" : "failed" }});
+    }}
     try {{
       JSON.stringify(out);
       envelope.value = out;
@@ -493,7 +501,8 @@ fn harness(source: &str) -> String {
     }}
   }};
 }})()
-"#
+"#,
+        pm = include_str!("script_pm.js"),
     )
 }
 
@@ -649,5 +658,121 @@ mod tests {
         let out = run_pre("while (true) {}", &request());
         assert_eq!(out.error.as_deref(), Some("The script timed out after 2s."));
         assert!(started.elapsed() < TIMEOUT + Duration::from_secs(2));
+    }
+
+    fn names(out: &Outcome) -> Vec<(&str, bool, &str)> {
+        out.tests.iter().map(|t| (t.name.as_str(), t.passed, t.message.as_str())).collect()
+    }
+
+    #[test]
+    fn runs_postman_test_scripts() {
+        let mut res = response(r#"{"id":7,"name":"Ann","tags":["a","b"],"user":{"role":"admin"}}"#);
+        res.status_text = "OK".into();
+        res.duration_ms = 120;
+        res.headers = [("Content-Type".to_owned(), "application/json".to_owned())].into();
+        let out = run_post(
+            r#"
+            pm.test("Status code is 200", function () { pm.response.to.have.status(200); });
+            pm.test("named status", () => pm.response.to.have.status("OK"));
+            pm.test("is ok", () => { pm.response.to.be.ok; pm.response.to.be.success; pm.response.to.be.json; });
+            pm.test("header", () => pm.response.to.have.header("content-type"));
+            pm.test("fast", () => pm.expect(pm.response.responseTime).to.be.below(200));
+            const json = pm.response.json();
+            pm.test("body", function () {
+                pm.expect(json.id).to.eql(7);
+                pm.expect(json.name).to.be.a("string").and.to.equal("Ann");
+                pm.expect(json).to.have.property("tags").that.has.lengthOf(2);
+                pm.expect(json.tags).to.include("b");
+                pm.expect(json).to.have.nested.property("user.role", "admin");
+                pm.expect(json).to.include.keys("id", "name");
+                pm.expect(json.tags).to.have.length.above(1);
+                pm.expect(json.missing).to.not.exist;
+                pm.expect([]).to.be.empty;
+                pm.expect(json.user).to.deep.equal({ role: "admin" });
+                pm.expect(json.id).to.be.oneOf([1, 7]);
+                pm.expect(pm.response.text()).to.match(/Ann/);
+                pm.response.to.have.jsonBody("user.role", "admin");
+            });
+            pm.test("fails", () => pm.expect(json.id, "the id").to.equal(8));
+            pm.test("not", () => pm.response.to.not.have.status(404));
+            pm.environment.set("userId", json.id);
+            pm.collectionVariables.set("who", json.name);
+            postman.setEnvironmentVariable("old", "style");
+            tests["legacy passes"] = responseCode.code === 200;
+            tests["legacy fails"] = JSON.parse(responseBody).id === 1;
+            "#,
+            &request(),
+            &res,
+        );
+        assert_eq!(out.error, None);
+        assert_eq!(
+            names(&out),
+            [
+                ("Status code is 200", true, ""),
+                ("named status", true, ""),
+                ("is ok", true, ""),
+                ("header", true, ""),
+                ("fast", true, ""),
+                ("body", true, ""),
+                ("fails", false, "the id: expected 7 to equal 8"),
+                ("not", true, ""),
+                ("legacy passes", true, ""),
+                ("legacy fails", false, "failed"),
+            ]
+        );
+        assert_eq!(
+            out.environment,
+            [("old", "style"), ("userId", "7"), ("who", "Ann")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec()
+        );
+    }
+
+    #[test]
+    fn postman_failures_say_what_was_expected() {
+        let out = run_post(
+            r#"
+            pm.test("status", () => pm.response.to.have.status(201));
+            pm.test("prop", () => pm.expect({ a: 1 }).to.have.property("b"));
+            pm.test("len", () => pm.expect([1]).to.have.lengthOf(2));
+            "#,
+            &request(),
+            &response("{}"),
+        );
+        assert_eq!(
+            names(&out),
+            [
+                ("status", false, "expected response to have status 201 but got 200"),
+                ("prop", false, r#"expected {"a":1} to have property 'b'"#),
+                ("len", false, "expected [1] to have a length of 2 but got 1"),
+            ]
+        );
+    }
+
+    #[test]
+    fn postman_pre_request_scripts_set_headers_and_variables() {
+        let mut req = request();
+        req.headers = [("Accept".to_owned(), "*/*".to_owned())].into();
+        let out = run_pre(
+            r#"
+            const ts = Date.now();
+            pm.request.headers.add({ key: "X-Signature", value: CryptoSign("k") });
+            pm.request.headers.upsert({ key: "Accept", value: "application/json" });
+            pm.environment.set("host", pm.request.url.getHost());
+            pm.variables.set("seen", pm.request.headers.get("accept"));
+            function CryptoSign(key) { return crypto.hmacSha256(key, pm.request.method); }
+            "#,
+            &req,
+        );
+        assert_eq!(out.error, None);
+        assert_eq!(
+            out.headers,
+            [
+                ("X-Signature".to_owned(), digest("sha256", Some("k"), "GET", None).unwrap()),
+                ("Accept".to_owned(), "application/json".to_owned()),
+            ]
+        );
+        assert_eq!(
+            out.environment,
+            [("host", "api.test"), ("seen", "application/json")].map(|(k, v)| (k.to_owned(), v.to_owned())).to_vec()
+        );
     }
 }
