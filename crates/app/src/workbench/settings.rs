@@ -242,6 +242,7 @@ impl Workbench {
             let Some(wb) = this.upgrade() else { return dialog };
             let language = crate::i18n::picked(&wb.read(cx).store);
             let update_check = wb.read(cx).update_check_on();
+            let net_speed = wb.read(cx).net_speed();
             let auto_backup = wb.read(cx).auto_backup_on();
             let backups = wb.read(cx).backups_dir().map(|d| super::backup::list(&d)).unwrap_or_default();
             let (appearance, can_undo, name, collections, requests, environments, proxy, certs) = {
@@ -360,7 +361,29 @@ impl Workbench {
                                 certs,
                                 "settings-certs",
                                 |wb, window, cx| wb.show_certs(window, cx),
-                            )),
+                            ))
+                            .child(div().pt_2().text_sm().child(t!("throttle.label").into_owned()))
+                            .child(
+                                ButtonGroup::new("net-speed-picker")
+                                    .outline()
+                                    .small()
+                                    .w_full()
+                                    .children(super::throttle::NetSpeed::ALL.into_iter().map(|s| {
+                                        Button::new(SharedString::from(format!("net-speed-{s:?}")))
+                                            .label(s.label())
+                                            .flex_1()
+                                            .selected(s == net_speed)
+                                    }))
+                                    .on_click({
+                                        let wb = wb.downgrade();
+                                        move |picked: &Vec<usize>, _, cx| {
+                                            let Some(&ix) = picked.first() else { return };
+                                            let speed = super::throttle::NetSpeed::ALL[ix];
+                                            let _ = wb.update(cx, |wb, cx| wb.set_net_speed(speed, cx));
+                                        }
+                                    }),
+                            )
+                            .child(div().text_xs().text_color(muted).child(t!("throttle.hint").into_owned())),
                     )
                     .child(
                         section(t!("settings.platform"))

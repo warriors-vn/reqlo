@@ -29,6 +29,7 @@ mod secrets;
 mod settings;
 mod spec_sync;
 mod tabs;
+mod throttle;
 mod tree;
 mod update;
 
@@ -333,6 +334,7 @@ impl Workbench {
         };
         this.load_cookies();
         this.load_proxy();
+        this.load_throttle();
         this.load_certs();
         let request_auth = this.editor.read(cx).auth_editor();
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
@@ -2770,6 +2772,7 @@ impl Workbench {
                     })
                     .children(self.mock_button(cx))
                     .children(self.recording_button(cx))
+                    .children(self.throttle_button(cx))
                     .child(
                         Button::new("globals")
                             .ghost()

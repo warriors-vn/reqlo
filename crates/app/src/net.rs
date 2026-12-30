@@ -61,6 +61,7 @@ pub struct Net {
     client: HttpClient,
     proxy: ProxySettings,
     certs: Vec<ClientCert>,
+    throttle: Option<reqlo_http::Throttle>,
     /// The open workspace's cookies, which every HTTP send uses.
     pub cookies: Arc<CookieJar>,
 }
@@ -162,7 +163,7 @@ impl Net {
             .expect("start the network runtime");
         let cookies = Arc::new(CookieJar::default());
         let client = HttpClient::with_cookies(&user_agent(), Some(cookies.clone())).expect("build the HTTP client");
-        Self { runtime, client, proxy: ProxySettings::default(), certs: Vec::new(), cookies }
+        Self { runtime, client, proxy: ProxySettings::default(), certs: Vec::new(), throttle: None, cookies }
     }
 
     /// Waits here for what a send gives back, off any GPUI executor.
@@ -191,10 +192,17 @@ impl Net {
 
     fn configure(&mut self, proxy: ProxySettings, certs: Vec<ClientCert>) -> Result<(), String> {
         self.client = HttpClient::configured(&user_agent(), Some(self.cookies.clone()), proxy.clone(), certs.clone())
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+            .throttled(self.throttle);
         self.proxy = proxy;
         self.certs = certs;
         Ok(())
+    }
+
+    /// Slows every HTTP send from now on (`None`: full speed).
+    pub fn set_throttle(&mut self, throttle: Option<reqlo_http::Throttle>) {
+        self.throttle = throttle;
+        self.client = self.client.clone().throttled(throttle);
     }
 
     /// Starts the request; the receiver yields its response (or is dropped if

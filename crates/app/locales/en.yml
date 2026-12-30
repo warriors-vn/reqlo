@@ -674,6 +674,12 @@ record:
   save: "Save %{n} as a collection"
   saved: "Saved %{what} as “%{name}”, a folder for each host, each response kept as a mock example. Auth headers and cookies are kept too: review them before you share it."
   collection_name: "Recorded %{when}"
+throttle:
+  label: "Network speed"
+  full: "Full speed"
+  offline: "Offline"
+  hint: "Slows every HTTP request the app sends, as on a phone network: Fast 3G waits about half a second and comes down at 1.4 Mbit/s, Slow 3G waits 2 s at 400 kbit/s, Offline fails at once. The times you see include it."
+  badge_hint: "The network is slowed on purpose. Change it in Settings."
 mock:
   start: "Serve its mocks on localhost"
   stop: "Stop the mock server"

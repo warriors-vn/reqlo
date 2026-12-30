@@ -673,6 +673,12 @@ record:
   save: "Lưu %{n} thành collection"
   saved: "Đã lưu %{what} thành “%{name}”, mỗi host một thư mục, mỗi response giữ làm mock example. Header auth và cookie cũng được giữ: xem lại trước khi chia sẻ."
   collection_name: "Ghi lại %{when}"
+throttle:
+  label: "Tốc độ mạng"
+  full: "Bình thường"
+  offline: "Mất mạng"
+  hint: "Làm chậm mọi request HTTP app gửi đi, như đang dùng mạng điện thoại: Fast 3G chờ khoảng nửa giây rồi tải về 1,4 Mbit/s, Slow 3G chờ 2 giây rồi tải 400 kbit/s, Mất mạng thì báo lỗi ngay. Thời gian hiện ra đã tính cả phần chậm này."
+  badge_hint: "Đang cố ý làm chậm mạng. Đổi lại trong Cài đặt."
 mock:
   start: "Chạy mock trên localhost"
   stop: "Dừng mock server"

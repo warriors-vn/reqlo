@@ -603,3 +603,57 @@ async fn http2_over_plain_http_starts_with_the_preface() {
     let _ = tokio::time::timeout(Duration::from_secs(2), run(req)).await;
     assert_eq!(&first.await.unwrap(), b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
 }
+
+#[tokio::test]
+async fn a_throttled_client_is_slow_and_an_offline_one_fails() {
+    let body = vec![b'x'; 4000];
+    let answer = body.clone();
+    let (base, _) = serve(move |_, _| {
+        let mut out =
+            format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", answer.len()).into_bytes();
+        out.extend_from_slice(&answer);
+        vec![out]
+    })
+    .await;
+    let get = || OutgoingRequest {
+        url: format!("{base}/big"),
+        method: "GET".into(),
+        headers: vec![],
+        body: None,
+        follow_redirects: true,
+        verify_tls: true,
+        digest: None,
+        http_version: HttpVersion::Auto,
+    };
+    // 300 ms of latency, then 4000 bytes at 10 000 a second: about 0.7 s.
+    let slow = HttpClient::new("t").unwrap().throttled(Some(Throttle {
+        latency_ms: 300,
+        down_bytes_per_sec: 10_000,
+        ..Throttle::default()
+    }));
+    let started = std::time::Instant::now();
+    let mut got = Vec::new();
+    let mut pieces = 0;
+    slow.send(
+        get(),
+        |_| {},
+        |c| {
+            pieces += 1;
+            got.extend_from_slice(&c)
+        },
+    )
+    .await
+    .unwrap();
+    let took = started.elapsed();
+    assert_eq!(got, body);
+    assert!(took >= Duration::from_millis(650), "{took:?}");
+    assert!(pieces >= 4, "{pieces}");
+
+    let offline = HttpClient::new("t").unwrap().throttled(Some(Throttle { offline: true, ..Throttle::default() }));
+    let e = offline.send(get(), |_| {}, |_| {}).await.unwrap_err().to_string();
+    assert!(e.contains("network is off"), "{e}");
+    // No throttle: as fast as it comes.
+    let started = std::time::Instant::now();
+    HttpClient::new("t").unwrap().throttled(Some(Throttle::default())).send(get(), |_| {}, |_| {}).await.unwrap();
+    assert!(started.elapsed() < Duration::from_millis(300));
+}

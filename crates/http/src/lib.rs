@@ -9,6 +9,7 @@ use std::error::Error as StdError;
 use std::fmt;
 use std::io;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -358,6 +359,18 @@ type ClientKey = (Option<usize>, bool, bool, HttpVersion);
 /// Pooled clients, one per redirect mode and certificate check: reqwest fixes
 /// both per client, and building a client per send would throw the
 /// connection pool away every time. The unchecked pair is built on first use.
+/// A slower network than the real one, to see how a client copes: each
+/// send waits `latency_ms` first, then its body goes up and its answer
+/// comes down no faster than the given bytes a second (0: no limit).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Throttle {
+    pub latency_ms: u64,
+    pub down_bytes_per_sec: u64,
+    pub up_bytes_per_sec: u64,
+    /// No connection at all: every send fails at once.
+    pub offline: bool,
+}
+
 #[derive(Clone)]
 pub struct HttpClient {
     following: reqwest::Client,
@@ -372,6 +385,7 @@ pub struct HttpClient {
     others: Arc<Mutex<HashMap<ClientKey, reqwest::Client>>>,
     /// How every client's connections were made, for `Timing`.
     recorder: Arc<Recorder>,
+    throttle: Option<Throttle>,
 }
 
 impl HttpClient {
@@ -405,7 +419,15 @@ impl HttpClient {
             certs: certs.into(),
             others: Arc::default(),
             recorder,
+            throttle: None,
         })
+    }
+
+    /// The same client, its sends slowed by `throttle` (`None`: as fast as
+    /// the network goes).
+    pub fn throttled(mut self, throttle: Option<Throttle>) -> Self {
+        self.throttle = throttle.filter(|t| *t != Throttle::default());
+        self
     }
 
     fn client(
@@ -496,6 +518,16 @@ impl HttpClient {
             headers.append(header_name, header_value);
         }
 
+        if let Some(t) = self.throttle {
+            if t.offline {
+                return Err(SendError::Connect {
+                    host: url.host_str().unwrap_or_default().to_owned(),
+                    reason: "the network is off (simulated: Settings → Network)".to_owned(),
+                });
+            }
+            let up = request.body.as_ref().map_or(0, |b| b.len() as u64);
+            tokio::time::sleep(Duration::from_millis(t.latency_ms) + per_rate(up, t.up_bytes_per_sec)).await;
+        }
         let client = self.client(&url, request.follow_redirects, request.verify_tls, request.http_version)?;
         // Kept for a second go only when one may be needed.
         let again = request.digest.as_ref().map(|_| (headers.clone(), request.body.clone()));
@@ -555,12 +587,28 @@ impl HttpClient {
         let mut body = response.bytes_stream();
         while let Some(chunk) = body.next().await {
             let chunk = chunk.map_err(|e| SendError::Body(chain_text(&e)))?;
-            if !chunk.is_empty() {
-                on_chunk(chunk);
+            match self.throttle.map_or(0, |t| t.down_bytes_per_sec) {
+                _ if chunk.is_empty() => {}
+                0 => on_chunk(chunk),
+                rate => {
+                    // A tenth of a second's worth at a time, so it trickles in.
+                    let piece = (rate / 10).max(1) as usize;
+                    let mut rest = chunk;
+                    while !rest.is_empty() {
+                        let part = rest.split_to(piece.min(rest.len()));
+                        tokio::time::sleep(per_rate(part.len() as u64, rate)).await;
+                        on_chunk(part);
+                    }
+                }
             }
         }
         Ok(self.recorder.timing(url.host_str().unwrap_or_default(), start, head_at, std::time::Instant::now()))
     }
+}
+
+/// How long `bytes` take at `rate` bytes a second; none without a rate.
+fn per_rate(bytes: u64, rate: u64) -> Duration {
+    if rate == 0 { Duration::ZERO } else { Duration::from_secs_f64(bytes as f64 / rate as f64) }
 }
 
 /// Every message in an error's source chain, joined. reqwest's own message is
