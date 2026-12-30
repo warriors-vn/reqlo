@@ -209,6 +209,9 @@ Options:
   -w, --workspace <name>    The collection's workspace (default: the one open last)
   -p, --port <port>         The port to try first (default: 4010; the next free
                             one is taken when it's in use)
+  -r, --record <url>        Send what no mock answers to the real API at <url>
+                            and keep its answer in the collection as a new mock,
+                            so the same call is answered without it next time
   -h, --help                Show this";
 
 /// Runs `reqlo mock …`, returning the exit code.
@@ -228,13 +231,14 @@ pub fn mock(args: &[String]) -> i32 {
 }
 
 fn serve_mocks(args: &[String]) -> Result<(), String> {
-    let (mut collection, mut workspace, mut port) = (None, None, 4010u16);
+    let (mut collection, mut workspace, mut port, mut upstream) = (None, None, 4010u16, None);
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         let mut value = |name: &str| it.next().cloned().ok_or(format!("{name} needs a value."));
         match arg.as_str() {
             "-w" | "--workspace" => workspace = Some(value(arg)?),
             "-p" | "--port" => port = value(arg)?.parse().map_err(|_| "--port needs a number from 0 to 65535.")?,
+            "-r" | "--record" => upstream = Some(value(arg)?),
             a if a.starts_with('-') => return Err(format!("Unknown option {a}.")),
             a if collection.is_none() => collection = Some(a.to_owned()),
             a => return Err(format!("One collection at a time, so {a} is one too many.")),
@@ -243,12 +247,16 @@ fn serve_mocks(args: &[String]) -> Result<(), String> {
     let collection = collection.ok_or("Which collection? Give its name.")?;
     let options = Options { target: collection.clone(), workspace, ..Options::default() };
     let session = Session::open(&options)?;
-    let c = find(&session.data.collections, &collection, "collection", |c| &c.id, |c| &c.name)?;
+    let c = find(&session.data.collections, &collection, "collection", |c| &c.id, |c| &c.name)?.clone();
     let routes = reqlo_core::mock_server::routes(
         session.data.requests.iter().filter(|r| r.collection_id.as_deref() == Some(c.id.as_str())),
     );
-    if routes.is_empty() {
-        return Err(format!("No request in “{}” has a mock. Turn one on in a request's Mock tab first.", c.name));
+    if routes.is_empty() && upstream.is_none() {
+        return Err(format!(
+            "No request in “{}” has a mock. Turn one on in a request's Mock tab first, or record them from the real \
+             API with --record <url>.",
+            c.name
+        ));
     }
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -261,18 +269,55 @@ fn serve_mocks(args: &[String]) -> Result<(), String> {
     for r in &routes {
         println!("  {:<7} {}  ({})", r.method, r.path, r.name);
     }
+    if let Some(url) = &upstream {
+        println!("Recording what they don't answer from {url}");
+    }
     let _ = std::io::stdout().flush();
     let shared = std::sync::Arc::new(std::sync::RwLock::new(routes));
-    runtime.block_on(crate::mock_server::serve(listener, shared, |hit| {
-        println!(
-            "{} {:<7} {} {}",
-            hit.status,
-            hit.method,
-            hit.target,
-            hit.route.map(|r| format!("→ {r}")).unwrap_or_default()
-        );
-        let _ = std::io::stdout().flush();
-    }));
+    let (tx, rx) = std::sync::mpsc::channel();
+    runtime.spawn(crate::mock_server::serve(
+        listener,
+        shared.clone(),
+        std::sync::Arc::new(std::sync::RwLock::new(upstream)),
+        move |hit| {
+            let label = match (&hit.route, &hit.recorded) {
+                (Some(r), _) => format!("→ {r}"),
+                (None, Some(_)) => "→ recorded".to_owned(),
+                (None, None) => String::new(),
+            };
+            println!("{} {:<7} {} {label}", hit.status, hit.method, hit.target);
+            let _ = std::io::stdout().flush();
+            if let Some(call) = hit.recorded {
+                let _ = tx.send(call);
+            }
+        },
+    ));
+    // Keep each recorded call, unless one before it already covers it.
+    let mut requests = session.data.requests;
+    for call in rx {
+        let path = reqlo_core::mock_server::path_of(&call.url);
+        let covered =
+            shared.read().is_ok_and(|r| reqlo_core::mock_server::answer(&r, &call.method, &path, None).route.is_some());
+        let Some(mut request) = reqlo_core::record::request(&call).filter(|_| !covered) else { continue };
+        request.workspace_id = c.workspace_id.clone();
+        request.collection_id = Some(c.id.clone());
+        request.position = requests
+            .iter()
+            .filter(|r| r.collection_id.as_deref() == Some(c.id.as_str()) && r.folder_id.is_none())
+            .map(|r| r.position)
+            .fold(-1.0f64, f64::max)
+            + 1.0;
+        if let Err(e) = session.store.put(&request) {
+            eprintln!("Couldn't keep {} {path}: {e}", call.method);
+            continue;
+        }
+        requests.push(request);
+        if let Ok(mut live) = shared.write() {
+            *live = reqlo_core::mock_server::routes(
+                requests.iter().filter(|r| r.collection_id.as_deref() == Some(c.id.as_str())),
+            );
+        }
+    }
     Ok(())
 }
 

@@ -97,6 +97,16 @@ pub fn collection(name: &str, exchanges: &[Exchange]) -> (Export, Vec<String>) {
     (export, warnings)
 }
 
+/// One call as a request outside any folder, its response a mock example:
+/// how a mock server keeps what it fetched from the real API.
+pub fn request(exchange: &Exchange) -> Option<crate::model::ApiRequest> {
+    let (export, _) = collection("", std::slice::from_ref(exchange));
+    let Export::Collection(c) = export else { return None };
+    let mut request = c.requests.into_iter().next()?;
+    request.folder_id = None;
+    Some(request)
+}
+
 /// `body` as text, when it is: decoded from chunks first, and `None` for
 /// a compressed or binary one.
 pub fn body_text(headers: &[(String, String)], body: &[u8]) -> Option<String> {
@@ -180,5 +190,22 @@ mod tests {
         assert_eq!(body_text(&[("Content-Encoding".into(), "gzip".into())], b"x"), None);
         assert_eq!(body_text(&[], &[0xff, 0xfe]), None);
         assert_eq!(body_text(&[], b"plain").as_deref(), Some("plain"));
+    }
+
+    #[test]
+    fn one_call_becomes_a_mocked_request() {
+        let call = Exchange {
+            method: "GET".into(),
+            url: "https://api.test/users/1?x=2".into(),
+            status: 200,
+            response_headers: vec![("Content-Type".into(), "application/json".into())],
+            response_body: Some(r#"{"id":1}"#.into()),
+            ..Exchange::default()
+        };
+        let r = request(&call).unwrap();
+        assert_eq!((r.folder_id.as_deref(), r.name.as_str()), (None, "GET /users/1"));
+        assert_eq!(crate::mock_server::path_of(&r.url), "/users/1");
+        assert_eq!(r.mock.examples[0].body, r#"{"id":1}"#);
+        assert!(crate::mock_server::has_mock(&r));
     }
 }

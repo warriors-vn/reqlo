@@ -466,11 +466,12 @@ impl Net {
         &self,
         port: u16,
         routes: crate::mock_server::Routes,
+        upstream: crate::mock_server::Upstream,
     ) -> Result<(u16, InFlight, futures_channel::mpsc::UnboundedReceiver<crate::mock_server::Hit>), String> {
         let listener = self.runtime.block_on(crate::mock_server::bind(port))?;
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         let (tx, rx) = futures_channel::mpsc::unbounded();
-        let task = self.runtime.spawn(crate::mock_server::serve(listener, routes, move |hit| {
+        let task = self.runtime.spawn(crate::mock_server::serve(listener, routes, upstream, move |hit| {
             let _ = tx.unbounded_send(hit);
         }));
         Ok((port, InFlight { abort: task.abort_handle(), live: None }, rx))

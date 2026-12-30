@@ -1394,7 +1394,7 @@ impl Workbench {
         Some(note)
     }
 
-    fn next_position<'a>(positions: impl Iterator<Item = &'a f64>) -> f64 {
+    pub(super) fn next_position<'a>(positions: impl Iterator<Item = &'a f64>) -> f64 {
         positions.fold(-1.0f64, |a, b| a.max(*b)) + 1.0
     }
 

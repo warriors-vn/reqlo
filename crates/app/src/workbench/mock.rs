@@ -1,32 +1,48 @@
 //! A collection's mocks served on localhost, for another app to call: started
 //! from the collection's menu, shown at the bottom of the sidebar while it
 //! runs, with a dialog listing its routes and the requests it answered.
+//!
+//! With a real API's address filled in, it records: a request no mock
+//! answers goes there, and the answer is kept in the collection as a new
+//! request with that response as its example, so the next one is played
+//! back without the real API.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, RwLock};
 
 use futures_util::StreamExt as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::component::{ActiveTheme as _, IconName, Sizable as _, WindowExt as _, h_flex, v_flex};
 use gpui_kit::{prelude::*, *};
 use reqlo_core::mock_server::{self, Route};
+use reqlo_core::record::Exchange;
 use rust_i18n::t;
 
 use super::Workbench;
-use crate::mock_server::{Hit, Routes};
+use crate::mock_server::{Hit, Routes, Upstream};
 use crate::net::InFlight;
 
 /// The port a mock server tries first.
 const FIRST_PORT: u16 = 4010;
 /// How many answered requests the log keeps.
 const LOG: usize = 200;
+/// A collection's real API, for the next time its mock runs.
+fn upstream_setting(collection_id: &str) -> String {
+    format!("mockUpstream:{collection_id}")
+}
 
 pub(super) struct Running {
     pub collection_id: String,
     pub port: u16,
     routes: Routes,
+    upstream: Upstream,
+    upstream_input: Entity<InputState>,
     task: InFlight,
     pub hits: VecDeque<Hit>,
+    /// How many requests it kept from the real API.
+    recorded: usize,
+    _upstream_changed: Subscription,
 }
 
 impl Workbench {
@@ -55,22 +71,49 @@ impl Workbench {
             return;
         }
         self.stop_mock(cx);
-        let routes = self.mock_routes(&collection_id);
-        if routes.is_empty() {
-            return self.notify_error(t!("mock.no_mocks").into_owned(), window, cx);
-        }
-        let shared: Routes = Arc::new(RwLock::new(routes));
-        let (port, task, mut hits) = match self.net.start_mock(FIRST_PORT, shared.clone()) {
+        let shared: Routes = Arc::new(RwLock::new(self.mock_routes(&collection_id)));
+        let saved = self.store.setting(&upstream_setting(&collection_id)).ok().flatten().unwrap_or_default();
+        let upstream: Upstream = Arc::new(RwLock::new(Some(saved.clone()).filter(|u| !u.trim().is_empty())));
+        let (port, task, mut hits) = match self.net.start_mock(FIRST_PORT, shared.clone(), upstream.clone()) {
             Ok(started) => started,
             Err(e) => return self.notify_error(e, window, cx),
         };
-        self.mock =
-            Some(Running { collection_id: collection_id.clone(), port, routes: shared, task, hits: VecDeque::new() });
+        let upstream_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("https://api.example.com").default_value(saved));
+        let changed = cx.subscribe_in(&upstream_input, window, move |this, input, e: &InputEvent, _, cx| {
+            if !matches!(e, InputEvent::Change) {
+                return;
+            }
+            let Some(m) = this.mock.as_ref().filter(|m| m.port == port) else { return };
+            let url = input.read(cx).value().trim().to_owned();
+            if let Ok(mut live) = m.upstream.write() {
+                *live = Some(url.clone()).filter(|u| !u.is_empty());
+            }
+            let key = upstream_setting(&m.collection_id);
+            let _ = this.store.set_setting(&key, Some(url.as_str()).filter(|u| !u.is_empty()));
+        });
+        self.mock = Some(Running {
+            collection_id: collection_id.clone(),
+            port,
+            routes: shared,
+            upstream,
+            upstream_input,
+            task,
+            hits: VecDeque::new(),
+            recorded: 0,
+            _upstream_changed: changed,
+        });
         cx.spawn_in(window, async move |this, cx| {
             while let Some(hit) = hits.next().await {
                 let alive = this
-                    .update(cx, |this, cx| {
-                        let Some(m) = this.mock.as_mut().filter(|m| m.port == port) else { return };
+                    .update_in(cx, |this, window, cx| {
+                        if !this.mock.as_ref().is_some_and(|m| m.port == port) {
+                            return;
+                        }
+                        if let Some(call) = hit.recorded.clone() {
+                            this.keep_recorded(call, window, cx);
+                        }
+                        let Some(m) = this.mock.as_mut() else { return };
                         m.hits.push_front(hit);
                         m.hits.truncate(LOG);
                         cx.notify();
@@ -83,6 +126,33 @@ impl Workbench {
         })
         .detach();
         self.show_mock(window, cx);
+        cx.notify();
+    }
+
+    /// Keeps a call the real API answered as a new request of the running
+    /// mock's collection, unless a mock already answers it.
+    fn keep_recorded(&mut self, call: Exchange, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(m) = &self.mock else { return };
+        let path = mock_server::path_of(&call.url);
+        let covered = m.routes.read().is_ok_and(|r| mock_server::answer(&r, &call.method, &path, None).route.is_some());
+        let Some(mut request) = reqlo_core::record::request(&call).filter(|_| !covered) else { return };
+        let collection_id = m.collection_id.clone();
+        request.workspace_id = self.data.workspace.id.clone();
+        request.position = Self::next_position(
+            self.data
+                .requests
+                .iter()
+                .filter(|r| r.collection_id.as_deref() == Some(collection_id.as_str()) && r.folder_id.is_none())
+                .map(|r| &r.position),
+        );
+        request.collection_id = Some(collection_id);
+        self.persist(&request, window, cx);
+        self.data.requests.push(request);
+        if let Some(m) = self.mock.as_mut() {
+            m.recorded += 1;
+        }
+        // The next call to it is answered right away, even before a redraw.
+        self.refresh_mock();
         cx.notify();
     }
 
@@ -169,12 +239,11 @@ impl Workbench {
                             .child(div().w(px(32.)).flex_none().text_color(color).child(h.status.to_string()))
                             .child(div().w(px(56.)).flex_none().child(h.method.clone()))
                             .child(div().flex_1().min_w_0().truncate().font_family("monospace").child(h.target.clone()))
-                            .child(
-                                div()
-                                    .flex_none()
-                                    .text_color(muted)
-                                    .child(h.route.clone().unwrap_or_else(|| t!("mock.miss").into_owned())),
-                            ),
+                            .child(div().flex_none().text_color(muted).child(match (&h.route, &h.recorded) {
+                                (Some(r), _) => r.clone(),
+                                (None, Some(_)) => t!("mock.recorded").into_owned(),
+                                (None, None) => t!("mock.miss").into_owned(),
+                            })),
                     );
                 }
                 list.into_any_element()
@@ -226,6 +295,13 @@ impl Workbench {
                             ),
                     )
                     .child(div().text_xs().text_color(muted).child(t!("mock.hint").into_owned()))
+                    .child(section(t!("mock.upstream").into_owned()))
+                    .child(Input::new(&m.upstream_input).small())
+                    .child(div().text_xs().text_color(muted).child(if m.recorded > 0 {
+                        t!("mock.upstream_kept", count = m.recorded).into_owned()
+                    } else {
+                        t!("mock.upstream_hint").into_owned()
+                    }))
                     .child(section(crate::i18n::plural("count.routes", routes.len())))
                     .child(route_list)
                     .child(section(t!("mock.log").into_owned()))

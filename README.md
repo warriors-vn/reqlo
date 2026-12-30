@@ -135,6 +135,12 @@ reqlo mock "Shop API" --port 4010
 
 Each request with a mock answers its method and path; a `{{id}}` or `:id` segment matches anything and fills `{{id}}` in the body, and an `X-Reqlo-Example: <name>` header picks a saved example.
 
+To build the mocks from the real API instead of by hand, record: whatever no mock answers goes to the real API, and each answer is kept in the collection as a new request with that response as its example. Call it once with the API up and from then on the mock answers it, with the API down too. In the app, fill in *Record from the real API* in the mock server's dialog; from the command line:
+
+```sh
+reqlo mock "Shop API" --record https://staging.shop.example
+```
+
 Building from source
 --------------------
 
