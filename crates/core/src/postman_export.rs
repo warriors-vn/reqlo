@@ -277,6 +277,23 @@ fn auth(a: &Auth) -> Option<Value> {
             ]})
         }
         AuthType::Bearer => json!({ "type": "bearer", "bearer": [{ "key": "token", "value": s(&a.token) }] }),
+        AuthType::Jwt => {
+            let j = a.jwt.clone().unwrap_or_default();
+            let by_query = j.add_to == ApiKeyLocation::Query;
+            let (secret, key) =
+                if j.algorithm.is_hmac() { (j.secret, String::new()) } else { (String::new(), j.secret) };
+            json!({ "type": "jwt", "jwt": [
+                { "key": "algorithm", "value": j.algorithm.as_str() },
+                { "key": "secret", "value": secret },
+                { "key": "privateKey", "value": key },
+                { "key": "isSecretBase64Encoded", "value": j.secret_base64 },
+                { "key": "payload", "value": j.payload },
+                { "key": "header", "value": if j.header.trim().is_empty() { "{}".to_owned() } else { j.header } },
+                { "key": "addTokenTo", "value": if by_query { "queryParam" } else { "header" } },
+                { "key": "headerPrefix", "value": j.prefix },
+                { "key": "queryParamKey", "value": if j.name.is_empty() { "token".to_owned() } else { j.name } },
+            ]})
+        }
         AuthType::ApiKey => json!({ "type": "apikey", "apikey": [
             { "key": "key", "value": s(&a.key) },
             { "key": "value", "value": s(&a.value) },

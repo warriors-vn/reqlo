@@ -10,7 +10,8 @@ use crate::export::Export;
 use crate::import::{array, collection, kv, looks_like_json, str_at, text};
 use crate::model::{
     ApiKeyLocation, ApiRequest, Auth, AuthType, AwsSigV4, BodyDrafts, BodyType, Collection, Folder, FormDataKind,
-    FormDataRow, GraphqlBody, HttpMethod, Kv, MockConfig, MockExample, RequestDefaults, ScriptConfig, new_id,
+    FormDataRow, GraphqlBody, HttpMethod, JwtAlgorithm, JwtAuth, Kv, MockConfig, MockExample, RequestDefaults,
+    ScriptConfig, new_id,
 };
 
 pub fn looks_like(v: &Value) -> bool {
@@ -401,6 +402,27 @@ fn convert_auth(auth: Option<&Value>, warnings: &mut Vec<String>, label: &str) -
             }),
             ..Auth::of(AuthType::AwsSigV4)
         },
+        "jwt" => {
+            let algorithm =
+                JwtAlgorithm::ALL.into_iter().find(|a| a.as_str() == field("algorithm")).unwrap_or_default();
+            let by_query = field("addTokenTo") == "queryParam";
+            Auth {
+                jwt: Some(JwtAuth {
+                    algorithm,
+                    secret: if algorithm.is_hmac() { field("secret") } else { field("privateKey") },
+                    secret_base64: field("isSecretBase64Encoded") == "true",
+                    payload: field("payload"),
+                    header: field("header").trim().trim_start_matches("{}").to_owned(),
+                    // Postman leaves the claims as written.
+                    issued_at: false,
+                    expires_in: 0,
+                    add_to: if by_query { ApiKeyLocation::Query } else { ApiKeyLocation::Header },
+                    name: if by_query { field("queryParamKey") } else { String::new() },
+                    prefix: if by_query { String::new() } else { field("headerPrefix") },
+                }),
+                ..Auth::of(AuthType::Jwt)
+            }
+        }
         "apikey" => Auth {
             key: Some(field("key")),
             value: Some(field("value")),

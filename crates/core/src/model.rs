@@ -259,16 +259,19 @@ pub enum AuthType {
     /// AWS Signature Version 4.
     #[serde(rename = "aws-sigv4")]
     AwsSigV4,
+    /// A JSON Web Token signed when the request is sent.
+    Jwt,
 }
 
 impl AuthType {
-    pub const ALL: [AuthType; 8] = [
+    pub const ALL: [AuthType; 9] = [
         Self::Inherit,
         Self::None,
         Self::Basic,
         Self::Digest,
         Self::Bearer,
         Self::ApiKey,
+        Self::Jwt,
         Self::Oauth2,
         Self::AwsSigV4,
     ];
@@ -283,6 +286,7 @@ impl AuthType {
             Self::Bearer => "Bearer token",
             Self::ApiKey => "API key",
             Self::Oauth2 => "OAuth 2.0",
+            Self::Jwt => "JWT",
         }
     }
 }
@@ -352,6 +356,94 @@ pub struct Auth {
     pub oauth2: Option<OAuth2Config>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub aws: Option<AwsSigV4>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub jwt: Option<JwtAuth>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum JwtAlgorithm {
+    #[default]
+    HS256,
+    HS384,
+    HS512,
+    RS256,
+    RS384,
+    RS512,
+    ES256,
+    ES384,
+}
+
+impl JwtAlgorithm {
+    pub const ALL: [JwtAlgorithm; 8] =
+        [Self::HS256, Self::HS384, Self::HS512, Self::RS256, Self::RS384, Self::RS512, Self::ES256, Self::ES384];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HS256 => "HS256",
+            Self::HS384 => "HS384",
+            Self::HS512 => "HS512",
+            Self::RS256 => "RS256",
+            Self::RS384 => "RS384",
+            Self::RS512 => "RS512",
+            Self::ES256 => "ES256",
+            Self::ES384 => "ES384",
+        }
+    }
+
+    /// Signed with a shared secret rather than a private key.
+    pub fn is_hmac(self) -> bool {
+        matches!(self, Self::HS256 | Self::HS384 | Self::HS512)
+    }
+}
+
+/// How to make a JSON Web Token; every text field takes `{{variables}}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct JwtAuth {
+    pub algorithm: JwtAlgorithm,
+    /// The HMAC secret, or a PEM private key for RS* and ES*.
+    pub secret: String,
+    /// The secret is written in Base64.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub secret_base64: bool,
+    /// The claims, a JSON object.
+    pub payload: String,
+    /// More header fields, a JSON object, e.g. `{"kid": "key-1"}`.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub header: String,
+    /// Adds `iat`, the time of sending, unless the payload sets it.
+    pub issued_at: bool,
+    /// Adds `exp` this many seconds after sending unless the payload sets
+    /// it; 0 adds none.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub expires_in: u64,
+    pub add_to: ApiKeyLocation,
+    /// The header or query parameter; `Authorization` or `token` when empty.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub name: String,
+    /// Written before the token in a header, e.g. `Bearer`; may be empty.
+    pub prefix: String,
+}
+
+fn is_zero(n: &u64) -> bool {
+    *n == 0
+}
+
+impl Default for JwtAuth {
+    fn default() -> Self {
+        Self {
+            algorithm: JwtAlgorithm::HS256,
+            secret: String::new(),
+            secret_base64: false,
+            payload: String::new(),
+            header: String::new(),
+            issued_at: true,
+            expires_in: 0,
+            add_to: ApiKeyLocation::Header,
+            name: String::new(),
+            prefix: "Bearer".into(),
+        }
+    }
 }
 
 /// The keys and scope an AWS Signature Version 4 is made with.

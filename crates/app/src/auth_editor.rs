@@ -3,13 +3,16 @@
 use gpui_kit::component::{
     ActiveTheme as _, IconName, IndexPath, Sizable as _,
     button::{Button, ButtonVariants as _},
+    checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Input, InputEvent, InputState, Textarea, TextareaState},
     select::{SearchableVec, Select, SelectEvent, SelectState},
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
-use reqlo_core::model::{ApiKeyLocation, Auth, AuthType, OAuth2CachedToken, OAuth2Config, OAuth2GrantType};
+use reqlo_core::model::{
+    ApiKeyLocation, Auth, AuthType, JwtAlgorithm, JwtAuth, OAuth2CachedToken, OAuth2Config, OAuth2GrantType,
+};
 use reqlo_core::oauth2::{self, TokenState};
 use rust_i18n::t;
 
@@ -39,6 +42,17 @@ pub struct AuthEditor {
     aws_region: Entity<InputState>,
     aws_service: Entity<InputState>,
     aws_session: Entity<InputState>,
+    jwt_algorithm: Entity<Choice>,
+    jwt_add_to: Entity<Choice>,
+    /// An HMAC secret, one line and masked…
+    jwt_secret: Entity<InputState>,
+    /// …or a PEM private key, many lines.
+    jwt_key: Entity<TextareaState>,
+    jwt_payload: Entity<TextareaState>,
+    jwt_header: Entity<InputState>,
+    jwt_expires: Entity<InputState>,
+    jwt_name: Entity<InputState>,
+    jwt_prefix: Entity<InputState>,
     /// The selected environment, which a cached token should match.
     environment_id: Option<String>,
     token_busy: Option<TokenBusy>,
@@ -110,6 +124,23 @@ impl AuthEditor {
         let aws_region = input("us-east-1".into(), false, window, cx);
         let aws_service = input("s3, execute-api, dynamodb…".into(), false, window, cx);
         let aws_session = input(t!("auth.session_hint").into_owned(), true, window, cx);
+        let choice = |labels: Vec<SharedString>, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| SelectState::new(SearchableVec::new(labels), Some(IndexPath::new(0)), window, cx))
+        };
+        let jwt_algorithm =
+            choice(JwtAlgorithm::ALL.iter().map(|a| SharedString::from(a.as_str())).collect(), window, cx);
+        let jwt_add_to = choice(vec![SharedString::from("Header"), SharedString::from("Query param")], window, cx);
+        let jwt_secret = input("{{jwtSecret}}".into(), true, window, cx);
+        let area = |placeholder: &str, rows: usize, window: &mut Window, cx: &mut Context<Self>| {
+            let placeholder = placeholder.to_owned();
+            cx.new(|cx| TextareaState::new(window, cx).auto_grow(rows, 12).placeholder(placeholder))
+        };
+        let jwt_key = area("-----BEGIN PRIVATE KEY-----\n…\n-----END PRIVATE KEY-----", 4, window, cx);
+        let jwt_payload = area("{\n  \"sub\": \"{{userId}}\",\n  \"role\": \"admin\"\n}", 4, window, cx);
+        let jwt_header = input("{\"kid\": \"key-1\"}".into(), false, window, cx);
+        let jwt_expires = input("3600".into(), false, window, cx);
+        let jwt_name = input("Authorization".into(), false, window, cx);
+        let jwt_prefix = input("Bearer".into(), false, window, cx);
 
         let mut subs = vec![
             cx.subscribe_in(&kind, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
@@ -134,7 +165,38 @@ impl AuthEditor {
                     cx.notify();
                 }
             }),
+            cx.subscribe_in(
+                &jwt_algorithm,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                    let SelectEvent::Confirm(Some(label)) = event else { return };
+                    let Some(algorithm) = JwtAlgorithm::ALL.into_iter().find(|a| a.as_str() == label.as_ref()) else {
+                        return;
+                    };
+                    let was = this.jwt().algorithm;
+                    this.edit_jwt(cx, |j| j.algorithm = algorithm);
+                    // A secret and a private key don't stand in for each other.
+                    if was.is_hmac() != algorithm.is_hmac() {
+                        this.jwt_secret.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.jwt_key.update(cx, |s, cx| s.set_value("", window, cx));
+                        this.read_fields(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(&jwt_add_to, window, |this, _, event: &SelectEvent<SearchableVec<SharedString>>, _, cx| {
+                let SelectEvent::Confirm(Some(label)) = event else { return };
+                let to = if label.as_ref() == "Header" { ApiKeyLocation::Header } else { ApiKeyLocation::Query };
+                this.edit_jwt(cx, |j| j.add_to = to);
+            }),
         ];
+        for area in [&jwt_key, &jwt_payload] {
+            subs.push(cx.subscribe_in(area, window, |this, _, event: &InputEvent, _, cx| {
+                if let InputEvent::Change = event {
+                    this.read_fields(cx);
+                    cx.emit(AuthEvent::Changed);
+                }
+            }));
+        }
         let fields = [
             &username,
             &password,
@@ -151,6 +213,11 @@ impl AuthEditor {
             &aws_region,
             &aws_service,
             &aws_session,
+            &jwt_secret,
+            &jwt_header,
+            &jwt_expires,
+            &jwt_name,
+            &jwt_prefix,
         ];
         for field in fields {
             subs.push(cx.subscribe_in(field, window, |this, _, event: &InputEvent, _, cx| {
@@ -182,6 +249,15 @@ impl AuthEditor {
             aws_region,
             aws_service,
             aws_session,
+            jwt_algorithm,
+            jwt_add_to,
+            jwt_secret,
+            jwt_key,
+            jwt_payload,
+            jwt_header,
+            jwt_expires,
+            jwt_name,
+            jwt_prefix,
             environment_id: None,
             token_busy: None,
             inherited_from: None,
@@ -235,6 +311,37 @@ impl AuthEditor {
         ] {
             input.update(cx, |s, cx| s.set_value(text, window, cx));
         }
+        let j = auth.jwt.clone().unwrap_or_default();
+        let alg = JwtAlgorithm::ALL.iter().position(|a| *a == j.algorithm).unwrap_or(0);
+        self.jwt_algorithm.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(alg)), window, cx));
+        let to = LOCATIONS.iter().position(|l| *l == j.add_to).unwrap_or(0);
+        self.jwt_add_to.update(cx, |s, cx| s.set_selected_index(Some(IndexPath::new(to)), window, cx));
+        let (secret, key) =
+            if j.algorithm.is_hmac() { (j.secret.clone(), String::new()) } else { (String::new(), j.secret.clone()) };
+        let expires = if j.expires_in == 0 { String::new() } else { j.expires_in.to_string() };
+        for (input, text) in [
+            (&self.jwt_secret, secret),
+            (&self.jwt_header, j.header),
+            (&self.jwt_expires, expires),
+            (&self.jwt_name, j.name),
+            (&self.jwt_prefix, j.prefix),
+        ] {
+            input.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        for (area, text) in [(&self.jwt_key, key), (&self.jwt_payload, j.payload)] {
+            area.update(cx, |s, cx| s.set_value(text, window, cx));
+        }
+        cx.notify();
+    }
+
+    fn jwt(&self) -> JwtAuth {
+        self.auth.jwt.clone().unwrap_or_default()
+    }
+
+    /// A change made by a click or a choice rather than by typing.
+    fn edit_jwt(&mut self, cx: &mut Context<Self>, edit: impl FnOnce(&mut JwtAuth)) {
+        edit(self.auth.jwt.get_or_insert_default());
+        cx.emit(AuthEvent::Changed);
         cx.notify();
     }
 
@@ -284,6 +391,17 @@ impl AuthEditor {
             session_token: get(&self.aws_session),
         })
         .filter(|a| *a != reqlo_core::model::AwsSigV4::default());
+        let j = self.auth.jwt.get_or_insert_default();
+        j.secret =
+            if j.algorithm.is_hmac() { text(&self.jwt_secret) } else { self.jwt_key.read(cx).value().to_string() };
+        j.payload = self.jwt_payload.read(cx).value().to_string();
+        j.header = text(&self.jwt_header);
+        j.expires_in = text(&self.jwt_expires).trim().parse().unwrap_or(0);
+        j.name = text(&self.jwt_name);
+        j.prefix = text(&self.jwt_prefix);
+        if self.auth.jwt == Some(JwtAuth::default()) {
+            self.auth.jwt = None;
+        }
     }
 
     pub fn auth(&self) -> Auth {
@@ -310,7 +428,7 @@ impl Render for AuthEditor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let note = |text: String| div().text_sm().text_color(muted).child(text);
-        let wide = self.auth.kind == AuthType::Oauth2;
+        let wide = matches!(self.auth.kind, AuthType::Oauth2 | AuthType::Jwt);
         v_flex()
             .gap_3()
             .max_w(px(if wide { 760. } else { 520. }))
@@ -357,11 +475,78 @@ impl Render for AuthEditor {
                     )
                     .into_any_element(),
                 AuthType::Oauth2 => self.render_oauth2(cx),
+                AuthType::Jwt => self.render_jwt(cx),
             })
     }
 }
 
 impl AuthEditor {
+    fn render_jwt(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let j = self.jwt();
+        let label = |text: String| div().text_xs().text_color(muted).child(text);
+        let by_query = j.add_to == ApiKeyLocation::Query;
+        let pair = |a: Div, b: Div| h_flex().gap_3().items_start().child(a.flex_1()).child(b.flex_1());
+        let secret = if j.algorithm.is_hmac() {
+            v_flex().gap_1().child(self.field(t!("auth.jwt_secret").into_owned(), &self.jwt_secret, true, cx)).child(
+                Checkbox::new("jwt-base64")
+                    .checked(j.secret_base64)
+                    .label(t!("auth.jwt_base64").into_owned())
+                    .on_click(cx.listener(|this, on: &bool, _, cx| this.edit_jwt(cx, |j| j.secret_base64 = *on))),
+            )
+        } else {
+            v_flex().gap_1().child(label(t!("auth.jwt_key").into_owned())).child(Textarea::new(&self.jwt_key).small())
+        };
+        v_flex()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().text_sm().child(t!("auth.jwt_algorithm").into_owned()))
+                    .child(div().w(px(120.)).child(Select::new(&self.jwt_algorithm).small().id("jwt-algorithm"))),
+            )
+            .child(secret)
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(label(t!("auth.jwt_payload").into_owned()))
+                    .child(Textarea::new(&self.jwt_payload).small()),
+            )
+            .child(
+                h_flex()
+                    .gap_4()
+                    .child(
+                        Checkbox::new("jwt-iat")
+                            .checked(j.issued_at)
+                            .label(t!("auth.jwt_iat").into_owned())
+                            .on_click(cx.listener(|this, on: &bool, _, cx| this.edit_jwt(cx, |j| j.issued_at = *on))),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(div().text_sm().child(t!("auth.jwt_expires").into_owned()))
+                            .child(div().w(px(90.)).child(Input::new(&self.jwt_expires).small())),
+                    ),
+            )
+            .child(self.field(t!("auth.jwt_header").into_owned(), &self.jwt_header, false, cx))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().text_sm().child(t!("auth.add_to").into_owned()))
+                    .child(div().w(px(160.)).child(Select::new(&self.jwt_add_to).small().id("jwt-add-to"))),
+            )
+            .child(if by_query {
+                pair(self.field(t!("auth.jwt_param").into_owned(), &self.jwt_name, false, cx), div())
+            } else {
+                pair(
+                    self.field(t!("auth.jwt_name").into_owned(), &self.jwt_name, false, cx),
+                    self.field(t!("auth.jwt_prefix").into_owned(), &self.jwt_prefix, false, cx),
+                )
+            })
+            .child(div().text_xs().text_color(muted).child(t!("auth.jwt_note").into_owned()))
+            .into_any_element()
+    }
+
     fn render_oauth2(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme();
         let muted = theme.muted_foreground;

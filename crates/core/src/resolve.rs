@@ -8,9 +8,10 @@ use base64::engine::general_purpose::STANDARD as B64;
 
 use crate::aws_sigv4;
 use crate::inherit::{Ancestors, apply_defaults};
+use crate::jwt;
 use crate::model::{
     ApiKeyLocation, ApiRequest, AuthType, AwsSigV4, BodyDrafts, BodyType, Environment, FormDataKind, HttpMethod,
-    HttpVersion, Kv, StoredFile, Workspace, now_ms,
+    HttpVersion, JwtAuth, Kv, StoredFile, Workspace, now_ms,
 };
 use crate::template::{VarMap, missing_host_variables, normalize_url, resolve, var_map};
 
@@ -96,6 +97,9 @@ pub fn prepare_with(
     now: i64,
 ) -> Result<Prepared, PrepareError> {
     let parts = resolve_parts(request, ancestors, vars, now);
+    if let Some(error) = parts.auth_error {
+        return Err(PrepareError::Auth(error));
+    }
     let mut headers = parts.headers;
     let body = serialize_body(parts.body_type, &parts.drafts)?;
     if let Some(body) = &body {
@@ -148,6 +152,8 @@ pub struct Parts {
     pub digest: Option<(String, String)>,
     /// Signed by [`prepare_with`] once the body is serialized.
     pub aws: Option<AwsSigV4>,
+    /// Why the auth couldn't be applied, e.g. a JWT that couldn't be signed.
+    pub auth_error: Option<String>,
     pub unresolved: Vec<String>,
     pub missing_host: Vec<String>,
 }
@@ -164,6 +170,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
     let auth = &request.auth;
     let mut digest = None;
     let mut aws = None;
+    let mut auth_error = None;
     let field = |v: &Option<String>, misses: &mut BTreeSet<String>| resolve(v.as_deref().unwrap_or(""), vars, misses);
     match auth.kind {
         AuthType::Basic => {
@@ -215,6 +222,31 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
                 set_header(&mut headers, "Authorization", format!("{} {}", token.token_type, token.access_token));
             }
         }
+        AuthType::Jwt => {
+            let j = auth.jwt.clone().unwrap_or_default();
+            let mut get = |v: &str| resolve(v, vars, &mut misses);
+            let filled = JwtAuth {
+                secret: get(&j.secret),
+                payload: get(&j.payload),
+                header: get(&j.header),
+                name: get(&j.name),
+                prefix: get(&j.prefix),
+                ..j
+            };
+            match jwt::sign(&filled, now.div_euclid(1000)) {
+                Ok(token) => {
+                    let name = filled.name.trim();
+                    if filled.add_to == ApiKeyLocation::Query {
+                        query.push((if name.is_empty() { "token" } else { name }.to_owned(), token));
+                    } else {
+                        let prefix = filled.prefix.trim();
+                        let value = if prefix.is_empty() { token } else { format!("{prefix} {token}") };
+                        set_header(&mut headers, if name.is_empty() { "Authorization" } else { name }, value);
+                    }
+                }
+                Err(error) => auth_error = Some(error),
+            }
+        }
         AuthType::Inherit | AuthType::None => {}
     }
 
@@ -246,6 +278,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
         http_version: request.http_version,
         digest,
         aws,
+        auth_error,
         unresolved: misses.into_iter().collect(),
         missing_host,
     }
@@ -474,6 +507,55 @@ mod tests {
             header(&prepare_with(&token(None), &Ancestors::default(), &v, 9e15 as i64).unwrap(), "authorization"),
             Some("Bearer t")
         );
+    }
+
+    #[test]
+    fn signs_a_jwt_with_variables_when_sending() {
+        let jwt = |j: JwtAuth| ApiRequest {
+            url: "https://x.io".into(),
+            auth: Auth { jwt: Some(j), ..Auth::of(AuthType::Jwt) },
+            ..ApiRequest::default()
+        };
+        let v = vars(&[("key", "your-256-bit-secret"), ("user", "1234567890")]);
+        let p = prepare_with(
+            &jwt(JwtAuth {
+                secret: "{{key}}".into(),
+                payload: r#"{"sub":"{{user}}","name":"John Doe","iat":1516239022}"#.into(),
+                ..JwtAuth::default()
+            }),
+            &Ancestors::default(),
+            &v,
+            1_700_000_000_000,
+        )
+        .unwrap();
+        assert_eq!(
+            header(&p, "authorization"),
+            Some(
+                "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.\
+                 eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.\
+                 SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c"
+            )
+        );
+
+        let q = jwt(JwtAuth {
+            secret: "k".into(),
+            add_to: ApiKeyLocation::Query,
+            name: "access_token".into(),
+            ..JwtAuth::default()
+        });
+        assert!(
+            prepare_with(&q, &Ancestors::default(), &v, 0).unwrap().url.starts_with("https://x.io?access_token=eyJ")
+        );
+
+        let custom =
+            jwt(JwtAuth { secret: "k".into(), name: "X-Token".into(), prefix: "".into(), ..JwtAuth::default() });
+        let p = prepare_with(&custom, &Ancestors::default(), &v, 0).unwrap();
+        assert!(header(&p, "x-token").unwrap().starts_with("eyJ"));
+        assert_eq!(header(&p, "authorization"), None);
+
+        let broken = jwt(JwtAuth { secret: "k".into(), payload: "{oops".into(), ..JwtAuth::default() });
+        let Err(PrepareError::Auth(why)) = prepare_with(&broken, &Ancestors::default(), &v, 0) else { panic!() };
+        assert!(why.contains("isn't valid JSON"), "{why}");
     }
 
     #[test]
