@@ -134,6 +134,9 @@ preview:
   missing: thiếu
   url: URL
 request:
+  version_auto: "Phiên bản HTTP: tự chọn (HTTP/2 nếu server hỗ trợ). Bấm để chỉ dùng HTTP/1.1."
+  version_1: "Chỉ HTTP/1.1. Bấm để chỉ dùng HTTP/2."
+  version_2: "Chỉ HTTP/2 (prior knowledge với http thường). Bấm để về tự chọn."
   example: Ví dụ
   name: "Tên request"
   example_name: "Tên ví dụ"
@@ -190,6 +193,7 @@ request:
   attach_failed: "Không đính kèm được %{path}: %{error}"
   error: "Lỗi: %{error}"
 response:
+  version: "Phiên bản HTTP của response"
   filter: "Lọc JSON: $.data.items[*].id"
   sending: "Đang gửi…"
   truncated: "Body đã bị cắt bớt khi hiển thị"

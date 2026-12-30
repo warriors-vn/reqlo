@@ -796,6 +796,8 @@ pub struct ApiRequest {
     /// self-signed one; unset means checked.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verify_tls: Option<bool>,
+    #[serde(skip_serializing_if = "HttpVersion::is_auto")]
+    pub http_version: HttpVersion,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub favorite: Option<bool>,
     /// Notes in Markdown.
@@ -834,10 +836,45 @@ impl Default for ApiRequest {
             timeout_ms: 0,
             follow_redirects: None,
             verify_tls: None,
+            http_version: HttpVersion::Auto,
             favorite: None,
             docs: String::new(),
             created_at: now,
             updated_at: now,
+        }
+    }
+}
+
+/// Which HTTP a request speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HttpVersion {
+    /// HTTP/2 when the server offers it over TLS, HTTP/1.1 otherwise.
+    #[default]
+    Auto,
+    Http1,
+    Http2,
+}
+
+impl HttpVersion {
+    pub fn is_auto(&self) -> bool {
+        *self == Self::Auto
+    }
+
+    /// The next choice, for a button that cycles through them.
+    pub fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Http1,
+            Self::Http1 => Self::Http2,
+            Self::Http2 => Self::Auto,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Auto",
+            Self::Http1 => "HTTP/1.1",
+            Self::Http2 => "HTTP/2",
         }
     }
 }

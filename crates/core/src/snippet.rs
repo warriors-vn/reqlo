@@ -1,7 +1,7 @@
 //! Code that sends a request the way Reqlo would, in the languages and
 //! clients people reach for most, with variables filled in and auth applied.
 
-use crate::model::{AwsSigV4, BodyType, FormDataKind, HttpMethod, StoredFile};
+use crate::model::{AwsSigV4, BodyType, FormDataKind, HttpMethod, HttpVersion, StoredFile};
 use crate::resolve::{Parts, graphql_payload};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -103,6 +103,7 @@ struct Request {
     follow_redirects: bool,
     verify_tls: bool,
     timeout_ms: u64,
+    http_version: HttpVersion,
     digest: Option<(String, String)>,
     aws: Option<AwsSigV4>,
 }
@@ -181,6 +182,7 @@ fn request(parts: &Parts) -> Request {
         follow_redirects: parts.follow_redirects,
         verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
+        http_version: parts.http_version,
         digest: parts.digest.clone(),
         aws: parts.aws.clone(),
     }
@@ -236,6 +238,12 @@ fn curl(r: &Request) -> String {
     }
     if !r.verify_tls {
         args.push("-k".into());
+    }
+    match r.http_version {
+        HttpVersion::Auto => {}
+        HttpVersion::Http1 => args.push("--http1.1".into()),
+        HttpVersion::Http2 if r.url.starts_with("http://") => args.push("--http2-prior-knowledge".into()),
+        HttpVersion::Http2 => args.push("--http2".into()),
     }
     if r.timeout_ms > 0 {
         args.push(format!("--max-time {}", seconds(r.timeout_ms)));

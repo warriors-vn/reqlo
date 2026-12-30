@@ -70,6 +70,7 @@ pub fn parse(input: &str) -> ApiRequest {
     let mut data_file: Option<String> = None;
     let mut get = false;
     let mut insecure = false;
+    let mut http_version = crate::model::HttpVersion::Auto;
     let mut digest = false;
     let mut aws: Option<AwsSigV4> = None;
 
@@ -179,6 +180,11 @@ pub fn parse(input: &str) -> ApiRequest {
                 if flag == "--insecure" || (bundle && flag.contains('k')) {
                     insecure = true;
                 }
+                match flag {
+                    "--http1.0" | "--http1.1" => http_version = crate::model::HttpVersion::Http1,
+                    "--http2" | "--http2-prior-knowledge" => http_version = crate::model::HttpVersion::Http2,
+                    _ => {}
+                }
                 // Any other flag is assumed to take a value, unless the next
                 // token is plainly another flag.
                 if !switch && it.peek().is_some_and(|n| !n.starts_with('-')) {
@@ -287,6 +293,7 @@ pub fn parse(input: &str) -> ApiRequest {
         body_drafts,
         auth,
         verify_tls: insecure.then_some(false),
+        http_version,
         ..ApiRequest::default()
     }
 }
@@ -496,6 +503,8 @@ mod tests {
         assert_eq!(parse("curl -k https://x.io").verify_tls, Some(false));
         assert_eq!(parse("curl -sSk https://x.io").verify_tls, Some(false));
         assert_eq!(parse("curl --insecure https://x.io").verify_tls, Some(false));
+        assert_eq!(parse("curl --http1.1 https://x.io").http_version, crate::model::HttpVersion::Http1);
+        assert_eq!(parse("curl --http2 https://x.io").http_version, crate::model::HttpVersion::Http2);
         let r = parse("curl -sk https://x.io/a");
         assert_eq!(r.url, "https://x.io/a");
     }

@@ -10,6 +10,7 @@ use gpui_kit::component::{
     popover::Popover,
     spinner::Spinner,
     tab::{Tab, TabBar},
+    tooltip::Tooltip,
     v_flex,
 };
 use gpui_kit::{prelude::*, *};
@@ -513,6 +514,15 @@ impl Render for ResponseView {
                 None => div().text_color(muted).child(format_duration(r.duration)).into_any_element(),
             })
             .child(div().text_color(muted).child(format_bytes(r.size)))
+            .when(!r.version.is_empty(), |el| {
+                el.child(
+                    div()
+                        .id("http-version")
+                        .text_color(muted)
+                        .child(r.version.clone())
+                        .tooltip(|window, cx| Tooltip::new(t!("response.version").into_owned()).build(window, cx)),
+                )
+            })
             .when(r.truncated, |el| {
                 el.child(div().text_color(theme.warning).child(t!("response.truncated").into_owned()))
             })

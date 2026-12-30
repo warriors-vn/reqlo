@@ -82,6 +82,7 @@ pub fn saved_response(entry: &HistoryEntry) -> Response {
         error: entry.error_message.clone(),
         mocked: false,
         timing: None,
+        version: String::new(),
     }
 }
 

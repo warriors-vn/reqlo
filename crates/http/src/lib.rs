@@ -51,6 +51,23 @@ pub struct OutgoingRequest {
     /// answer if the server replies 401 with a Digest challenge.
     #[serde(skip)]
     pub digest: Option<(String, String)>,
+    /// Which HTTP to speak.
+    #[serde(default)]
+    pub http_version: HttpVersion,
+}
+
+/// Which HTTP a request speaks.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum HttpVersion {
+    /// HTTP/2 when the server offers it over TLS, HTTP/1.1 otherwise.
+    #[default]
+    Auto,
+    /// HTTP/1.1 only, even when the server offers HTTP/2.
+    Http1,
+    /// HTTP/2 only: negotiated over TLS, and without the upgrade dance
+    /// (prior knowledge) over plain http.
+    Http2,
 }
 
 fn default_true() -> bool {
@@ -214,6 +231,16 @@ impl CookieStore for Shared {
     }
 }
 
+/// `HTTP/1.1`, `HTTP/2`: as people write them.
+fn version_name(version: reqwest::Version) -> String {
+    match version {
+        reqwest::Version::HTTP_2 => "HTTP/2".into(),
+        reqwest::Version::HTTP_3 => "HTTP/3".into(),
+        other => format!("{other:?}"),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build(
     user_agent: &str,
     follow_redirects: bool,
@@ -222,6 +249,7 @@ fn build(
     proxy: &ProxySettings,
     identity: Option<(Vec<rustls::pki_types::CertificateDer<'static>>, rustls::pki_types::PrivateKeyDer<'static>)>,
     recorder: &Arc<Recorder>,
+    version: HttpVersion,
 ) -> Result<reqwest::Client, SendError> {
     let mut defaults = HeaderMap::new();
     defaults.insert(ACCEPT, HeaderValue::from_static("*/*"));
@@ -233,8 +261,19 @@ fn build(
     if let Some(cookies) = cookies {
         builder = builder.cookie_provider(Arc::new(Shared(cookies)));
     }
-    let tls = timing::tls_config(verify_tls, identity, recorder.clone())
+    let mut tls = timing::tls_config(verify_tls, identity, recorder.clone())
         .map_err(|e| SendError::Other(format!("Couldn't set up TLS: {e}")))?;
+    match version {
+        HttpVersion::Auto => {}
+        HttpVersion::Http1 => {
+            tls.alpn_protocols = vec![b"http/1.1".to_vec()];
+            builder = builder.http1_only();
+        }
+        HttpVersion::Http2 => {
+            tls.alpn_protocols = vec![b"h2".to_vec()];
+            builder = builder.http2_prior_knowledge();
+        }
+    }
     match proxy.mode {
         ProxyMode::System => {}
         ProxyMode::Off => builder = builder.no_proxy(),
@@ -269,6 +308,8 @@ pub struct ResponseHead {
     pub headers: Vec<(String, String)>,
     /// Where the response actually came from, after any redirects.
     pub url: String,
+    /// `HTTP/1.1`, `HTTP/2`…
+    pub version: String,
 }
 
 /// Why a send failed. `Display` is the sentence the UI shows.
@@ -310,9 +351,9 @@ impl fmt::Display for SendError {
 
 impl StdError for SendError {}
 
-/// A certificate's place in the list, the redirect mode and the certificate
-/// check.
-type CertClient = (usize, bool, bool);
+/// A certificate's place in the list (if one is shown), the redirect mode,
+/// the certificate check and the HTTP version.
+type ClientKey = (Option<usize>, bool, bool, HttpVersion);
 
 /// Pooled clients, one per redirect mode and certificate check: reqwest fixes
 /// both per client, and building a client per send would throw the
@@ -326,9 +367,9 @@ pub struct HttpClient {
     cookies: Option<Arc<dyn CookieStore>>,
     proxy: ProxySettings,
     certs: Arc<[ClientCert]>,
-    /// Clients that show a certificate, built on first use: by the
-    /// certificate's place in `certs`, redirect mode and certificate check.
-    with_cert: Arc<Mutex<HashMap<CertClient, reqwest::Client>>>,
+    /// Clients that show a certificate or speak one HTTP version only, built
+    /// on first use.
+    others: Arc<Mutex<HashMap<ClientKey, reqwest::Client>>>,
     /// How every client's connections were made, for `Timing`.
     recorder: Arc<Recorder>,
 }
@@ -355,40 +396,52 @@ impl HttpClient {
     ) -> Result<Self, SendError> {
         let recorder = Arc::new(Recorder::default());
         Ok(Self {
-            following: build(user_agent, true, true, cookies.clone(), &proxy, None, &recorder)?,
-            manual: build(user_agent, false, true, cookies.clone(), &proxy, None, &recorder)?,
+            following: build(user_agent, true, true, cookies.clone(), &proxy, None, &recorder, HttpVersion::Auto)?,
+            manual: build(user_agent, false, true, cookies.clone(), &proxy, None, &recorder, HttpVersion::Auto)?,
             unchecked: Arc::default(),
             user_agent: user_agent.to_owned(),
             cookies,
             proxy,
             certs: certs.into(),
-            with_cert: Arc::default(),
+            others: Arc::default(),
             recorder,
         })
     }
 
-    fn client(&self, url: &Url, follow_redirects: bool, verify_tls: bool) -> Result<reqwest::Client, SendError> {
-        if url.scheme() == "https"
-            && let Some(ix) = self.certs.iter().position(|c| c.matches(url))
-        {
-            let mut built = self.with_cert.lock().unwrap();
-            if let Some(client) = built.get(&(ix, follow_redirects, verify_tls)) {
+    fn client(
+        &self,
+        url: &Url,
+        follow_redirects: bool,
+        verify_tls: bool,
+        version: HttpVersion,
+    ) -> Result<reqwest::Client, SendError> {
+        let cert = if url.scheme() == "https" { self.certs.iter().position(|c| c.matches(url)) } else { None };
+        if cert.is_some() || version != HttpVersion::Auto {
+            let key = (cert, follow_redirects, verify_tls, version);
+            let mut built = self.others.lock().unwrap();
+            if let Some(client) = built.get(&key) {
                 return Ok(client.clone());
             }
-            let cert = &self.certs[ix];
-            let identity = cert.tls_identity().map_err(|e| {
-                SendError::Other(format!("The client certificate for {} can't be used. {e}", cert.host))
-            })?;
+            let identity = match cert {
+                Some(ix) => {
+                    let cert = &self.certs[ix];
+                    Some(cert.tls_identity().map_err(|e| {
+                        SendError::Other(format!("The client certificate for {} can't be used. {e}", cert.host))
+                    })?)
+                }
+                None => None,
+            };
             let client = build(
                 &self.user_agent,
                 follow_redirects,
                 verify_tls,
                 self.cookies.clone(),
                 &self.proxy,
-                Some(identity),
+                identity,
                 &self.recorder,
+                version,
             )?;
-            built.insert((ix, follow_redirects, verify_tls), client.clone());
+            built.insert(key, client.clone());
             return Ok(client);
         }
         if verify_tls {
@@ -396,8 +449,17 @@ impl HttpClient {
         }
         let pair = self.unchecked.get_or_init(|| {
             let build = |follow| {
-                build(&self.user_agent, follow, false, self.cookies.clone(), &self.proxy, None, &self.recorder)
-                    .map_err(|e| e.to_string())
+                build(
+                    &self.user_agent,
+                    follow,
+                    false,
+                    self.cookies.clone(),
+                    &self.proxy,
+                    None,
+                    &self.recorder,
+                    HttpVersion::Auto,
+                )
+                .map_err(|e| e.to_string())
             };
             Ok([build(true)?, build(false)?])
         });
@@ -434,7 +496,7 @@ impl HttpClient {
             headers.append(header_name, header_value);
         }
 
-        let client = self.client(&url, request.follow_redirects, request.verify_tls)?;
+        let client = self.client(&url, request.follow_redirects, request.verify_tls, request.http_version)?;
         // Kept for a second go only when one may be needed.
         let again = request.digest.as_ref().map(|_| (headers.clone(), request.body.clone()));
         let mut builder = client.request(method.clone(), url.clone()).headers(headers);
@@ -487,6 +549,7 @@ impl HttpClient {
             status_text: response.status().canonical_reason().unwrap_or("").to_owned(),
             headers: head_headers,
             url: response.url().to_string(),
+            version: version_name(response.version()),
         });
 
         let mut body = response.bytes_stream();

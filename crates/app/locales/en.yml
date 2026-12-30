@@ -135,6 +135,9 @@ preview:
   missing: missing
   url: URL
 request:
+  version_auto: "HTTP version: automatic (HTTP/2 when the server offers it). Click to use HTTP/1.1 only."
+  version_1: "HTTP/1.1 only. Click to use HTTP/2 only."
+  version_2: "HTTP/2 only (prior knowledge over plain http). Click to go back to automatic."
   example: Example
   name: "Request name"
   example_name: "Example name"
@@ -191,6 +194,7 @@ request:
   attach_failed: "Couldn't attach %{path}: %{error}"
   error: "Error: %{error}"
 response:
+  version: "The HTTP version the response came over"
   filter: "Filter JSON: $.data.items[*].id"
   sending: "Sending…"
   truncated: "Body truncated for display"

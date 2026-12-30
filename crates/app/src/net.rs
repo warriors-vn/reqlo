@@ -33,6 +33,17 @@ pub struct Response {
     pub mocked: bool,
     /// Where the time went, for a send that finished.
     pub timing: Option<reqlo_http::Timing>,
+    /// `HTTP/1.1`, `HTTP/2`…; empty before the head arrives.
+    pub version: String,
+}
+
+fn http_version(version: reqlo_core::model::HttpVersion) -> reqlo_http::HttpVersion {
+    use reqlo_core::model::HttpVersion as V;
+    match version {
+        V::Auto => reqlo_http::HttpVersion::Auto,
+        V::Http1 => reqlo_http::HttpVersion::Http1,
+        V::Http2 => reqlo_http::HttpVersion::Http2,
+    }
 }
 
 impl Response {
@@ -204,6 +215,7 @@ impl Net {
                 follow_redirects: prepared.follow_redirects,
                 verify_tls: prepared.verify_tls,
                 digest: prepared.digest,
+                http_version: http_version(prepared.http_version),
             };
             let mut head = None;
             let mut body = Vec::new();
@@ -240,6 +252,7 @@ impl Net {
                 response.status_text = h.status_text;
                 response.headers = h.headers;
                 response.url = h.url;
+                response.version = h.version;
             }
             match outcome {
                 Ok(timing) => response.timing = Some(timing),
@@ -279,6 +292,7 @@ impl Net {
                                 follow_redirects: prepared.follow_redirects,
                                 verify_tls: prepared.verify_tls,
                                 digest: prepared.digest.clone(),
+                                http_version: http_version(prepared.http_version),
                             };
                             let started = Instant::now();
                             let mut status = 0;

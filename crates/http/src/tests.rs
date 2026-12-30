@@ -102,6 +102,7 @@ fn request(url: &str) -> OutgoingRequest {
         follow_redirects: true,
         verify_tls: true,
         digest: None,
+        http_version: HttpVersion::Auto,
     }
 }
 
@@ -575,4 +576,30 @@ async fn plain_http_has_no_handshake() {
     // An IP address isn't looked up.
     assert_eq!((timing.dns, timing.tls), (None, None), "{timing:?}");
     assert!(timing.tcp.is_some() && !timing.reused, "{timing:?}");
+}
+
+#[tokio::test]
+async fn http1_only_works_where_http2_only_cannot() {
+    let url = serve_self_signed().await;
+    let (head, body, _) =
+        run(OutgoingRequest { verify_tls: false, http_version: HttpVersion::Http1, ..request(&url) }).await.unwrap();
+    assert_eq!((head.version.as_str(), body.as_slice()), ("HTTP/1.1", b"secure".as_slice()));
+    // The server speaks only HTTP/1.1, so a forced HTTP/2 can't get an answer.
+    let forced = OutgoingRequest { verify_tls: false, http_version: HttpVersion::Http2, ..request(&url) };
+    assert!(tokio::time::timeout(Duration::from_secs(5), run(forced)).await.map_or(true, |r| r.is_err()));
+}
+
+#[tokio::test]
+async fn http2_over_plain_http_starts_with_the_preface() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let first = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut buf = [0u8; 24];
+        socket.read_exact(&mut buf).await.unwrap();
+        buf
+    });
+    let req = OutgoingRequest { http_version: HttpVersion::Http2, ..request(&format!("http://127.0.0.1:{port}/")) };
+    let _ = tokio::time::timeout(Duration::from_secs(2), run(req)).await;
+    assert_eq!(&first.await.unwrap(), b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n");
 }

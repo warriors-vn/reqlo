@@ -9,8 +9,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use crate::aws_sigv4;
 use crate::inherit::{Ancestors, apply_defaults};
 use crate::model::{
-    ApiKeyLocation, ApiRequest, AuthType, AwsSigV4, BodyDrafts, BodyType, Environment, FormDataKind, HttpMethod, Kv,
-    StoredFile, Workspace, now_ms,
+    ApiKeyLocation, ApiRequest, AuthType, AwsSigV4, BodyDrafts, BodyType, Environment, FormDataKind, HttpMethod,
+    HttpVersion, Kv, StoredFile, Workspace, now_ms,
 };
 use crate::template::{VarMap, missing_host_variables, normalize_url, resolve, var_map};
 
@@ -25,6 +25,7 @@ pub struct Prepared {
     /// `false` accepts any server certificate.
     pub verify_tls: bool,
     pub timeout_ms: u64,
+    pub http_version: HttpVersion,
     /// The username and password for HTTP Digest, answered once the server
     /// sends its challenge.
     pub digest: Option<(String, String)>,
@@ -121,6 +122,7 @@ pub fn prepare_with(
         follow_redirects: parts.follow_redirects,
         verify_tls: parts.verify_tls,
         timeout_ms: parts.timeout_ms,
+        http_version: parts.http_version,
         digest: parts.digest,
         unresolved: parts.unresolved,
         missing_host: parts.missing_host,
@@ -142,6 +144,7 @@ pub struct Parts {
     pub follow_redirects: bool,
     pub verify_tls: bool,
     pub timeout_ms: u64,
+    pub http_version: HttpVersion,
     pub digest: Option<(String, String)>,
     /// Signed by [`prepare_with`] once the body is serialized.
     pub aws: Option<AwsSigV4>,
@@ -240,6 +243,7 @@ pub fn resolve_parts(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap,
         follow_redirects: request.follows_redirects(),
         verify_tls: request.verifies_tls(),
         timeout_ms: request.timeout_ms,
+        http_version: request.http_version,
         digest,
         aws,
         unresolved: misses.into_iter().collect(),

@@ -27,7 +27,8 @@ use gpui_kit::{prelude::*, *};
 use reqlo_core::check;
 use reqlo_core::file;
 use reqlo_core::model::{
-    ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, Kv, Protocol, ScriptConfig, WsContentType, WsMessageDraft,
+    ApiRequest, Auth, BodyType, ExtractRule, HttpMethod, HttpVersion, Kv, Protocol, ScriptConfig, WsContentType,
+    WsMessageDraft,
 };
 use reqlo_core::script::{LogLevel, Outcome as ScriptOutcome};
 use reqlo_core::url_query;
@@ -1007,6 +1008,25 @@ impl RequestEditor {
             .into_any_element()
     }
 
+    /// Which HTTP to speak; a click moves to the next choice. Only a forced
+    /// version stands out.
+    fn render_version(&self, cx: &mut Context<Self>) -> AnyElement {
+        let version = self.request.http_version;
+        Button::new("http-version")
+            .small()
+            .map(|b| if version.is_auto() { b.ghost().label("HTTP") } else { b.outline().label(version.label()) })
+            .tooltip(match version {
+                HttpVersion::Auto => t!("request.version_auto").into_owned(),
+                HttpVersion::Http1 => t!("request.version_1").into_owned(),
+                HttpVersion::Http2 => t!("request.version_2").into_owned(),
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.request.http_version = version.next();
+                this.changed(cx);
+            }))
+            .into_any_element()
+    }
+
     /// Like redirects: off is the unusual state, so it is the one labelled.
     fn render_tls(&self, cx: &mut Context<Self>) -> AnyElement {
         let verify = self.request.verifies_tls();
@@ -1828,7 +1848,7 @@ impl Render for RequestEditor {
         let net_controls = if is_ws {
             None
         } else {
-            let redirects = (!is_grpc).then(|| self.render_redirects(cx));
+            let redirects = (!is_grpc).then(|| [self.render_redirects(cx), self.render_version(cx)]);
             Some((self.render_timeout(cx), redirects, self.render_tls(cx)))
         };
         let theme = cx.theme();
@@ -1869,7 +1889,7 @@ impl Render for RequestEditor {
                         .flex_1(),
                     )
                     .when_some(net_controls, |el, (timeout, redirects, tls)| {
-                        el.child(timeout).children(redirects).child(tls)
+                        el.child(timeout).children(redirects.into_iter().flatten()).child(tls)
                     })
                     .when(!is_ws && !is_grpc, |el| {
                         el.child(

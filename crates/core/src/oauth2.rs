@@ -160,6 +160,7 @@ pub fn token_request(token_url: &str, form: &Form) -> Prepared {
         follow_redirects: true,
         verify_tls: true,
         timeout_ms: TOKEN_TIMEOUT_MS,
+        http_version: crate::model::HttpVersion::Auto,
         digest: None,
         unresolved: Vec::new(),
         missing_host: Vec::new(),
