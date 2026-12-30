@@ -20,6 +20,7 @@ pub fn method_color(method: HttpMethod, cx: &App) -> Hsla {
 /// The badge a request shows in lists: its method, or WS for a WebSocket.
 pub fn request_badge(request: &ApiRequest, cx: &App) -> (&'static str, Hsla) {
     match request.protocol {
+        Protocol::Websocket if request.websocket.socket_io.enabled => ("SIO", cx.theme().cyan),
         Protocol::Websocket => ("WS", cx.theme().cyan),
         Protocol::Grpc => ("gRPC", cx.theme().blue_light),
         Protocol::Http => (request.method.as_str(), method_color(request.method, cx)),

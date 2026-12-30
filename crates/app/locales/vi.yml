@@ -610,3 +610,12 @@ grpc:
   choose: "Chọn .proto…"
   choose_hint: "Chọn file .proto của service, kèm các file nó import (lưu cùng request)"
   method: "Method"
+sio:
+  title: "Socket.IO"
+  detail: "Path của URL là namespace, giống client JavaScript: http://localhost:3000/chat sẽ vào /chat. Reqlo tự trả lời ping của server."
+  path: "Path của server (để trống là /socket.io/)"
+  auth: "Auth payload, một object JSON gửi khi vào namespace"
+  listen: "Các event cần hiện"
+  listen_hint: "Cách nhau bằng dấu phẩy, để trống là hiện mọi event"
+  saved: "Các dòng hay gửi, như join {\"room\":\"1\"}. Khi đã kết nối, chúng hiện thành nút phía trên ô soạn."
+  compose: "Tên event, rồi dữ liệu dạng JSON: chat {\"text\":\"hi\"}"

@@ -946,7 +946,7 @@ impl Workbench {
         }
         let has_url = !request.url.trim().is_empty();
         let status = self.ws_console.update(cx, |c, cx| {
-            c.show(&request.id, has_url, &request.websocket.message_drafts, cx);
+            c.show(&request.id, has_url, request.websocket.socket_io.enabled, &request.websocket.message_drafts, cx);
             c.status(&request.id)
         });
         self.editor.update(cx, |e, cx| e.set_ws_status(status, cx));
@@ -985,7 +985,12 @@ impl Workbench {
             protocols: prepared.protocols,
             ..Default::default()
         };
-        let connection = self.net.connect_ws(target);
+        let socket_io = prepared.socket_io.map(|s| reqlo_http::socketio::SioOptions {
+            path: s.path,
+            auth: s.auth,
+            listen: s.listen,
+        });
+        let connection = self.net.connect_ws(target, socket_io);
         self.ws_console.update(cx, |c, cx| c.attach(&request.id, prepared.url, connection, window, cx));
     }
 

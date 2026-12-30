@@ -383,13 +383,22 @@ impl Net {
 
     /// Opens a WebSocket; its events arrive on the connection's receiver
     /// until `Closed`.
-    pub fn connect_ws(&self, mut target: WsTarget) -> WsConnection {
+    /// Opens a WebSocket; with Socket.IO options, speaks Socket.IO over it.
+    pub fn connect_ws(
+        &self,
+        mut target: WsTarget,
+        socket_io: Option<reqlo_http::socketio::SioOptions>,
+    ) -> WsConnection {
         target.proxy = self.proxy.clone();
         let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
         let (event_tx, events) = futures_channel::mpsc::unbounded();
-        let task = self.runtime.spawn(reqlo_http::ws::run(target, command_rx, move |event| {
+        let emit = move |event| {
             let _ = event_tx.unbounded_send(event);
-        }));
+        };
+        let task = match socket_io {
+            Some(options) => self.runtime.spawn(reqlo_http::socketio::run(target, options, command_rx, emit)),
+            None => self.runtime.spawn(reqlo_http::ws::run(target, command_rx, emit)),
+        };
         WsConnection { commands, events: Some(events), abort: task.abort_handle() }
     }
 }

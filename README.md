@@ -42,6 +42,7 @@ Features
 * **Self-signed certificates**: turn the certificate check off for one request, for a local server with a self-signed certificate; `curl -k` imports that way.
 * **Streaming responses**: `text/event-stream` renders live, event by event.
 * **WebSocket client**: a two-way message console with direction and size per frame, a filter, and saved drafts. Headers and auth go on the handshake.
+* **Socket.IO client**: join a namespace with an auth payload, emit events as `event {json}` lines, and show only the events you pick. Pings are answered for you.
 * **gRPC requests**: pick .proto files, choose a service method, write the message as JSON (a sample is filled in) and get the reply decoded back to JSON, with the status, metadata and trailers. Plain or TLS, unary calls for now.
 * **History**: every send is recorded and searchable, with side-by-side comparison.
 * **Code snippets**: copy a request as cURL, fetch, Axios, Python, Go, Rust, Java, C# or PHP.
@@ -117,7 +118,7 @@ The workspace has four crates:
 | --- | --- |
 | `crates/app` | the GPUI desktop app |
 | `crates/core` | the request model, importers and exporters, templating, scripting, runner |
-| `crates/http` | sending HTTP, WebSocket and gRPC requests |
+| `crates/http` | sending HTTP, WebSocket, Socket.IO and gRPC requests |
 | `crates/store` | the SQLite store |
 
 Testing

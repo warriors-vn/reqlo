@@ -79,6 +79,9 @@ const WS_TABS: [TabKind; 5] = [TabKind::Params, TabKind::Headers, TabKind::Auth,
 /// a gRPC call.
 const WS_CHOICE: &str = "WS";
 const GRPC_CHOICE: &str = "gRPC";
+/// A WebSocket that speaks Socket.IO.
+const SIO_CHOICE: &str = "Socket.IO";
+const SIO_URL_HINT: &str = "http://localhost:3000/chat or {{sioUrl}}";
 
 /// A call has a message instead of a body, and metadata for headers.
 const GRPC_TABS: [TabKind; 4] = [TabKind::Grpc, TabKind::Headers, TabKind::Auth, TabKind::Docs];
@@ -120,6 +123,9 @@ pub struct RequestEditor {
     post_script: Entity<EditorState>,
     docs: Entity<DocsView>,
     subprotocols: Entity<InputState>,
+    sio_path: Entity<InputState>,
+    sio_auth: Entity<InputState>,
+    sio_listen: Entity<InputState>,
     mock_status: Entity<InputState>,
     mock_content_type: Entity<InputState>,
     mock_delay: Entity<InputState>,
@@ -274,6 +280,7 @@ impl RequestEditor {
         let mut methods: Vec<SharedString> = HttpMethod::ALL.iter().map(|m| m.as_str().into()).collect();
         methods.push(WS_CHOICE.into());
         methods.push(GRPC_CHOICE.into());
+        methods.push(SIO_CHOICE.into());
         let method = cx.new(|cx| SelectState::new(SearchableVec::new(methods), Some(IndexPath::new(0)), window, cx));
         let body_types: Vec<SharedString> = BodyType::ALL.iter().map(|b| b.label().into()).collect();
         let body_type =
@@ -282,6 +289,9 @@ impl RequestEditor {
         let url = cx.new(|cx| InputState::new(window, cx).placeholder(HTTP_URL_HINT));
         let url_suggest = cx.new(|cx| VarSuggest::new(url.clone(), cx));
         let subprotocols = cx.new(|cx| InputState::new(window, cx).placeholder("graphql-transport-ws, json"));
+        let sio_path = cx.new(|cx| InputState::new(window, cx).placeholder("/socket.io/"));
+        let sio_auth = cx.new(|cx| InputState::new(window, cx).placeholder("{\"token\": \"{{token}}\"}"));
+        let sio_listen = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sio.listen_hint").into_owned()));
         let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
         let mock_delay = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -339,8 +349,9 @@ impl RequestEditor {
                 window,
                 |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
                     let SelectEvent::Confirm(Some(label)) = event else { return };
-                    if label.as_ref() == WS_CHOICE {
+                    if label.as_ref() == WS_CHOICE || label.as_ref() == SIO_CHOICE {
                         this.request.protocol = Protocol::Websocket;
+                        this.request.websocket.socket_io.enabled = label.as_ref() == SIO_CHOICE;
                     } else if label.as_ref() == GRPC_CHOICE {
                         if this.request.protocol != Protocol::Grpc {
                             this.sync_body_from_fields(cx);
@@ -391,9 +402,18 @@ impl RequestEditor {
                 }
             }),
         ];
-        for input in
-            [&subprotocols, &mock_status, &mock_content_type, &mock_delay, &mock_name, &timeout, &operation_name]
-        {
+        for input in [
+            &subprotocols,
+            &sio_path,
+            &sio_auth,
+            &sio_listen,
+            &mock_status,
+            &mock_content_type,
+            &mock_delay,
+            &mock_name,
+            &timeout,
+            &operation_name,
+        ] {
             subs.push(cx.subscribe_in(input, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -458,6 +478,9 @@ impl RequestEditor {
             post_script,
             docs,
             subprotocols,
+            sio_path,
+            sio_auth,
+            sio_listen,
             mock_status,
             mock_content_type,
             mock_delay,
@@ -547,6 +570,7 @@ impl RequestEditor {
         self.request.query_params = params.clone();
         self.url.update(cx, |s, cx| s.set_value(shown, window, cx));
         let m = match request.protocol {
+            Protocol::Websocket if request.websocket.socket_io.enabled => Some(HttpMethod::ALL.len() + 2),
             Protocol::Websocket => Some(HttpMethod::ALL.len()),
             Protocol::Grpc => Some(HttpMethod::ALL.len() + 1),
             Protocol::Http => HttpMethod::ALL.iter().position(|m| *m == request.method),
@@ -587,6 +611,10 @@ impl RequestEditor {
         self.timeout.update(cx, |s, cx| s.set_value(timeout, window, cx));
         let protocols = request.websocket.subprotocols.join(", ");
         self.subprotocols.update(cx, |s, cx| s.set_value(protocols, window, cx));
+        let sio = request.websocket.socket_io.clone();
+        self.sio_path.update(cx, |s, cx| s.set_value(sio.path, window, cx));
+        self.sio_auth.update(cx, |s, cx| s.set_value(sio.auth, window, cx));
+        self.sio_listen.update(cx, |s, cx| s.set_value(sio.listen.join(", "), window, cx));
         let drafts: Vec<Kv> = request
             .websocket
             .message_drafts
@@ -775,6 +803,7 @@ impl RequestEditor {
 
     fn sync_url_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match self.request.protocol {
+            Protocol::Websocket if self.request.websocket.socket_io.enabled => SIO_URL_HINT,
             Protocol::Websocket => WS_URL_HINT,
             Protocol::Grpc => GRPC_URL_HINT,
             Protocol::Http => HTTP_URL_HINT,
@@ -873,6 +902,17 @@ impl RequestEditor {
             .split(',')
             .map(|p| p.trim().to_owned())
             .filter(|p| !p.is_empty())
+            .collect();
+        let sio = &mut r.websocket.socket_io;
+        sio.path = self.sio_path.read(cx).value().trim().to_owned();
+        sio.auth = self.sio_auth.read(cx).value().trim().to_owned();
+        sio.listen = self
+            .sio_listen
+            .read(cx)
+            .value()
+            .split(',')
+            .map(|e| e.trim().to_owned())
+            .filter(|e| !e.is_empty())
             .collect();
         let previous = std::mem::take(&mut r.websocket.message_drafts);
         r.websocket.message_drafts = self
@@ -1513,31 +1553,64 @@ impl RequestEditor {
 
     fn render_message(&self, cx: &App) -> AnyElement {
         let muted = cx.theme().muted_foreground;
-        let heading = |title: &'static str, detail: &'static str| {
+        let heading = |title: String, detail: String| {
             v_flex()
                 .gap_0p5()
                 .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title))
                 .child(div().text_xs().text_color(muted).child(detail))
         };
+        let socket_io = self.request.websocket.socket_io.enabled;
+        let sio_fields = socket_io.then(|| {
+            v_flex()
+                .gap_3()
+                .child(heading(t!("sio.title").into_owned(), t!("sio.detail").into_owned()))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_xs().text_color(muted).child(t!("sio.path").into_owned()))
+                        .child(Input::new(&self.sio_path).small()),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_xs().text_color(muted).child(t!("sio.auth").into_owned()))
+                        .child(Input::new(&self.sio_auth).small()),
+                )
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_xs().text_color(muted).child(t!("sio.listen").into_owned()))
+                        .child(Input::new(&self.sio_listen).small()),
+                )
+        });
         v_flex()
             .gap_4()
+            .children(sio_fields)
+            .when(!socket_io, |el| {
+                el.child(
+                    v_flex()
+                        .gap_2()
+                        .child(heading(
+                            "Subprotocols".into(),
+                            "Offered as Sec-WebSocket-Protocol during the handshake; the server picks one. \
+                         Comma-separated."
+                                .into(),
+                        ))
+                        .child(Input::new(&self.subprotocols).small()),
+                )
+            })
             .child(
                 v_flex()
                     .gap_2()
                     .child(heading(
-                        "Subprotocols",
-                        "Offered as Sec-WebSocket-Protocol during the handshake; the server picks one. \
-                         Comma-separated.",
-                    ))
-                    .child(Input::new(&self.subprotocols).small()),
-            )
-            .child(
-                v_flex()
-                    .gap_2()
-                    .child(heading(
-                        "Saved messages",
-                        "Messages you send often, like a subscribe frame or a ping. Once connected they appear \
-                         as buttons above the composer. Saved with the request; the message log is not.",
+                        "Saved messages".into(),
+                        if socket_io {
+                            t!("sio.saved").into_owned()
+                        } else {
+                            "Messages you send often, like a subscribe frame or a ping. Once connected they appear \
+                             as buttons above the composer. Saved with the request; the message log is not."
+                                .into()
+                        },
                     ))
                     .child(self.ws_drafts.clone()),
             )

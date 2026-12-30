@@ -15,6 +15,8 @@ pub struct WsPrepared {
     pub protocols: Vec<String>,
     pub unresolved: Vec<String>,
     pub missing_host: Vec<String>,
+    /// Set when the request speaks Socket.IO, with variables filled in.
+    pub socket_io: Option<crate::model::SocketIoConfig>,
 }
 
 /// Fills in the request as for HTTP (inherited headers, auth, query params,
@@ -29,6 +31,13 @@ pub fn prepare(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap, now: 
         .map(|p| resolve(p.trim(), vars, &mut misses))
         .filter(|p| !p.is_empty())
         .collect();
+    let sio = &request.websocket.socket_io;
+    let socket_io = sio.enabled.then(|| crate::model::SocketIoConfig {
+        enabled: true,
+        path: resolve(sio.path.trim(), vars, &mut misses),
+        auth: resolve(sio.auth.trim(), vars, &mut misses),
+        listen: sio.listen.iter().map(|e| e.trim().to_owned()).filter(|e| !e.is_empty()).collect(),
+    });
     // A handshake has no body to describe.
     let headers = parts.headers.into_iter().filter(|(k, _)| !k.eq_ignore_ascii_case("content-type")).collect();
     Ok(WsPrepared {
@@ -37,6 +46,7 @@ pub fn prepare(request: &ApiRequest, ancestors: &Ancestors, vars: &VarMap, now: 
         protocols,
         unresolved: misses.into_iter().collect(),
         missing_host: parts.missing_host,
+        socket_io,
     })
 }
 

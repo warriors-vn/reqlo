@@ -474,6 +474,27 @@ pub struct WsMessageDraft {
 pub struct WebSocketConfig {
     pub subprotocols: Vec<String>,
     pub message_drafts: Vec<WsMessageDraft>,
+    /// Speak Socket.IO over the connection rather than raw frames.
+    #[serde(skip_serializing_if = "SocketIoConfig::is_off")]
+    pub socket_io: SocketIoConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SocketIoConfig {
+    pub enabled: bool,
+    /// The server's Socket.IO path; empty means `/socket.io/`.
+    pub path: String,
+    /// JSON sent when joining the namespace.
+    pub auth: String,
+    /// Events to show; empty shows them all.
+    pub listen: Vec<String>,
+}
+
+impl SocketIoConfig {
+    pub fn is_off(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 /// A `.proto` file chosen for a gRPC request, kept with it.

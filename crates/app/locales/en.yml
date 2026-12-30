@@ -611,3 +611,12 @@ grpc:
   choose: "Choose .proto…"
   choose_hint: "Choose the service's .proto file, with any it imports (they are kept with the request)"
   method: "Method"
+sio:
+  title: "Socket.IO"
+  detail: "The URL's path names the namespace, as in the JavaScript client: http://localhost:3000/chat joins /chat. Reqlo answers the server's pings itself."
+  path: "Server path (blank for /socket.io/)"
+  auth: "Auth payload, a JSON object sent when joining"
+  listen: "Events to show"
+  listen_hint: "Comma-separated, blank shows every event"
+  saved: "Lines you send often, like join {\"room\":\"1\"}. Once connected they appear as buttons above the composer."
+  compose: "Event name, then its data as JSON: chat {\"text\":\"hi\"}"

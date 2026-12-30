@@ -114,6 +114,8 @@ pub struct WsConsole {
     sessions: HashMap<String, Session>,
     current: Option<String>,
     has_url: bool,
+    /// The request speaks Socket.IO: messages are `event data` lines.
+    socket_io: bool,
     drafts: Vec<WsMessageDraft>,
     filter: Filter,
     search: Entity<InputState>,
@@ -148,6 +150,7 @@ impl WsConsole {
             sessions: HashMap::new(),
             current: None,
             has_url: false,
+            socket_io: false,
             drafts: Vec::new(),
             filter: Filter::All,
             search,
@@ -159,7 +162,15 @@ impl WsConsole {
     }
 
     /// Shows a request's connection, with its saved messages.
-    pub fn show(&mut self, id: &str, has_url: bool, drafts: &[WsMessageDraft], cx: &mut Context<Self>) {
+    pub fn show(
+        &mut self,
+        id: &str,
+        has_url: bool,
+        socket_io: bool,
+        drafts: &[WsMessageDraft],
+        cx: &mut Context<Self>,
+    ) {
+        self.socket_io = socket_io;
         if self.current.as_deref() != Some(id) {
             self.current = Some(id.to_owned());
             self.scroll.scroll_to_bottom();
@@ -534,7 +545,15 @@ impl Render for WsConsole {
             .py_2()
             .border_t_1()
             .border_color(border)
-            .child(div().flex_1().child(Textarea::new(&self.composer).disabled(!is_open)))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .gap_1()
+                    .when(self.socket_io, |el| {
+                        el.child(div().text_xs().text_color(muted).child(t!("sio.compose").into_owned()))
+                    })
+                    .child(Textarea::new(&self.composer).disabled(!is_open)),
+            )
             .child(
                 Button::new("ws-send")
                     .primary()
