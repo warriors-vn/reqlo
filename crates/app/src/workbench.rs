@@ -579,8 +579,15 @@ impl Workbench {
                 cx.notify();
             }
             RequestEvent::Send => {
-                let ws = matches!(&self.main, Main::Request(id) if self.request(id).is_some_and(|r| r.protocol == Protocol::Websocket));
-                if ws { self.toggle_ws(window, cx) } else { self.send(window, cx) }
+                let protocol = match &self.main {
+                    Main::Request(id) => self.request(id).map(|r| r.protocol),
+                    _ => None,
+                };
+                match protocol {
+                    Some(Protocol::Websocket) => self.toggle_ws(window, cx),
+                    Some(Protocol::Grpc) => self.send_grpc(window, cx),
+                    _ => self.send(window, cx),
+                }
             }
             RequestEvent::PasteCurl(text) => self.apply_curl(text, window, cx),
             RequestEvent::ShowCode => self.show_code(window, cx),
@@ -980,6 +987,52 @@ impl Workbench {
         };
         let connection = self.net.connect_ws(target);
         self.ws_console.update(cx, |c, cx| c.attach(&request.id, prepared.url, connection, window, cx));
+    }
+
+    // ---- gRPC ----
+
+    /// Calls the open gRPC request's method, showing the reply like a
+    /// response.
+    fn send_grpc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.in_flight.is_some() {
+            return;
+        }
+        let request = self.editor.update(cx, |e, cx| e.collect(cx));
+        if request.url.trim().is_empty() {
+            return self.notify_error(t!("grpc.need_address").into_owned(), window, cx);
+        }
+        self.persist(&request, window, cx);
+        let ancestors = self.ancestors_of(&request);
+        let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
+        if self.renew_token_then(&request, &ancestors, &vars, Self::send_grpc, window, cx) {
+            return;
+        }
+        let prepared = reqlo_core::grpc::prepare(&request, &ancestors, &vars, reqlo_core::now_ms())
+            .and_then(|p| reqlo_core::grpc::compile(&request.grpc.protos).map(|pool| (p, pool)));
+        let (prepared, pool) = match prepared {
+            Ok(p) => p,
+            Err(e) => return self.notify_error(e, window, cx),
+        };
+        if !prepared.missing_host.is_empty() {
+            return self.notify_error(self.missing_host_message(&prepared.missing_host), window, cx);
+        }
+        let id = request.id.clone();
+        let (flight, result) = self.net.grpc(prepared, pool);
+        self.in_flight = Some((id.clone(), Some(flight)));
+        self.editor.update(cx, |e, cx| e.set_sending(true, cx));
+        self.response.update(cx, |r, cx| r.set_sending(true, cx));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(response) = result.await else { return };
+            let _ = this.update_in(cx, |this, window, cx| {
+                if this.in_flight.as_ref().is_none_or(|(rid, _)| rid != &id) {
+                    return;
+                }
+                this.in_flight = None;
+                this.response.update(cx, |r, cx| r.set_sending(false, cx));
+                this.finish(id, response, window, cx);
+            });
+        })
+        .detach();
     }
 
     fn after_pre_script(

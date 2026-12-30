@@ -601,3 +601,13 @@ mock:
   copy_url: "Copy the address"
   log: "Requests answered"
   hint: "Answers on this computer only, matching each request's method and path. A {{variable}} or :name segment matches anything and fills {{name}} in the body. Send X-Reqlo-Example: <name> to pick a saved example. Edits apply at once."
+grpc:
+  need_address: "Type the server's address first, such as localhost:50051."
+  no_proto: "No .proto file chosen"
+  no_methods: "These files define no service."
+  stream_note: "This method streams: Reqlo sends one message and shows every reply that comes before the call ends."
+  sample: "Sample"
+  sample_hint: "Fill the message with every field at its default"
+  choose: "Choose .proto…"
+  choose_hint: "Choose the service's .proto file, with any it imports (they are kept with the request)"
+  method: "Method"

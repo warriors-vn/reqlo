@@ -600,3 +600,13 @@ mock:
   copy_url: "Chép địa chỉ"
   log: "Các request đã trả lời"
   hint: "Chỉ trả lời trên máy này, khớp theo method và path của từng request. Một đoạn {{variable}} hoặc :name khớp với mọi giá trị và điền vào {{name}} trong body. Gửi header X-Reqlo-Example: <tên> để chọn một example đã lưu. Sửa xong là áp dụng ngay."
+grpc:
+  need_address: "Nhập địa chỉ server trước, ví dụ localhost:50051."
+  no_proto: "Chưa chọn file .proto"
+  no_methods: "Các file này không định nghĩa service nào."
+  stream_note: "Method này dạng stream: Reqlo gửi một message và hiện mọi reply đến trước khi call kết thúc."
+  sample: "Mẫu"
+  sample_hint: "Điền message với mọi field ở giá trị mặc định"
+  choose: "Chọn .proto…"
+  choose_hint: "Chọn file .proto của service, kèm các file nó import (lưu cùng request)"
+  method: "Method"

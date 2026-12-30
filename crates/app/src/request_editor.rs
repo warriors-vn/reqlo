@@ -55,6 +55,8 @@ enum TabKind {
     Tests,
     Mock,
     Message,
+    /// A gRPC call's .proto files, method and message.
+    Grpc,
     Docs,
 }
 
@@ -73,8 +75,14 @@ const TABS: [TabKind; 9] = [
 /// A handshake has no body, and nothing to extract from or test.
 const WS_TABS: [TabKind; 5] = [TabKind::Params, TabKind::Headers, TabKind::Auth, TabKind::Message, TabKind::Docs];
 
-/// The method list's last entry, which makes the request a WebSocket.
+/// The method list's last entries, which make the request a WebSocket or
+/// a gRPC call.
 const WS_CHOICE: &str = "WS";
+const GRPC_CHOICE: &str = "gRPC";
+
+/// A call has a message instead of a body, and metadata for headers.
+const GRPC_TABS: [TabKind; 4] = [TabKind::Grpc, TabKind::Headers, TabKind::Auth, TabKind::Docs];
+const GRPC_URL_HINT: &str = "localhost:50051 or grpcs://api.example.com";
 
 const HTTP_URL_HINT: &str = "https://api.example.com/users or {{baseUrl}}/users";
 const WS_URL_HINT: &str = "wss://example.com/socket or {{wsUrl}}";
@@ -122,6 +130,10 @@ pub struct RequestEditor {
     timeout: Entity<InputState>,
     ws_drafts: Entity<KvEditor>,
     ws_status: WsStatus,
+    grpc_message: Entity<EditorState>,
+    grpc_method: Entity<Choice>,
+    /// What the request's .proto files offer, or why they don't compile.
+    grpc_methods: Result<Vec<reqlo_core::grpc::Method>, String>,
     /// What each script did the last time it ran.
     script_runs: [Option<ScriptOutcome>; 2],
     /// The last response to this request, for the Extract and Tests tabs.
@@ -261,6 +273,7 @@ impl RequestEditor {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut methods: Vec<SharedString> = HttpMethod::ALL.iter().map(|m| m.as_str().into()).collect();
         methods.push(WS_CHOICE.into());
+        methods.push(GRPC_CHOICE.into());
         let method = cx.new(|cx| SelectState::new(SearchableVec::new(methods), Some(IndexPath::new(0)), window, cx));
         let body_types: Vec<SharedString> = BodyType::ALL.iter().map(|b| b.label().into()).collect();
         let body_type =
@@ -275,6 +288,9 @@ impl RequestEditor {
         let mock_name = cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.example_name").into_owned()));
         let timeout = cx.new(|cx| InputState::new(window, cx).placeholder(t!("request.no_timeout").into_owned()));
         let mock_body = code_editor(window, cx);
+        let grpc_message = code_editor(window, cx);
+        let grpc_method =
+            cx.new(|cx| SelectState::new(SearchableVec::new(Vec::<SharedString>::new()), None, window, cx));
         let ws_drafts = cx.new(|cx| {
             KvEditor::new("ws-drafts", &[], "Subscribe", "{\"type\":\"subscribe\"}", window, cx)
                 .columns("Name", "Message")
@@ -325,6 +341,12 @@ impl RequestEditor {
                     let SelectEvent::Confirm(Some(label)) = event else { return };
                     if label.as_ref() == WS_CHOICE {
                         this.request.protocol = Protocol::Websocket;
+                    } else if label.as_ref() == GRPC_CHOICE {
+                        if this.request.protocol != Protocol::Grpc {
+                            this.sync_body_from_fields(cx);
+                            this.request.protocol = Protocol::Grpc;
+                            this.load_grpc(window, cx);
+                        }
                     } else if let Some(m) = HttpMethod::parse(label) {
                         this.request.protocol = Protocol::Http;
                         this.request.method = m;
@@ -345,6 +367,20 @@ impl RequestEditor {
                         this.request.body_type = b;
                         this.sync_schema();
                         this.load_body_text(window, cx);
+                        this.changed(cx);
+                    }
+                },
+            ),
+            cx.subscribe_in(
+                &grpc_method,
+                window,
+                |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                    let SelectEvent::Confirm(Some(label)) = event else { return };
+                    let Ok(methods) = &this.grpc_methods else { return };
+                    let Some(m) = methods.iter().find(|m| m.label() == label.as_ref()) else { return };
+                    if m.path != this.request.grpc.method {
+                        this.request.grpc.method = m.path.clone();
+                        this.fill_grpc_sample(false, window, cx);
                         this.changed(cx);
                     }
                 },
@@ -390,7 +426,7 @@ impl RequestEditor {
         for kv in [&params, &headers, &url_encoded, &extracts, &ws_drafts] {
             subs.push(cx.subscribe_in(kv, window, |this, _, _: &KvEvent, _, cx| this.changed(cx)));
         }
-        for editor in [&body_text, &graphql_vars, &pre_script, &post_script, &mock_body] {
+        for editor in [&body_text, &graphql_vars, &pre_script, &post_script, &mock_body, &grpc_message] {
             subs.push(cx.subscribe_in(editor, window, |this, _, event: &InputEvent, _, cx| {
                 if let InputEvent::Change = event {
                     this.changed(cx);
@@ -430,6 +466,9 @@ impl RequestEditor {
             timeout,
             ws_drafts,
             ws_status: WsStatus::Idle,
+            grpc_message,
+            grpc_method,
+            grpc_methods: Ok(Vec::new()),
             script_runs: [None, None],
             last: None,
             inherited_headers: Vec::new(),
@@ -508,7 +547,8 @@ impl RequestEditor {
         self.request.query_params = params.clone();
         self.url.update(cx, |s, cx| s.set_value(shown, window, cx));
         let m = match request.protocol {
-            Protocol::Websocket | Protocol::Grpc => Some(HttpMethod::ALL.len()),
+            Protocol::Websocket => Some(HttpMethod::ALL.len()),
+            Protocol::Grpc => Some(HttpMethod::ALL.len() + 1),
             Protocol::Http => HttpMethod::ALL.iter().position(|m| *m == request.method),
         };
         self.method.update(cx, |s, cx| s.set_selected_index(m.map(IndexPath::new), window, cx));
@@ -554,6 +594,7 @@ impl RequestEditor {
             .map(|d| Kv { id: d.id.clone(), key: d.name.clone(), value: d.body.clone(), enabled: true, secret: None })
             .collect();
         self.ws_drafts.update(cx, |s, cx| s.set_items(&drafts, window, cx));
+        self.load_grpc(window, cx);
         self.sync_url_hint(window, cx);
         if !same {
             self.script_runs = [None, None];
@@ -625,17 +666,106 @@ impl RequestEditor {
         self.request.protocol == Protocol::Websocket
     }
 
-    fn tabs(&self) -> &'static [TabKind] {
-        if self.is_ws() { &WS_TABS } else { &TABS }
+    fn is_grpc(&self) -> bool {
+        self.request.protocol == Protocol::Grpc
     }
 
-    /// A ws:// or wss:// URL in an HTTP request means a WebSocket was meant.
+    fn tabs(&self) -> &'static [TabKind] {
+        match self.request.protocol {
+            Protocol::Websocket => &WS_TABS,
+            Protocol::Grpc => &GRPC_TABS,
+            Protocol::Http => &TABS,
+        }
+    }
+
+    /// Shows the request's message and the methods its .proto files offer.
+    fn load_grpc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let was_loading = std::mem::replace(&mut self.loading, true);
+        let message = self.request.body_drafts.json.clone();
+        self.grpc_message.update(cx, |s, cx| s.set_value(message, window, cx));
+        self.loading = was_loading;
+        self.compile_grpc(window, cx);
+    }
+
+    fn compile_grpc(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.grpc_methods = if self.request.grpc.protos.is_empty() {
+            Ok(Vec::new())
+        } else {
+            reqlo_core::grpc::compile(&self.request.grpc.protos).map(|pool| reqlo_core::grpc::methods(&pool))
+        };
+        let methods = self.grpc_methods.as_ref().map(|m| m.as_slice()).unwrap_or_default();
+        let labels: Vec<SharedString> = methods.iter().map(|m| m.label().into()).collect();
+        let selected = methods.iter().position(|m| m.path == self.request.grpc.method).map(IndexPath::new);
+        self.grpc_method.update(cx, |s, cx| {
+            s.set_items(SearchableVec::new(labels), window, cx);
+            s.set_selected_index(selected, window, cx);
+        });
+    }
+
+    /// Puts a message with every field at its default in the editor; unless
+    /// `always`, only over one with nothing typed.
+    fn fill_grpc_sample(&mut self, always: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.grpc_message.read(cx).value().to_string();
+        if !always && !matches!(current.split_whitespace().collect::<String>().as_str(), "" | "{}") {
+            return;
+        }
+        let sample = reqlo_core::grpc::compile(&self.request.grpc.protos)
+            .and_then(|pool| reqlo_core::grpc::sample(&pool, &self.request.grpc.method));
+        if let Ok(sample) = sample {
+            self.grpc_message.update(cx, |s, cx| s.set_value(sample, window, cx));
+        }
+    }
+
+    fn choose_protos(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = crate::files::pick(true, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(paths) = picked.await.filter(|p| !p.is_empty()) else { return };
+            let read: Result<Vec<reqlo_core::ProtoFile>, String> = paths
+                .iter()
+                .map(|path| {
+                    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    std::fs::read_to_string(path)
+                        .map(|source| reqlo_core::ProtoFile { name: name.clone(), source })
+                        .map_err(|e| t!("notice.read_failed", path = name, error = e).into_owned())
+                })
+                .collect();
+            let _ = this.update_in(cx, |this, window, cx| {
+                match read {
+                    Ok(protos) => {
+                        this.request.grpc.protos = protos;
+                        this.compile_grpc(window, cx);
+                        if let Ok(methods) = &this.grpc_methods
+                            && !methods.iter().any(|m| m.path == this.request.grpc.method)
+                            && let Some(first) = methods.first()
+                        {
+                            this.request.grpc.method = first.path.clone();
+                            this.compile_grpc(window, cx);
+                        }
+                        this.fill_grpc_sample(false, window, cx);
+                    }
+                    Err(e) => this.grpc_methods = Err(e),
+                }
+                this.changed(cx);
+            });
+        })
+        .detach();
+    }
+
+    /// A ws:// or wss:// URL in an HTTP request means a WebSocket was meant,
+    /// and grpc:// or grpcs:// a gRPC call.
     fn switch_to_ws_if_asked(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.is_ws() {
+        if self.request.protocol != Protocol::Http {
             return;
         }
         let url = self.url.read(cx).value().trim_start().to_ascii_lowercase();
-        if url.starts_with("ws://") || url.starts_with("wss://") {
+        if url.starts_with("grpc://") || url.starts_with("grpcs://") {
+            self.sync_body_from_fields(cx);
+            self.request.protocol = Protocol::Grpc;
+            let ix = IndexPath::new(HttpMethod::ALL.len() + 1);
+            self.method.update(cx, |s, cx| s.set_selected_index(Some(ix), window, cx));
+            self.load_grpc(window, cx);
+            self.sync_url_hint(window, cx);
+        } else if url.starts_with("ws://") || url.starts_with("wss://") {
             self.request.protocol = Protocol::Websocket;
             let ix = IndexPath::new(HttpMethod::ALL.len());
             self.method.update(cx, |s, cx| s.set_selected_index(Some(ix), window, cx));
@@ -644,7 +774,11 @@ impl RequestEditor {
     }
 
     fn sync_url_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let hint = if self.is_ws() { WS_URL_HINT } else { HTTP_URL_HINT };
+        let hint = match self.request.protocol {
+            Protocol::Websocket => WS_URL_HINT,
+            Protocol::Grpc => GRPC_URL_HINT,
+            Protocol::Http => HTTP_URL_HINT,
+        };
         self.url.update(cx, |s, cx| s.set_placeholder(hint, window, cx));
     }
 
@@ -729,6 +863,9 @@ impl RequestEditor {
             .map(|kv| ExtractRule { id: kv.id, path: kv.key, variable_name: kv.value, enabled: kv.enabled })
             .collect();
         r.assertions = self.assertions.read(cx).items(cx);
+        if r.protocol == Protocol::Grpc {
+            r.body_drafts.json = self.grpc_message.read(cx).value().to_string();
+        }
         r.websocket.subprotocols = self
             .subprotocols
             .read(cx)
@@ -1411,6 +1548,76 @@ impl RequestEditor {
             .into_any_element()
     }
 
+    fn render_grpc(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme();
+        let (muted, danger) = (theme.muted_foreground, theme.danger);
+        let protos = &self.request.grpc.protos;
+        let files = if protos.is_empty() {
+            t!("grpc.no_proto").into_owned()
+        } else {
+            protos.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+        };
+        let streaming = self.grpc_methods.as_ref().ok().and_then(|m| {
+            m.iter().find(|m| m.path == self.request.grpc.method).filter(|m| m.client_streaming || m.server_streaming)
+        });
+        let status = match (&self.grpc_methods, streaming) {
+            (Err(e), _) => Some((danger, e.clone())),
+            (Ok(m), _) if m.is_empty() && !protos.is_empty() => Some((muted, t!("grpc.no_methods").into_owned())),
+            (Ok(_), Some(_)) => Some((muted, t!("grpc.stream_note").into_owned())),
+            _ => None,
+        };
+        let sample = Button::new("grpc-sample")
+            .ghost()
+            .xsmall()
+            .icon(Ph::Sparkle)
+            .label(t!("grpc.sample").into_owned())
+            .tooltip(t!("grpc.sample_hint").into_owned())
+            .disabled(self.request.grpc.method.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.fill_grpc_sample(true, window, cx);
+            }));
+        let check = json_check(&self.grpc_message, "Valid JSON", "Invalid JSON", cx);
+        let format = self.format_button("format-grpc", &self.grpc_message, cx);
+        v_flex()
+            .size_full()
+            .gap_2()
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("choose-proto")
+                            .small()
+                            .outline()
+                            .icon(IconName::File)
+                            .label(t!("grpc.choose").into_owned())
+                            .tooltip(t!("grpc.choose_hint").into_owned())
+                            .on_click(cx.listener(|this, _, window, cx| this.choose_protos(window, cx))),
+                    )
+                    .child(div().flex_1().min_w_0().text_xs().text_color(muted).truncate().child(files))
+                    .child(
+                        div().w(px(320.)).child(
+                            Select::new(&self.grpc_method)
+                                .small()
+                                .placeholder(t!("grpc.method").into_owned())
+                                .id("grpc-method"),
+                        ),
+                    ),
+            )
+            .children(status.map(|(color, text)| div().text_xs().text_color(color).child(text)))
+            .child(
+                code_pane(
+                    "JSON",
+                    Some(check),
+                    Some(h_flex().gap_1().child(sample).child(format).into_any_element()),
+                    self.wrap_button(cx),
+                    &self.grpc_message,
+                    cx,
+                )
+                .flex_1(),
+            )
+            .into_any_element()
+    }
+
     fn render_body(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let note = |text: String| div().py_2().text_sm().text_color(muted).child(text).into_any_element();
@@ -1526,6 +1733,7 @@ impl Render for RequestEditor {
             }
             TabKind::Mock => self.render_mock(cx),
             TabKind::Message => self.render_message(cx),
+            TabKind::Grpc => self.render_grpc(cx),
             TabKind::Docs => self.docs.clone().into_any_element(),
         };
         let extract_n = check::active_extracts(&self.request.extracts).count();
@@ -1543,8 +1751,13 @@ impl Render for RequestEditor {
             .iter()
             .filter(|s| s.enabled && !s.source.trim().is_empty())
             .count();
-        let net_controls =
-            if is_ws { None } else { Some((self.render_timeout(cx), self.render_redirects(cx), self.render_tls(cx))) };
+        let is_grpc = self.is_grpc();
+        let net_controls = if is_ws {
+            None
+        } else {
+            let redirects = (!is_grpc).then(|| self.render_redirects(cx));
+            Some((self.render_timeout(cx), redirects, self.render_tls(cx)))
+        };
         let theme = cx.theme();
 
         let collapsed = self.collapsed;
@@ -1583,9 +1796,9 @@ impl Render for RequestEditor {
                         .flex_1(),
                     )
                     .when_some(net_controls, |el, (timeout, redirects, tls)| {
-                        el.child(timeout).child(redirects).child(tls)
+                        el.child(timeout).children(redirects).child(tls)
                     })
-                    .when(!is_ws, |el| {
+                    .when(!is_ws && !is_grpc, |el| {
                         el.child(
                             Button::new("show-code")
                                 .small()
@@ -1632,7 +1845,9 @@ impl Render for RequestEditor {
                                 .children(tabs.iter().map(|tab| {
                                     Tab::new().label(match tab {
                                         TabKind::Params => format!("Params{}", count(params_n)),
+                                        TabKind::Headers if is_grpc => format!("Metadata{}", count(headers_n)),
                                         TabKind::Headers => format!("Headers{}", count(headers_n)),
+                                        TabKind::Grpc => "Message".into(),
                                         TabKind::Body => "Body".into(),
                                         TabKind::Auth => "Auth".into(),
                                         TabKind::Extract => format!("Extract{}", count(extract_n)),

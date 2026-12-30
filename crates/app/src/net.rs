@@ -254,6 +254,70 @@ impl Net {
         (InFlight { abort: task.abort_handle(), live: Some(live) }, rx)
     }
 
+    /// Makes a gRPC call, its reply shown as a response: the messages as
+    /// JSON, the trailers after the headers, and a failed status as the
+    /// HTTP code gRPC's gateway would give it.
+    pub fn grpc(
+        &self,
+        prepared: reqlo_core::grpc::GrpcPrepared,
+        pool: reqlo_core::grpc::DescriptorPool,
+    ) -> (InFlight, oneshot::Receiver<Response>) {
+        use reqlo_core::grpc;
+        let (tx, rx) = oneshot::channel();
+        let user_agent = user_agent();
+        let task = self.runtime.spawn(async move {
+            let started = Instant::now();
+            let mut response = Response { url: format!("{}{}", prepared.origin, prepared.path), ..Default::default() };
+            let call = reqlo_http::grpc::call(reqlo_http::grpc::GrpcCall {
+                origin: prepared.origin.clone(),
+                path: prepared.path.clone(),
+                metadata: prepared.metadata.clone(),
+                body: prepared.body.clone(),
+                verify_tls: prepared.verify_tls,
+                user_agent,
+            });
+            let outcome = if prepared.timeout_ms > 0 {
+                tokio::time::timeout(Duration::from_millis(prepared.timeout_ms), call)
+                    .await
+                    .unwrap_or_else(|_| Err(format!("The call timed out after {} ms.", prepared.timeout_ms)))
+            } else {
+                call.await
+            };
+            match outcome {
+                Err(e) => response.error = Some(e),
+                Ok(reply) => {
+                    let code = reply.status.unwrap_or(2);
+                    response.status =
+                        if reply.http_status != 200 { reply.http_status } else { grpc::http_status(code) };
+                    response.status_text = format!("gRPC {}", grpc::status_name(code));
+                    response.headers = reply.headers;
+                    response.headers.extend(reply.trailers);
+                    let messages = grpc::unframe(&reply.body).and_then(|frames| {
+                        frames.iter().map(|f| grpc::decode(&pool, &prepared.path, f)).collect::<Result<Vec<_>, _>>()
+                    });
+                    let body = match messages {
+                        Ok(m) if m.len() == 1 => m.into_iter().next().unwrap_or_default(),
+                        Ok(m) if m.is_empty() => {
+                            let detail = serde_json::json!({
+                                "code": code,
+                                "status": grpc::status_name(code),
+                                "message": reply.message,
+                            });
+                            serde_json::to_string_pretty(&detail).unwrap_or_default()
+                        }
+                        Ok(m) => format!("[\n{}\n]", m.join(",\n")),
+                        Err(e) => e,
+                    };
+                    response.size = reply.body.len();
+                    response.body = body.into_bytes();
+                }
+            }
+            response.duration = started.elapsed();
+            let _ = tx.send(response);
+        });
+        (InFlight { abort: task.abort_handle(), live: None }, rx)
+    }
+
     /// Answers with the request's saved mock after its delay, as a send
     /// would, so cancelling and the response view work the same way.
     pub fn mock(&self, mock: &MockConfig, url: String) -> (InFlight, oneshot::Receiver<Response>) {
