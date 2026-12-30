@@ -823,6 +823,11 @@ update:
   title: "Đã có Reqlo bản mới"
   available: "Bản %{version} đã ra; bạn đang dùng %{current}."
   open: "Xem có gì mới"
+  check_now: "Kiểm tra ngay"
+  checking: "Đang kiểm tra bản mới…"
+  current: "Đây là Reqlo %{current}."
+  latest: "Bạn đang dùng bản mới nhất (%{current})."
+  failed: "Không kiểm tra được bản mới. Kiểm tra kết nối mạng rồi thử lại."
 words:
   key: "Khoá"
   value: "Giá trị"

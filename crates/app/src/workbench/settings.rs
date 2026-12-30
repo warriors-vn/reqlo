@@ -377,18 +377,36 @@ impl Workbench {
                             .child(row(t!("settings.os_modifier"), modifier.into())),
                     )
                     .child(
-                        section(t!("update.section")).child(
-                            Switch::new("settings-update-check")
-                                .checked(update_check)
-                                .label(t!("update.switch").into_owned())
-                                .on_click({
-                                    let wb = wb.downgrade();
-                                    move |on: &bool, window, cx| {
-                                        let on = *on;
-                                        let _ = wb.update(cx, |wb, cx| wb.set_update_check(on, window, cx));
-                                    }
-                                }),
-                        ),
+                        section(t!("update.section"))
+                            .child(
+                                Switch::new("settings-update-check")
+                                    .checked(update_check)
+                                    .label(t!("update.switch").into_owned())
+                                    .on_click({
+                                        let wb = wb.downgrade();
+                                        move |on: &bool, window, cx| {
+                                            let on = *on;
+                                            let _ = wb.update(cx, |wb, cx| wb.set_update_check(on, window, cx));
+                                        }
+                                    }),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_center()
+                                    .child(
+                                        div().flex_1().text_sm().text_color(muted).child(
+                                            t!("update.current", current = env!("CARGO_PKG_VERSION")).into_owned(),
+                                        ),
+                                    )
+                                    .child(
+                                        Button::new("settings-check-update")
+                                            .outline()
+                                            .small()
+                                            .label(t!("update.check_now").into_owned())
+                                            .on_click(on_wb(Workbench::check_for_update_now)),
+                                    ),
+                            ),
                     )
                     .child(
                         section(t!("settings.backup"))

@@ -10,6 +10,9 @@ const CHECKED_AT_SETTING: &str = "updateCheckedAt";
 /// The newest version already told about, so it's told once.
 const TOLD_SETTING: &str = "updateTold";
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+/// Shared by the update notes, so each replaces the one before.
+struct UpdateNote;
+
 const LATEST_URL: &str = "https://api.github.com/repos/warriors-vn/reqlo/releases/latest";
 
 impl Workbench {
@@ -25,17 +28,45 @@ impl Workbench {
         cx.notify();
     }
 
+    /// Where to ask. `REQLO_UPDATE_URL` asks somewhere else, such as a local
+    /// server in a test; a driven run without it never reaches out.
+    fn update_url() -> Option<String> {
+        match std::env::var("REQLO_UPDATE_URL") {
+            Ok(url) if !url.is_empty() => Some(url),
+            _ if std::env::var_os("GPUI_KIT_DRIVER").is_some() => None,
+            _ => Some(LATEST_URL.to_owned()),
+        }
+    }
+
+    /// Settings' "Check now": asks at once, and says what it found even
+    /// when there's nothing new or the answer didn't come.
+    pub(super) fn check_for_update_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(url) = Self::update_url() else {
+            return self.update_failed(window, cx);
+        };
+        let _ = self.store.set_setting(CHECKED_AT_SETTING, Some(&reqlo_core::now_ms().to_string()));
+        window.push_notification(Notification::info(t!("update.checking").into_owned()).id::<UpdateNote>(), cx);
+        let answer = self.net.fetch_text(url, "application/vnd.github+json");
+        cx.spawn_in(window, async move |this, cx| {
+            let body = answer.await.ok().flatten();
+            let _ = this.update_in(cx, |this, window, cx| match body {
+                Some(body) => this.tell_update(&body, true, window, cx),
+                None => this.update_failed(window, cx),
+            });
+        })
+        .detach();
+    }
+
+    fn update_failed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let note = Notification::error(t!("update.failed").into_owned()).id::<UpdateNote>();
+        window.push_notification(note, cx);
+    }
+
     pub(super) fn check_for_update(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.update_check_on() {
             return;
         }
-        // `REQLO_UPDATE_URL` asks somewhere else, such as a local server in a
-        // test; a driven run without it never reaches out.
-        let url = match std::env::var("REQLO_UPDATE_URL") {
-            Ok(url) if !url.is_empty() => url,
-            _ if std::env::var_os("GPUI_KIT_DRIVER").is_some() => return,
-            _ => LATEST_URL.to_owned(),
-        };
+        let Some(url) = Self::update_url() else { return };
         let now = reqlo_core::now_ms();
         let last = self.store.setting(CHECKED_AT_SETTING).ok().flatten().and_then(|v| v.parse::<i64>().ok());
         if last.is_some_and(|at| (0..DAY_MS).contains(&(now - at))) {
@@ -45,21 +76,31 @@ impl Workbench {
         let answer = self.net.fetch_text(url, "application/vnd.github+json");
         cx.spawn_in(window, async move |this, cx| {
             let Some(body) = answer.await.ok().flatten() else { return };
-            let _ = this.update_in(cx, |this, window, cx| this.tell_update(&body, window, cx));
+            let _ = this.update_in(cx, |this, window, cx| this.tell_update(&body, false, window, cx));
         })
         .detach();
     }
 
-    fn tell_update(&mut self, body: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(release) = reqlo_core::update_check::check(env!("CARGO_PKG_VERSION"), body) else { return };
+    /// Tells about a newer release once; `asked` (the user checked) tells
+    /// again, and says so when there's none.
+    fn tell_update(&mut self, body: &str, asked: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let current = env!("CARGO_PKG_VERSION");
+        let Some(release) = reqlo_core::update_check::check(current, body) else {
+            if asked {
+                let message = t!("update.latest", current = current).into_owned();
+                window.push_notification(Notification::success(message).id::<UpdateNote>(), cx);
+            }
+            return;
+        };
         let told = self.store.setting(TOLD_SETTING).ok().flatten();
-        if told.is_some_and(|v| !reqlo_core::update_check::newer(&v, &release.version)) {
+        if !asked && told.is_some_and(|v| !reqlo_core::update_check::newer(&v, &release.version)) {
             return;
         }
         let _ = self.store.set_setting(TOLD_SETTING, Some(&release.version));
         let message = t!("update.available", version = release.version, current = env!("CARGO_PKG_VERSION"));
         let url = release.url;
-        let mut note = Notification::info(message.into_owned()).title(t!("update.title").into_owned());
+        let mut note =
+            Notification::info(message.into_owned()).title(t!("update.title").into_owned()).id::<UpdateNote>();
         if !url.is_empty() {
             note = note.action(move |_, _, _| {
                 let url = url.clone();
