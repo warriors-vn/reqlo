@@ -70,7 +70,8 @@ impl VarSuggest {
             let (start, partial) = partial_name_at(&text, cursor)?;
             let query = partial.to_lowercase();
             let mut all = names(cx);
-            all.sort_by_key(|n| n.to_lowercase());
+            // Your own variables first; Reqlo's `$` ones after, unless asked for.
+            all.sort_by_key(|n| (n.starts_with('$') && !query.starts_with('$'), n.to_lowercase()));
             all.dedup();
             let matches: Vec<_> =
                 all.into_iter().filter(|n| n.to_lowercase().contains(&query)).take(MAX_SHOWN).collect();

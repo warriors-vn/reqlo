@@ -35,20 +35,14 @@ fn is_name(text: &str) -> bool {
 /// The run's pass, counted from 1: 1 outside the Runner.
 pub const ITERATION: &str = "$iteration";
 
-/// Variables made up afresh at each use, under the names Postman gives them.
-pub const DYNAMIC: &[&str] = &["$guid", "$randomUUID", "$timestamp", "$isoTimestamp", "$randomInt"];
+/// Variables made up afresh at each use, under the names Postman gives
+/// them: `$guid`, `$timestamp`, `$randomEmail` and the rest of
+/// [`crate::faker::NAMES`].
+pub const DYNAMIC: &[&str] = crate::faker::NAMES;
 
-/// A fresh value for one of [`DYNAMIC`]: a v4 UUID, Unix seconds, an ISO
-/// 8601 UTC time, or a whole number from 0 to 1000.
+/// A fresh value for one of [`DYNAMIC`].
 pub fn dynamic(name: &str) -> Option<String> {
-    let now = crate::model::now_ms();
-    Some(match name {
-        "$guid" | "$randomUUID" => uuid::Uuid::new_v4().to_string(),
-        "$timestamp" => now.div_euclid(1000).to_string(),
-        "$isoTimestamp" => crate::har_export::iso_time(now),
-        "$randomInt" => (u128::from_le_bytes(*uuid::Uuid::new_v4().as_bytes()) % 1001).to_string(),
-        _ => return None,
-    })
+    crate::faker::fake(name)
 }
 
 /// Finds each `{{ name }}` in `input`: (start, end, name).

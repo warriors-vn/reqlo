@@ -322,6 +322,13 @@ fn bind_helpers(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
             out
         })?,
     )?;
+    native.set(
+        "fake",
+        Function::new(ctx.clone(), |ctx: Ctx<'_>, name: String| {
+            let name = if name.starts_with('$') { name } else { format!("${name}") };
+            thrown(&ctx, crate::faker::fake(&name).ok_or_else(|| format!("fake(): there's no {name}")))
+        })?,
+    )?;
     ctx.globals().set("__NATIVE__", native)
 }
 
@@ -376,6 +383,16 @@ fn harness(source: &str) -> String {
   const uuid = crypto.uuid;
   const btoa = crypto.base64Encode;
   const atob = crypto.base64Decode;
+  // fake("randomEmail") or fake("$randomEmail"): the value {{$randomEmail}} gets.
+  const fake = (name) => __NATIVE__.fake(String(name));
+  // Fills {{{{$dynamic}}}} names with fresh values and {{{{names}}}} from the environment.
+  const replaceIn = (text) => String(text ?? "").replace(/\{{\{{\s*([$]?[\w.-]+)\s*\}}\}}/g, (all, name) => {{
+    if (Object.prototype.hasOwnProperty.call(environment, name)) return environment[name];
+    if (name[0] === "$") {{
+      try {{ return __NATIVE__.fake(name); }} catch (_) {{}}
+    }}
+    return all;
+  }});
 
   const env = {{
     get(key) {{ return environment[key]; }},
@@ -595,6 +612,26 @@ mod tests {
         assert_eq!(get("hex").len(), 8);
         assert_eq!(get("obj"), "true");
         assert_eq!(get("empty"), "d41d8cd98f00b204e9800998ecf8427e");
+    }
+
+    #[test]
+    fn fake_data_and_replace_in() {
+        let out = run_pre(
+            r#"return { environment: {
+                email: fake("randomEmail"),
+                name: fake("$randomFirstName"),
+                line: replaceIn("Hi {{token}}, id {{$randomInt}}, keep {{missing}}"),
+            } }"#,
+            &request(),
+        );
+        assert_eq!(out.error, None);
+        let get = |k: &str| out.environment.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone()).unwrap();
+        assert!(get("email").contains("@example."));
+        assert!(!get("name").is_empty());
+        let line = get("line");
+        assert!(line.starts_with("Hi old, id ") && line.ends_with(", keep {{missing}}"), "{line}");
+        let err = run_pre(r#"fake("nope")"#, &request()).error.unwrap();
+        assert!(err.contains("there's no $nope"), "{err}");
     }
 
     #[test]

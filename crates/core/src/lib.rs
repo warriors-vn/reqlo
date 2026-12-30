@@ -10,6 +10,7 @@ pub mod curl;
 pub mod dotenv;
 pub mod duplicate;
 pub mod export;
+pub mod faker;
 pub mod file;
 pub mod git_export;
 pub mod graphql_schema;
