@@ -103,6 +103,103 @@ impl Jar {
     pub fn remove_domain(&mut self, domain: &str) {
         self.cookies.retain(|c| c.domain != domain);
     }
+
+    /// Adds a cookie written by hand, or puts it in place of `replacing`
+    /// (its name, domain and path before the edit). One already in the new
+    /// slot is overwritten; an edit keeps when the cookie was first set.
+    pub fn put(&mut self, cookie: Cookie, replacing: Option<(&str, &str, &str)>) {
+        let created = replacing
+            .and_then(|(n, d, p)| self.cookies.iter().find(|c| c.name == n && c.domain == d && c.path == p))
+            .map(|c| c.created);
+        if let Some((n, d, p)) = replacing {
+            self.remove(n, d, p);
+        }
+        let cookie = Cookie { created: created.unwrap_or(cookie.created), ..cookie };
+        match self.cookies.iter().position(|c| c.same_slot(&cookie)) {
+            Some(i) => self.cookies[i] = Cookie { created: self.cookies[i].created.min(cookie.created), ..cookie },
+            None => self.cookies.push(cookie),
+        }
+    }
+}
+
+/// A cookie as someone types it in.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Draft {
+    pub name: String,
+    pub value: String,
+    /// A host (`api.example.com`) or a URL to take it from.
+    pub domain: String,
+    pub path: String,
+    pub expires: Option<Millis>,
+    pub secure: bool,
+    pub http_only: bool,
+    /// Sent to the domain's subdomains too.
+    pub subdomains: bool,
+}
+
+/// What's wrong with a [`Draft`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DraftError {
+    /// No name, or one with `=`, `;`, spaces or control characters.
+    Name,
+    /// `;` or control characters in the value.
+    Value,
+    Domain,
+    /// Not starting with `/`.
+    Path,
+}
+
+impl Draft {
+    pub fn from_cookie(cookie: &Cookie) -> Self {
+        Self {
+            name: cookie.name.clone(),
+            value: cookie.value.clone(),
+            domain: cookie.domain.clone(),
+            path: cookie.path.clone(),
+            expires: cookie.expires,
+            secure: cookie.secure,
+            http_only: cookie.http_only,
+            subdomains: !cookie.host_only,
+        }
+    }
+
+    pub fn build(&self, now: Millis) -> Result<Cookie, DraftError> {
+        let name = self.name.trim();
+        let bad_name = |c: char| c.is_control() || c.is_whitespace() || "=;,".contains(c);
+        if name.is_empty() || name.contains(bad_name) {
+            return Err(DraftError::Name);
+        }
+        let value = self.value.trim();
+        if value.contains(|c: char| c.is_control() || c == ';') {
+            return Err(DraftError::Value);
+        }
+        let domain = self.domain.trim();
+        let domain = match Url::parse(domain) {
+            Ok(url) if url.host_str().is_some() => url.host_str().unwrap_or_default().to_owned(),
+            _ => domain.trim_start_matches('.').to_owned(),
+        }
+        .to_ascii_lowercase();
+        let domain = domain.trim_matches(['[', ']']).to_owned();
+        if domain.is_empty() || domain.contains(|c: char| c.is_whitespace() || "/;,?#@".contains(c)) {
+            return Err(DraftError::Domain);
+        }
+        let path = match self.path.trim() {
+            "" => "/",
+            p if p.starts_with('/') => p,
+            _ => return Err(DraftError::Path),
+        };
+        Ok(Cookie {
+            name: name.to_owned(),
+            value: value.to_owned(),
+            host_only: !self.subdomains,
+            domain,
+            path: path.to_owned(),
+            expires: self.expires,
+            secure: self.secure,
+            http_only: self.http_only,
+            created: now,
+        })
+    }
 }
 
 /// One `Set-Cookie` value, as a response to `url` set it; `None` when it is
@@ -347,5 +444,39 @@ mod tests {
             self.store(header, &url(from), NOW);
             self
         }
+    }
+
+    #[test]
+    fn a_cookie_typed_in_is_checked_and_sent() {
+        let draft = Draft {
+            name: "session".into(),
+            value: "abc".into(),
+            domain: "https://API.example.com/login".into(),
+            path: String::new(),
+            subdomains: true,
+            ..Draft::default()
+        };
+        let cookie = draft.build(5).unwrap();
+        assert_eq!((cookie.domain.as_str(), cookie.path.as_str(), cookie.host_only), ("api.example.com", "/", false));
+        let mut jar = Jar::default();
+        jar.put(cookie, None);
+        let url = Url::parse("https://v2.api.example.com/x").unwrap();
+        assert_eq!(jar.header_for(&url, 10).as_deref(), Some("session=abc"));
+
+        assert_eq!(Draft { name: "a b".into(), ..draft.clone() }.build(0), Err(DraftError::Name));
+        assert_eq!(Draft { value: "x;y".into(), ..draft.clone() }.build(0), Err(DraftError::Value));
+        assert_eq!(Draft { domain: " ".into(), ..draft.clone() }.build(0), Err(DraftError::Domain));
+        assert_eq!(Draft { path: "x".into(), ..draft.clone() }.build(0), Err(DraftError::Path));
+    }
+
+    #[test]
+    fn an_edit_takes_the_old_cookies_place() {
+        let mut jar = Jar::default();
+        let draft = Draft { name: "a".into(), value: "1".into(), domain: "x.io".into(), ..Draft::default() };
+        jar.put(draft.build(1).unwrap(), None);
+        let renamed = Draft { name: "b".into(), value: "2".into(), ..draft };
+        jar.put(renamed.build(9).unwrap(), Some(("a", "x.io", "/")));
+        assert_eq!(jar.cookies.len(), 1);
+        assert_eq!((jar.cookies[0].name.as_str(), jar.cookies[0].created), ("b", 1));
     }
 }
