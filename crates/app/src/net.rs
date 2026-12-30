@@ -35,6 +35,8 @@ pub struct Response {
     pub timing: Option<reqlo_http::Timing>,
     /// `HTTP/1.1`, `HTTP/2`…; empty before the head arrives.
     pub version: String,
+    /// What the post-response script made of it, for Visualize.
+    pub visual: Option<reqlo_core::visual::Visual>,
 }
 
 fn http_version(version: reqlo_core::model::HttpVersion) -> reqlo_http::HttpVersion {

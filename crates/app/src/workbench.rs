@@ -1330,7 +1330,12 @@ impl Workbench {
                 } else if let Some(note) = this.save_script_variables(&outcome.environment, window, cx) {
                     window.push_notification(note, cx);
                 }
+                if let Some(r) = this.responses.get_mut(&id) {
+                    r.visual = outcome.visual.clone();
+                }
                 if this.main == Main::Request(id) {
+                    let visual = outcome.visual.clone();
+                    this.response.update(cx, |r, cx| r.set_visual(visual, cx));
                     this.editor.update(cx, |e, cx| e.set_script_run(Phase::Post, Some(outcome), cx));
                 }
             });

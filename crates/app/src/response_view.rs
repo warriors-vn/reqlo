@@ -98,6 +98,8 @@ enum Pane {
     /// What a binary body is, in place of text nobody can read.
     Summary,
     Headers,
+    /// A table, chart or page the post-response script made.
+    Visualize,
 }
 
 /// The most events listed, and the most of a non-stream body shown while it
@@ -137,6 +139,8 @@ pub struct ResponseView {
     trend: Vec<reqlo_core::trend::Point>,
     /// A JSON body, parsed, for the filter.
     json: Option<serde_json::Value>,
+    /// What the post-response script asked to have drawn.
+    visual: Option<reqlo_core::visual::Visual>,
     /// An XML body as received, for the XPath filter.
     xml: Option<String>,
     /// The body as Body shows it when nothing filters it.
@@ -304,6 +308,7 @@ impl ResponseView {
             mockable: false,
             trend: Vec::new(),
             json: None,
+            visual: None,
             xml: None,
             shown: String::new(),
             filter,
@@ -419,7 +424,15 @@ impl ResponseView {
         }
     }
 
-    fn panes(&self) -> &'static [Pane] {
+    fn panes(&self) -> Vec<Pane> {
+        let mut panes = self.base_panes().to_vec();
+        if self.visual.is_some() {
+            panes.insert(0, Pane::Visualize);
+        }
+        panes
+    }
+
+    fn base_panes(&self) -> &'static [Pane] {
         match &self.preview {
             _ if self.events.is_some() => &[Pane::Events, Pane::Body, Pane::Headers],
             Some(Preview::Image(_)) => &[Pane::Preview, Pane::Headers],
@@ -449,6 +462,22 @@ impl ResponseView {
 
     pub fn set_trend(&mut self, trend: Vec<reqlo_core::trend::Point>, cx: &mut Context<Self>) {
         self.trend = trend;
+        cx.notify();
+    }
+
+    /// Shows what the post-response script made from the response on
+    /// show, opening it.
+    pub fn set_visual(&mut self, visual: Option<reqlo_core::visual::Visual>, cx: &mut Context<Self>) {
+        let open = self.panes().get(self.tab).copied();
+        let had = self.visual.is_some();
+        if let Some(r) = &mut self.response {
+            r.visual = visual.clone();
+        }
+        self.visual = visual;
+        self.tab = match (had, self.visual.is_some()) {
+            (_, true) if !had || open == Some(Pane::Visualize) => 0,
+            _ => open.and_then(|open| self.panes().iter().position(|p| *p == open)).unwrap_or(0),
+        };
         cx.notify();
     }
 
@@ -509,6 +538,7 @@ impl ResponseView {
             .map(|r| sse::parse_events(&String::from_utf8_lossy(&r.body)));
         self.events = events;
         self.preview = response.as_ref().and_then(preview_for);
+        self.visual = response.as_ref().and_then(|r| r.visual.clone());
         if self.panes() != before {
             self.tab = 0;
         }
@@ -523,6 +553,7 @@ impl Render for ResponseView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut preview = self.preview.is_some().then(|| self.render_preview(cx));
         let mut table = self.table.is_some().then(|| self.render_table(cx));
+        let mut visual = self.visual.clone().map(|v| self.render_visual(&v, cx));
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let placeholder = |text: String| {
@@ -702,6 +733,10 @@ impl Render for ResponseView {
                         .on_click(cx.listener(|this, _, window, cx| this.save_to_file(window, cx))),
                 )
                 .into_any_element()
+        } else if pane == Pane::Visualize
+            && let Some(visual) = visual.take()
+        {
+            visual
         } else if pane == Pane::Preview
             && let Some(preview) = preview.take()
         {
@@ -749,6 +784,7 @@ impl Render for ResponseView {
                                         Pane::Raw => "Raw".into(),
                                         Pane::Summary => "Summary".into(),
                                         Pane::Headers => format!("Headers {}", r.headers.len()),
+                                        Pane::Visualize => "Visualize".into(),
                                     })
                                 }))
                                 .on_click(cx.listener(|this, ix: &usize, _, cx| {
@@ -787,6 +823,146 @@ impl ResponseView {
             )
             .children(note)
             .into_any_element()
+    }
+
+    fn render_visual(&self, visual: &reqlo_core::visual::Visual, cx: &mut Context<Self>) -> AnyElement {
+        use gpui_kit::component::chart::{BarChart, LineChart, PieChart};
+        use reqlo_core::visual::{ChartKind, Visual};
+        let theme = cx.theme();
+        let (muted, border, header_bg) = (theme.muted_foreground, theme.border, theme.muted);
+        let palette = [theme.chart_1, theme.chart_2, theme.chart_3, theme.chart_4, theme.chart_5];
+        let heading = |title: &str| {
+            (!title.is_empty()).then(|| div().text_sm().font_weight(FontWeight::SEMIBOLD).child(title.to_owned()))
+        };
+        let number = |v: f64| {
+            if v.fract() == 0. && v.abs() < 1e15 { format!("{v:.0}") } else { format!("{v:.2}") }
+        };
+        let body = match visual {
+            Visual::Html { .. } => v_flex()
+                .gap_2()
+                .items_start()
+                .child(div().text_sm().text_color(muted).child(t!("response.visual_page").into_owned()))
+                .child(
+                    Button::new("open-visual")
+                        .small()
+                        .primary()
+                        .icon(IconName::ExternalLink)
+                        .label(t!("response.visual_open").into_owned())
+                        .on_click(cx.listener(|this, _, window, cx| this.open_visual(window, cx))),
+                )
+                .into_any_element(),
+            Visual::Table { title, columns, rows } => {
+                let cell = |w: f32| {
+                    div().flex_none().w(px(w)).px_2().py_1().overflow_hidden().whitespace_nowrap().text_ellipsis()
+                };
+                let width = TABLE_COLUMN * columns.len() as f32;
+                v_flex()
+                    .size_full()
+                    .gap_2()
+                    .children(heading(title))
+                    .child(
+                        div().id("visual-table").flex_1().min_h_0().overflow_scroll().child(
+                            v_flex()
+                                .w(px(width))
+                                .child(
+                                    h_flex()
+                                        .border_b_1()
+                                        .border_color(border)
+                                        .bg(header_bg)
+                                        .text_xs()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .children(columns.iter().map(|c| cell(TABLE_COLUMN).child(c.clone()))),
+                                )
+                                .children(rows.iter().map(|row| {
+                                    h_flex()
+                                        .border_b_1()
+                                        .border_color(border)
+                                        .text_xs()
+                                        .children(row.iter().map(|c| cell(TABLE_COLUMN).child(c.clone())))
+                                })),
+                        ),
+                    )
+                    .into_any_element()
+            }
+            Visual::Chart { points, .. } if points.is_empty() => {
+                div().text_sm().text_color(muted).child(t!("response.visual_empty").into_owned()).into_any_element()
+            }
+            Visual::Chart { kind, title, points } => {
+                let data: Vec<(usize, String, f64)> =
+                    points.iter().enumerate().map(|(i, (l, v))| (i, l.clone(), *v)).collect();
+                let chart = match kind {
+                    ChartKind::Bar => BarChart::new(data)
+                        .band(|(_, l, _)| SharedString::from(l.clone()))
+                        .value(|(_, _, v)| *v)
+                        .fill(move |_, _, _, _| palette[0])
+                        .value_axis(true)
+                        .value_tick_format(number)
+                        .tooltip_title(|(_, l, _)| SharedString::from(l.clone()))
+                        .tooltip_value(move |_, v| SharedString::from(number(v)))
+                        .into_any_element(),
+                    ChartKind::Line => LineChart::new(data)
+                        .x(|(_, l, _)| SharedString::from(l.clone()))
+                        .y(|(_, _, v)| *v)
+                        .stroke(palette[0])
+                        .linear()
+                        .dot()
+                        .y_axis(true)
+                        .y_tick_format(number)
+                        .tooltip_title(|(_, l, _)| SharedString::from(l.clone()))
+                        .tooltip_value(move |_, v| SharedString::from(number(v)))
+                        .into_any_element(),
+                    ChartKind::Pie => {
+                        let total: f64 = data.iter().map(|(_, _, v)| v.max(0.)).sum();
+                        let legend = h_flex().flex_wrap().gap_3().text_xs().children(data.iter().map(|(i, l, v)| {
+                            let share = if total > 0. { v.max(0.) / total * 100. } else { 0. };
+                            h_flex()
+                                .gap_1()
+                                .child(div().size_2().rounded_full().bg(palette[i % palette.len()]))
+                                .child(format!("{l} · {} ({share:.0}%)", number(*v)))
+                        }));
+                        v_flex()
+                            .size_full()
+                            .gap_2()
+                            .child(
+                                div().flex_1().min_h_0().child(
+                                    PieChart::new(data.clone())
+                                        .value(|(_, _, v)| v.max(0.) as f32)
+                                        .color(move |(i, _, _)| palette[i % palette.len()])
+                                        .inner_radius_ratio(0.5)
+                                        .pad_angle(0.02)
+                                        .tooltip_name(|(_, l, _)| SharedString::from(l.clone()))
+                                        .tooltip_value(move |_, v, share| {
+                                            SharedString::from(format!("{} ({:.0}%)", number(v as f64), share * 100.))
+                                        }),
+                                ),
+                            )
+                            .child(legend)
+                            .into_any_element()
+                    }
+                };
+                v_flex()
+                    .size_full()
+                    .gap_2()
+                    .children(heading(title))
+                    .child(div().flex_1().min_h_0().max_h(px(420.)).child(chart))
+                    .into_any_element()
+            }
+        };
+        div().size_full().p_3().child(body).into_any_element()
+    }
+
+    /// Fills the script's template and opens the page in the browser.
+    fn open_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(reqlo_core::visual::Visual::Html { template, data }) = &self.visual else { return };
+        let page = reqlo_core::visual::page(template, data);
+        let dir = std::env::temp_dir().join("reqlo-preview");
+        let path = dir.join(format!("visualize-{:x}.html", fxhash(page.as_bytes())));
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, page)) {
+            Ok(()) => crate::workbench::open_in_browser(&format!("file://{}", path.display()), cx),
+            Err(e) => {
+                window.push_notification(Notification::error(t!("response.preview_failed", error = e).into_owned()), cx)
+            }
+        }
     }
 
     fn render_table(&self, cx: &mut Context<Self>) -> AnyElement {

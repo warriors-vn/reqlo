@@ -78,6 +78,8 @@ pub struct Outcome {
     pub tests: Vec<TestResult>,
     pub logs: Vec<LogEntry>,
     pub error: Option<String>,
+    /// What the script asked to have drawn from the response.
+    pub visual: Option<crate::visual::Visual>,
 }
 
 /// The parts of Postman's script API that a script here can't use yet,
@@ -85,7 +87,6 @@ pub struct Outcome {
 pub fn postman_gaps(source: &str) -> Vec<&'static str> {
     const GAPS: &[(&str, &str)] = &[
         ("pm.sendRequest", "pm.sendRequest"),
-        ("pm.visualizer", "pm.visualizer"),
         ("pm.cookies", "pm.cookies"),
         ("pm.vault", "pm.vault"),
         ("setNextRequest", "setNextRequest"),
@@ -135,6 +136,8 @@ struct Envelope {
     logs: Vec<LogEntry>,
     #[serde(default)]
     environment: serde_json::Map<String, Value>,
+    #[serde(default)]
+    visual: Value,
 }
 
 fn run(source: &str, request: &RequestContext, response: Option<&ResponseContext>) -> Outcome {
@@ -190,6 +193,10 @@ fn settle(envelope: Envelope, before: &BTreeMap<String, String>) -> Outcome {
         logs: envelope.logs,
         ..Outcome::default()
     };
+    match crate::visual::from_script(&envelope.visual) {
+        Ok(visual) => out.visual = visual,
+        Err(e) => out.logs.push(LogEntry { level: LogLevel::Error, text: e }),
+    }
     if envelope.threw {
         out.error = Some(describe_value(&envelope.thrown));
         return out;
@@ -497,6 +504,21 @@ fn harness(source: &str) -> String {
     }};
   }}
 
+  // What to draw from the response: the last call wins.
+  const __visual__ = {{ value: null }};
+  const visualize = (function () {{
+    const record = (kind) => (rows, options) => {{
+      __visual__.value = {{ kind, rows: rows === undefined ? null : rows, options: options || {{}} }};
+    }};
+    return Object.freeze({{
+      table: record("table"),
+      bar: record("bar"),
+      line: record("line"),
+      pie: record("pie"),
+      clear() {{ __visual__.value = null; }},
+    }});
+  }})();
+
 {pm}
   function __run__() {{
 {source}
@@ -523,6 +545,12 @@ fn harness(source: &str) -> String {
     envelope.thrown = (e && typeof e === "object" && typeof e.message === "string") ? e.message : e;
   }}
   return function () {{
+    try {{
+      envelope.visual = __visual__.value;
+      JSON.stringify(envelope.visual);
+    }} catch (_) {{
+      envelope.visual = {{ kind: "unserializable" }};
+    }}
     try {{
       return JSON.stringify(envelope);
     }} catch (_) {{
@@ -697,6 +725,32 @@ mod tests {
         let source = "// pm.sendRequest in a comment\nconst x = require('lodash');\npm.sendRequest(url, cb);\npm.test('a', () => {});\npostman.setNextRequest(null);";
         assert_eq!(postman_gaps(source), ["require()", "pm.sendRequest", "setNextRequest"]);
         assert!(postman_gaps("pm.test('ok', () => pm.response.to.be.ok);").is_empty());
+    }
+
+    #[test]
+    fn hands_back_what_to_draw() {
+        use crate::visual::{ChartKind, Visual};
+        let response =
+            ResponseContext { body: r#"[{"m":"GET","n":2},{"m":"POST","n":5}]"#.into(), ..Default::default() };
+        let out =
+            run_post("visualize.bar(response.json(), { x: 'm', y: 'n', title: 'By method' })", &request(), &response);
+        assert_eq!(
+            out.visual,
+            Some(Visual::Chart {
+                kind: ChartKind::Bar,
+                title: "By method".into(),
+                points: vec![("GET".into(), 2.), ("POST".into(), 5.)]
+            })
+        );
+        let out =
+            run_post("pm.visualizer.set('<b>{{n}}</b>', { n: pm.response.json().length })", &request(), &response);
+        assert!(
+            matches!(out.visual, Some(Visual::Html { ref template, ref data }) if template == "<b>{{n}}</b>" && data["n"] == 2)
+        );
+        let out = run_post("visualize.line(response.json())", &request(), &response);
+        assert_eq!(out.visual, None);
+        assert!(out.logs[0].text.contains("x: \"name\""));
+        assert_eq!(run_post("visualize.table([1]); visualize.clear()", &request(), &response).visual, None);
     }
 
     fn names(out: &Outcome) -> Vec<(&str, bool, &str)> {

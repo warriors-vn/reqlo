@@ -83,6 +83,7 @@ pub fn saved_response(entry: &HistoryEntry) -> Response {
         mocked: false,
         timing: None,
         version: String::new(),
+        visual: None,
     }
 }
 

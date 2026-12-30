@@ -352,7 +352,12 @@
       sendRequest() {
         throw new Error("pm.sendRequest isn't supported yet: chain the request in the collection instead");
       },
-      visualizer: { set() {} },
+      visualizer: {
+        set(template, data) {
+          __visual__.value = { kind: "html", template: String(template ?? ""), data: data === undefined ? null : data };
+        },
+        clear() { __visual__.value = null; },
+      },
       cookies: { get: () => undefined, has: () => false, toObject: () => ({}) },
       execution: { skipRequest() {}, setNextRequest() {} },
       setNextRequest() {},

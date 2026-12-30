@@ -92,6 +92,31 @@ const GRPC_URL_HINT: &str = "localhost:50051 or grpcs://api.example.com";
 const HTTP_URL_HINT: &str = "https://api.example.com/users or {{baseUrl}}/users";
 const WS_URL_HINT: &str = "wss://example.com/socket or {{wsUrl}}";
 
+/// Post-response scripts that draw the response in Visualize: the menu
+/// label's key, then the code added.
+const VISUAL_EXAMPLES: &[(&str, &str)] = &[
+    (
+        "request.visual_table",
+        "// The response as a table in Visualize. Columns are optional.\nvisualize.table(response.json(), { title: \"Rows\" });",
+    ),
+    (
+        "request.visual_bar",
+        "// A bar per row: x names it, y is its height.\nvisualize.bar(response.json(), { x: \"name\", y: \"count\", title: \"Count by name\" });",
+    ),
+    (
+        "request.visual_line",
+        "// A point per row, left to right.\nvisualize.line(response.json(), { x: \"date\", y: \"value\", title: \"Over time\" });",
+    ),
+    (
+        "request.visual_pie",
+        "// A slice per key of an object of numbers, or per row with x and y.\nvisualize.pie(response.json(), { x: \"status\", y: \"total\" });",
+    ),
+    (
+        "request.visual_html",
+        "// A page from a Handlebars template, as in Postman; it opens in the browser.\npm.visualizer.set(`\n<table border=\"1\" cellpadding=\"4\">\n  <tr>{{#each rows.0}}<th>{{@key}}</th>{{/each}}</tr>\n  {{#each rows}}<tr>{{#each this}}<td>{{this}}</td>{{/each}}</tr>{{/each}}\n</table>`, { rows: pm.response.json() });",
+    ),
+];
+
 /// Which of a request's two scripts.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Phase {
@@ -1144,6 +1169,18 @@ impl RequestEditor {
         }
     }
 
+    /// Adds `code` to the end of the post-response script and turns it on.
+    fn add_post_script(&mut self, code: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let current = self.post_script.read(cx).value().to_string();
+        let joined = match current.trim_end() {
+            "" => code.to_owned(),
+            before => format!("{before}\n\n{code}"),
+        };
+        self.post_script.update(cx, |s, cx| s.set_value(joined, window, cx));
+        self.request.post_response_script.enabled = true;
+        self.changed(cx);
+    }
+
     fn changed(&mut self, cx: &mut Context<Self>) {
         if self.loading {
             return;
@@ -1429,19 +1466,41 @@ impl RequestEditor {
                     el.child(div().text_color(muted).child(t!("request.no_output").into_owned()))
                 })
         });
+        let examples = (phase == Phase::Post).then(|| {
+            let view = cx.entity().downgrade();
+            Button::new("visual-examples")
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(crate::assets::Ph::ChartLine))
+                .label(t!("request.visual_examples").into_owned())
+                .dropdown_menu(move |menu, _, _| {
+                    let mut menu = menu;
+                    for (key, code) in VISUAL_EXAMPLES {
+                        let view = view.clone();
+                        menu = menu.item(PopupMenuItem::new(t!(*key).into_owned()).on_click(move |_, window, cx| {
+                            let _ = view.update(cx, |this, cx| this.add_post_script(code, window, cx));
+                        }));
+                    }
+                    menu
+                })
+        });
         v_flex()
             .gap_1p5()
-            .child(h_flex().gap_2().child(
-                Checkbox::new(("script-on", phase as usize)).checked(enabled).label(title).on_click(cx.listener(
-                    move |this, checked: &bool, _, cx| {
-                        match phase {
-                            Phase::Pre => this.request.pre_request_script.enabled = *checked,
-                            Phase::Post => this.request.post_response_script.enabled = *checked,
-                        }
-                        this.changed(cx);
-                    },
-                )),
-            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .justify_between()
+                    .child(Checkbox::new(("script-on", phase as usize)).checked(enabled).label(title).on_click(
+                        cx.listener(move |this, checked: &bool, _, cx| {
+                            match phase {
+                                Phase::Pre => this.request.pre_request_script.enabled = *checked,
+                                Phase::Post => this.request.post_response_script.enabled = *checked,
+                            }
+                            this.changed(cx);
+                        }),
+                    ))
+                    .children(examples),
+            )
             .child(div().h(px(120.)).opacity(if enabled { 1. } else { 0.6 }).child(Editor::new(editor).h_full()))
             .children(output)
     }
