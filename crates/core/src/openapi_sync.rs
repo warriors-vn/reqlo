@@ -2,12 +2,13 @@
 //! spec changed. A request is the operation with the same method and URL.
 //! The spec adds what it has new: operations, parameters, headers, a body
 //! where there was none, its description. What was changed by hand stays.
-//! An operation the spec dropped is only named, never deleted.
+//! An operation the spec dropped is only named, never deleted. The JSON
+//! Schema test belongs to the spec: it follows the spec's response schema.
 
 use std::collections::HashSet;
 
 use crate::export::CollectionExport;
-use crate::model::{ApiRequest, BodyType, Collection, Folder, Kv, Protocol, new_id};
+use crate::model::{ApiRequest, AssertionKind, BodyType, Collection, Folder, Kv, Protocol, new_id};
 
 /// What a sync changes.
 #[derive(Debug, Default)]
@@ -78,6 +79,18 @@ pub fn plan(collection: &Collection, folders: &[Folder], requests: &[ApiRequest]
             if !fresh.docs.is_empty() && r.docs != fresh.docs && r.docs.is_empty() {
                 r.docs.clone_from(&fresh.docs);
                 changed = true;
+            }
+            let fresh_schema = fresh.assertions.iter().find(|a| a.kind == AssertionKind::Schema);
+            match (r.assertions.iter_mut().find(|a| a.kind == AssertionKind::Schema), fresh_schema) {
+                (Some(ours), Some(theirs)) if ours.expected != theirs.expected => {
+                    ours.expected.clone_from(&theirs.expected);
+                    changed = true;
+                }
+                (None, Some(theirs)) => {
+                    r.assertions.push(theirs.clone());
+                    changed = true;
+                }
+                _ => {}
             }
             if changed {
                 r.updated_at = crate::now_ms();
@@ -163,6 +176,7 @@ paths:
       summary: List all pets
       description: Every pet.
       parameters: [{name: limit, in: query, example: 5}]
+      responses: {'200': {content: {application/json: {schema: {type: array}}}}}
   /pets/{id}:
     get: {tags: [pets], parameters: [{name: id, in: path, required: true, example: p1}]}
   /owners:
@@ -185,6 +199,13 @@ paths:
         assert_eq!(pets.post_response_script.source, "pm.test()");
         assert_eq!(pets.query_params.iter().map(|k| k.key.as_str()).collect::<Vec<_>>(), ["limit"]);
         assert_eq!(pets.docs, "Every pet.");
+        assert_eq!(pets.assertions.len(), 1);
+        assert!(pets.assertions[0].expected.contains("array"));
+        // A newer response schema replaces the old one.
+        let v3 = spec(&V2.replace("type: array", "type: object"));
+        let again = super::plan(&v1.collection, &v1.folders, &plan.updated, &v3);
+        assert_eq!(again.updated[0].assertions.len(), 1);
+        assert!(again.updated[0].assertions[0].expected.contains("object"));
         assert_eq!(plan.added.len(), 2);
         // /pets/{id} goes into the existing "pets" folder, /owners into a new one.
         assert_eq!(plan.added[0].folder_id, v1.requests[0].folder_id);

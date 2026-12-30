@@ -490,6 +490,9 @@ pub enum AssertionKind {
     JsonBody,
     Header,
     ResponseTime,
+    /// The JSON body, or the part at `path`, against the JSON Schema in
+    /// `expected`.
+    Schema,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -502,6 +505,7 @@ pub enum AssertionOperator {
     Contains,
     LessThan,
     GreaterThan,
+    Matches,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

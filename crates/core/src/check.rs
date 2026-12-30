@@ -62,6 +62,7 @@ pub fn operators(kind: AssertionKind) -> &'static [AssertionOperator] {
         AssertionKind::JsonBody => &[Exists, Equals, NotEquals, Contains, LessThan, GreaterThan],
         AssertionKind::Header => &[Exists, Equals, NotEquals, Contains],
         AssertionKind::ResponseTime => &[LessThan, GreaterThan],
+        AssertionKind::Schema => &[Matches],
     }
 }
 
@@ -80,6 +81,7 @@ pub fn operator_label(op: AssertionOperator) -> &'static str {
         AssertionOperator::Contains => "contains",
         AssertionOperator::LessThan => "less than",
         AssertionOperator::GreaterThan => "greater than",
+        AssertionOperator::Matches => "matches",
     }
 }
 
@@ -89,6 +91,7 @@ pub fn kind_label(kind: AssertionKind) -> &'static str {
         AssertionKind::JsonBody => "JSON body",
         AssertionKind::Header => "Header",
         AssertionKind::ResponseTime => "Response time",
+        AssertionKind::Schema => "JSON Schema",
     }
 }
 
@@ -121,7 +124,7 @@ fn compare(op: AssertionOperator, actual: &str, expected: &str) -> Verdict {
             let Some(a) = number(actual) else { return Verdict::Invalid(format!("\"{actual}\" is not a number")) };
             Verdict::Passed(if op == AssertionOperator::LessThan { a < b } else { a > b })
         }
-        AssertionOperator::Exists => Verdict::Passed(true),
+        AssertionOperator::Exists | AssertionOperator::Matches => Verdict::Passed(true),
     }
 }
 
@@ -133,6 +136,7 @@ fn phrases(op: AssertionOperator) -> (&'static str, &'static str) {
         AssertionOperator::LessThan => ("is less than", "is not less than"),
         AssertionOperator::GreaterThan => ("is greater than", "is not greater than"),
         AssertionOperator::Exists => ("exists", "not found"),
+        AssertionOperator::Matches => ("matches", "doesn't match"),
     }
 }
 
@@ -217,8 +221,40 @@ fn evaluate_one(rule: &AssertionRule, observed: &Observed) -> Outcome {
                 _ => describe(path, &stringify(found), true),
             }
         }
+        AssertionKind::Schema => {
+            let schema = match crate::json_schema::parse(expected) {
+                Ok(s) => s,
+                Err(why) => return outcome(false, why),
+            };
+            let value = match observed.json {
+                JsonBody::Parsed(v) => v,
+                JsonBody::TooLarge => return outcome(false, "Response is too large to evaluate".into()),
+                JsonBody::NotJson => return outcome(false, "Response is not valid JSON".into()),
+            };
+            let path = rule.path.trim();
+            let (value, subject) = if path.is_empty() {
+                (value, "The body")
+            } else {
+                match resolve_path(value, path) {
+                    Some(v) => (v, path),
+                    None => return outcome(false, format!("{path} not found in response")),
+                }
+            };
+            let problems = crate::json_schema::validate(&schema, value, SCHEMA_PROBLEMS + 1);
+            if problems.is_empty() {
+                return outcome(true, format!("{subject} matches the schema"));
+            }
+            let mut lines: Vec<String> = problems.iter().take(SCHEMA_PROBLEMS).map(ToString::to_string).collect();
+            if problems.len() > SCHEMA_PROBLEMS {
+                lines.push("and more".into());
+            }
+            outcome(false, format!("{subject} doesn't match the schema: {}", lines.join("; ")))
+        }
     }
 }
+
+/// How many schema problems one outcome names.
+const SCHEMA_PROBLEMS: usize = 5;
 
 /// Whether the rules settle the status themselves, so an expected 4xx is a
 /// pass rather than a failure.

@@ -26,6 +26,7 @@ pub mod import;
 pub mod inherit;
 pub mod insomnia;
 pub mod json_filter;
+pub mod json_schema;
 pub mod json_table;
 pub mod json_text;
 pub mod jwt;

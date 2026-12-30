@@ -9,7 +9,7 @@ use gpui_kit::component::{
     button::{Button, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex,
-    input::{Input, InputEvent, InputState},
+    input::{Editor, EditorState, Input, InputEvent, InputState},
     select::{SearchableVec, Select, SelectEvent, SelectState},
     v_flex,
 };
@@ -21,8 +21,13 @@ use crate::net::Response;
 
 type Choice = SelectState<SearchableVec<SharedString>>;
 
-const KINDS: [AssertionKind; 4] =
-    [AssertionKind::Status, AssertionKind::JsonBody, AssertionKind::Header, AssertionKind::ResponseTime];
+const KINDS: [AssertionKind; 5] = [
+    AssertionKind::Status,
+    AssertionKind::JsonBody,
+    AssertionKind::Header,
+    AssertionKind::ResponseTime,
+    AssertionKind::Schema,
+];
 
 /// The parts of a response the rules look at, parsed once.
 pub struct Received {
@@ -56,6 +61,8 @@ struct Row {
     operator_choice: Entity<Choice>,
     path: Entity<InputState>,
     expected: Entity<InputState>,
+    /// The JSON Schema, for a schema rule: made when the row becomes one.
+    schema: Option<Entity<EditorState>>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -77,6 +84,7 @@ fn operator_items(kind: AssertionKind) -> SearchableVec<SharedString> {
 fn path_placeholder(kind: AssertionKind) -> String {
     match kind {
         AssertionKind::Header => t!("assert.header").into_owned(),
+        AssertionKind::Schema => t!("assert.schema_path").into_owned(),
         _ => "data.items[0].id".into(),
     }
 }
@@ -108,7 +116,10 @@ impl AssertionEditor {
                 kind: row.kind,
                 path: row.path.read(cx).value().to_string(),
                 operator: row.operator,
-                expected: row.expected.read(cx).value().to_string(),
+                expected: match (&row.schema, row.kind) {
+                    (Some(schema), AssertionKind::Schema) => schema.read(cx).value().to_string(),
+                    _ => row.expected.read(cx).value().to_string(),
+                },
             })
             .collect()
     }
@@ -175,6 +186,7 @@ impl AssertionEditor {
                 }
             }));
         }
+        let schema = (rule.kind == AssertionKind::Schema).then(|| self.schema_editor(&rule.expected, window, cx));
         self.rows.push(Row {
             id,
             enabled: rule.enabled,
@@ -184,8 +196,24 @@ impl AssertionEditor {
             operator_choice,
             path,
             expected,
+            schema,
             _subscriptions: subs,
         });
+    }
+
+    fn schema_editor(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) -> Entity<EditorState> {
+        let text = if text.trim().is_empty() { "{\n  \"type\": \"object\"\n}" } else { text };
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx).language("json").line_number(true).soft_wrap(true).default_value(text)
+        });
+        cx.subscribe_in(&editor, window, |_, _, event: &InputEvent, _, cx| {
+            if let InputEvent::Change = event {
+                cx.emit(AssertionEvent::Changed);
+                cx.notify();
+            }
+        })
+        .detach();
+        editor
     }
 
     /// Switching kind keeps the operator when the new kind offers it.
@@ -204,6 +232,12 @@ impl AssertionEditor {
             s.set_selected_index(op_ix.map(IndexPath::new), window, cx);
         });
         row.path.update(cx, |s, cx| s.set_placeholder(path_placeholder(kind), window, cx));
+        if kind == AssertionKind::Schema && row.schema.is_none() {
+            let editor = self.schema_editor("", window, cx);
+            if let Some(row) = self.rows.iter_mut().find(|r| r.id == id) {
+                row.schema = Some(editor);
+            }
+        }
         cx.emit(AssertionEvent::Changed);
         cx.notify();
     }
@@ -253,14 +287,16 @@ impl Render for AssertionEditor {
             .gap_2()
             .when(self.rows.is_empty(), |el| {
                 el.child(div().text_sm().text_color(muted).child(
-                    "Check each response automatically: its status, a header, a value in its JSON, or how long \
-                     it took.",
+                    "Check each response automatically: its status, a header, a value in its JSON, its shape \
+                     against a JSON Schema, or how long it took.",
                 ))
             })
             .children(self.rows.iter().enumerate().map(|(ix, row)| {
                 let outcome = outcomes.iter().find(|o| o.rule_id == row.id);
                 let has_path = matches!(row.kind, AssertionKind::JsonBody | AssertionKind::Header);
-                let has_expected = row.operator != AssertionOperator::Exists;
+                let is_schema = row.kind == AssertionKind::Schema;
+                let has_path = has_path || is_schema;
+                let has_expected = !matches!(row.operator, AssertionOperator::Exists | AssertionOperator::Matches);
                 v_flex()
                     .gap_1()
                     .py_1()
@@ -299,6 +335,9 @@ impl Render for AssertionEditor {
                                     .on_click(cx.listener(move |this, _, _, cx| this.remove(ix, cx))),
                             ),
                     )
+                    .when_some(row.schema.as_ref().filter(|_| is_schema), |el, schema| {
+                        el.child(div().pl(px(30.)).h(px(160.)).child(Editor::new(schema).h_full()))
+                    })
                     .when_some(outcome.filter(|_| row.enabled), |el, o| {
                         let color = if o.passed { success } else { danger };
                         el.child(

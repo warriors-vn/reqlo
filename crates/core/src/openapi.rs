@@ -1,14 +1,15 @@
 //! OpenAPI 3.0 / 3.1, JSON or YAML: one request per operation, grouped in a
 //! folder per first tag, with example bodies built from the schemas. The
-//! server goes in a `{{baseUrl}}` collection variable.
+//! server goes in a `{{baseUrl}}` collection variable. Each operation's
+//! JSON success response schema becomes a JSON Schema test.
 
 use serde_json::{Map, Value};
 
 use crate::export::Export;
 use crate::import::{array, collection, kv, str_at, text};
 use crate::model::{
-    ApiKeyLocation, ApiRequest, Auth, AuthType, BodyDrafts, BodyType, Collection, Folder, FormDataKind, FormDataRow,
-    HttpMethod, Kv, RequestDefaults, new_id,
+    ApiKeyLocation, ApiRequest, AssertionKind, AssertionOperator, AssertionRule, Auth, AuthType, BodyDrafts, BodyType,
+    Collection, Folder, FormDataKind, FormDataRow, HttpMethod, Kv, RequestDefaults, new_id,
 };
 
 pub fn looks_like(v: &Value) -> bool {
@@ -114,6 +115,43 @@ impl<'a> Ctx<'a> {
             }
         }
         out
+    }
+
+    /// The schema of the first 2xx JSON response, made to stand alone: the
+    /// `$ref`s it reaches are copied in beside it, at the same pointers.
+    fn response_schema(&mut self, op: &'a Value) -> Option<Value> {
+        let responses = op.get("responses")?.as_object()?;
+        let (_, response) = responses.iter().find(|(code, _)| code.starts_with('2'))?;
+        let content = self.deref(response)?.get("content")?.as_object()?;
+        let media = content.get("application/json").or_else(|| {
+            content.iter().find(|(k, _)| k.split(';').next().is_some_and(|t| t.ends_with("+json"))).map(|(_, v)| v)
+        })?;
+        let mut schema = media.get("schema")?.clone();
+        let mut refs = Vec::new();
+        collect_refs(&schema, &mut refs);
+        let mut i = 0;
+        while i < refs.len() {
+            if let Some(target) = refs[i].strip_prefix('#').and_then(|p| self.doc.pointer(p)) {
+                collect_refs(target, &mut refs);
+            }
+            i += 1;
+        }
+        if !refs.is_empty() {
+            let mut defs = Value::Object(Map::new());
+            for r in &refs {
+                let Some(pointer) = r.strip_prefix('#') else { continue };
+                let Some(target) = self.doc.pointer(pointer) else { continue };
+                put_at(&mut defs, pointer, target.clone());
+            }
+            if let (Value::Object(s), Value::Object(d)) = (&mut schema, defs) {
+                // A bare $ref sits beside the copies; siblings of $ref are
+                // fine here, the checker follows it first.
+                for (k, v) in d {
+                    s.entry(k).or_insert(v);
+                }
+            }
+        }
+        Some(schema)
     }
 
     fn body(&mut self, request_body: Option<&'a Value>, name: &str) -> (BodyType, String, BodyDrafts) {
@@ -271,6 +309,38 @@ impl<'a> Ctx<'a> {
 }
 
 /// `/users/{id}` → `/users/{{id}}`.
+/// Every local `$ref` under `node`, each once.
+fn collect_refs(node: &Value, out: &mut Vec<String>) {
+    match node {
+        Value::Object(map) => {
+            if let Some(r) = map.get("$ref").and_then(Value::as_str)
+                && r.starts_with("#/")
+                && !out.iter().any(|o| o == r)
+            {
+                out.push(r.to_owned());
+            }
+            map.values().for_each(|v| collect_refs(v, out));
+        }
+        Value::Array(items) => items.iter().for_each(|v| collect_refs(v, out)),
+        _ => {}
+    }
+}
+
+/// Sets `value` at a JSON pointer, making the objects on the way.
+fn put_at(root: &mut Value, pointer: &str, value: Value) {
+    let mut node = root;
+    let parts: Vec<String> =
+        pointer.trim_start_matches('/').split('/').map(|p| p.replace("~1", "/").replace("~0", "~")).collect();
+    for (i, part) in parts.iter().enumerate() {
+        let Value::Object(map) = node else { return };
+        if i + 1 == parts.len() {
+            map.insert(part.clone(), value);
+            return;
+        }
+        node = map.entry(part.clone()).or_insert_with(|| Value::Object(Map::new()));
+    }
+}
+
 fn path_template(path: &str) -> String {
     let mut out = String::new();
     let mut rest = path;
@@ -341,6 +411,16 @@ pub fn parse(doc: &Value) -> (Export, Vec<String>) {
                 }
                 let (body_type, body, body_drafts) = ctx.body(op.get("requestBody"), &name);
                 let auth = ctx.auth(op.get("security"), AuthType::Inherit, &name);
+                let assertions = ctx
+                    .response_schema(op)
+                    .map(|schema| AssertionRule {
+                        kind: AssertionKind::Schema,
+                        operator: AssertionOperator::Matches,
+                        expected: serde_json::to_string_pretty(&schema).unwrap_or_default(),
+                        ..AssertionRule::default()
+                    })
+                    .into_iter()
+                    .collect();
                 let position = requests.iter().filter(|r| r.folder_id == folder_id).count() as f64;
                 requests.push(ApiRequest {
                     collection_id: Some(collection_id.clone()),
@@ -356,6 +436,7 @@ pub fn parse(doc: &Value) -> (Export, Vec<String>) {
                     body_drafts,
                     auth,
                     docs: str_at(op, "description").trim().into(),
+                    assertions,
                     ..ApiRequest::default()
                 });
             }
@@ -419,6 +500,11 @@ paths:
       tags: [pets]
       summary: List pets
       parameters: [{$ref: '#/components/parameters/Limit'}, {name: X-Trace, in: header, required: true, example: abc}]
+      responses:
+        '200':
+          content:
+            application/json: {schema: {type: array, items: {$ref: '#/components/schemas/Pet'}}}
+        '404': {description: none}
     post:
       tags: [pets]
       operationId: createPet
@@ -441,6 +527,29 @@ paths:
                 note: {type: string, default: hi}
     trace: {}
 "##;
+
+    #[test]
+    fn success_response_schemas_become_tests() {
+        use crate::check::{JsonBody, Observed, evaluate};
+        let (c, _) = parse_text(PETS);
+        let list = &c.requests[0];
+        assert_eq!(list.assertions.len(), 1);
+        assert!(c.requests[1..].iter().all(|r| r.assertions.is_empty()));
+        let run = |body: serde_json::Value| {
+            let json = JsonBody::Parsed(body);
+            let observed = Observed { status: Some(200), headers: &[], duration_ms: 1, json: &json };
+            evaluate(&list.assertions, &observed).remove(0)
+        };
+        let ok = run(serde_json::json!([{"id": 1, "name": "Rex", "owner": {"email": "a@b.c"}}]));
+        assert!(ok.passed, "{}", ok.message);
+        let bad = run(serde_json::json!([{"id": "1", "owner": {"email": "x"}}]));
+        assert!(!bad.passed);
+        assert_eq!(
+            bad.message,
+            "The body doesn't match the schema: $[0].name: is required but missing; $[0].id: should be integer, is \
+             string \"1\"; $[0].owner.email: \"x\" isn't one of \"a@b.c\""
+        );
+    }
 
     #[test]
     fn converts_a_spec() {

@@ -575,6 +575,7 @@ envfiles:
   added_updated: "Đã thêm %{variables} vào “%{name}” và cập nhật %{updated} từ %{file}."
   skipped: "Bỏ qua %{variables} mà file .env không chứa được."
 assert:
+  schema_path: "Cả body, hoặc data.items"
   expected: "Mong đợi"
   add: "Thêm assertion"
   header: "Tên header"

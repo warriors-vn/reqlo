@@ -576,6 +576,7 @@ envfiles:
   added_updated: "Added %{variables} to “%{name}” and updated %{updated} from %{file}."
   skipped: "Left out %{variables} a .env file can't hold."
 assert:
+  schema_path: "Whole body, or data.items"
   expected: "Expected"
   add: "Add assertion"
   header: "Header name"
