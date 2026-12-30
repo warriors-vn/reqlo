@@ -655,3 +655,8 @@ load:
   histogram: "Phân bố thời gian"
   http_only: "Load test chỉ dùng cho request HTTP."
   tail: "%{p99}, chậm nhất %{max} ở cột cuối"
+code:
+  copy: "Sao chép"
+  copied: "Đã chép"
+  note: "Biến đã được điền và auth đã được áp dụng, nên code có thể chứa bí mật. File được đọc từ chỗ đã chọn."
+  undefined: "%{names} chưa được định nghĩa nên để trống."

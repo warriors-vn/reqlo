@@ -656,3 +656,8 @@ load:
   histogram: "How long each took"
   http_only: "Load tests work on HTTP requests only."
   tail: "%{p99}, slowest %{max} in the last bar"
+code:
+  copy: "Copy"
+  copied: "Copied"
+  note: "Variables are filled in and auth is applied, so the code may hold secrets. Files are read from where they were chosen."
+  undefined: "%{names} isn't defined, so it was left empty."

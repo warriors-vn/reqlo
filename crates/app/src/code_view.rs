@@ -1,12 +1,11 @@
-//! The body of the "Code" dialog: the open request as a cURL command, a
-//! JavaScript fetch call or a Python requests call, ready to copy.
+//! The body of the "Code" dialog: the open request as code in one of the
+//! languages and clients `snippet` writes, ready to copy.
 
 use gpui_kit::component::{
-    ActiveTheme as _, Sizable as _,
-    button::Button,
+    ActiveTheme as _, Selectable as _, Sizable as _,
+    button::{Button, ButtonVariants as _},
     h_flex,
     input::{Editor, EditorState},
-    tab::{Tab, TabBar},
     v_flex,
 };
 use std::cell::Cell;
@@ -15,6 +14,7 @@ use std::rc::Rc;
 use gpui_kit::{prelude::*, *};
 use reqlo_core::resolve::Parts;
 use reqlo_core::snippet::{self, Lang};
+use rust_i18n::t;
 
 pub struct CodeView {
     parts: Parts,
@@ -56,33 +56,36 @@ impl CodeView {
 
 impl Render for CodeView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let selected = Lang::ALL.iter().position(|l| *l == self.lang).unwrap_or(0);
         let theme = cx.theme();
         let muted = theme.muted_foreground;
         let unresolved = &self.parts.unresolved;
         let note = (!unresolved.is_empty()).then(|| {
             let names = unresolved.iter().map(|n| format!("{{{{{n}}}}}")).collect::<Vec<_>>().join(", ");
-            format!("{names} isn't defined, so it was left empty.")
+            t!("code.undefined", names = names).into_owned()
         });
         v_flex()
             .gap_3()
             .child(
                 h_flex()
                     .justify_between()
-                    .child(
-                        TabBar::new("code-langs")
-                            .small()
-                            .selected_index(selected)
-                            .children(Lang::ALL.map(|l| Tab::new().label(l.short_label())))
-                            .on_click(cx.listener(|this, ix: &usize, window, cx| {
-                                this.show(Lang::ALL[*ix], window, cx);
-                            })),
-                    )
+                    .items_start()
+                    .gap_3()
+                    .child(h_flex().flex_wrap().gap_1().children(Lang::ALL.into_iter().enumerate().map(
+                        |(ix, lang)| {
+                            let button = Button::new(("code-lang", ix))
+                                .xsmall()
+                                .label(lang.short_label())
+                                .tooltip(lang.label())
+                                .selected(lang == self.lang)
+                                .on_click(cx.listener(move |this, _, window, cx| this.show(lang, window, cx)));
+                            if lang == self.lang { button.primary() } else { button.ghost() }
+                        },
+                    )))
                     .child(
                         Button::new("copy-code")
                             .small()
                             .outline()
-                            .label(if self.copied { "Copied" } else { "Copy" })
+                            .label(if self.copied { t!("code.copied") } else { t!("code.copy") }.into_owned())
                             .on_click(cx.listener(|this, _, _, cx| this.copy(cx))),
                     ),
             )
@@ -94,10 +97,7 @@ impl Render for CodeView {
                     .border_color(theme.border)
                     .child(Editor::new(&self.code).readonly(true).h_full()),
             )
-            .child(div().text_xs().text_color(muted).child(
-                "Variables are filled in and auth is applied, so the code may hold secrets. \
-                 Files are read from where they were chosen.",
-            ))
+            .child(div().text_xs().text_color(muted).child(t!("code.note").into_owned()))
             .when_some(note, |el, note| el.child(div().text_xs().text_color(theme.danger).child(note)))
     }
 }

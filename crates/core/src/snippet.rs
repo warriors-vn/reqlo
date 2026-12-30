@@ -16,11 +16,30 @@ pub enum Lang {
     Java,
     CSharp,
     Php,
+    Kotlin,
+    Swift,
+    Ruby,
+    PowerShell,
+    Dart,
 }
 
 impl Lang {
-    pub const ALL: [Lang; 9] =
-        [Self::Curl, Self::Fetch, Self::Axios, Self::Python, Self::Go, Self::Rust, Self::Java, Self::CSharp, Self::Php];
+    pub const ALL: [Lang; 14] = [
+        Self::Curl,
+        Self::Fetch,
+        Self::Axios,
+        Self::Python,
+        Self::Go,
+        Self::Rust,
+        Self::Java,
+        Self::Kotlin,
+        Self::Swift,
+        Self::Dart,
+        Self::CSharp,
+        Self::Php,
+        Self::Ruby,
+        Self::PowerShell,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -33,6 +52,11 @@ impl Lang {
             Self::Java => "Java (OkHttp)",
             Self::CSharp => "C# (HttpClient)",
             Self::Php => "PHP (cURL)",
+            Self::Kotlin => "Kotlin (OkHttp)",
+            Self::Swift => "Swift (URLSession)",
+            Self::Ruby => "Ruby (Net::HTTP)",
+            Self::PowerShell => "PowerShell (Invoke-WebRequest)",
+            Self::Dart => "Dart (http)",
         }
     }
 
@@ -48,6 +72,11 @@ impl Lang {
             Self::Java => "Java",
             Self::CSharp => "C#",
             Self::Php => "PHP",
+            Self::Kotlin => "Kotlin",
+            Self::Swift => "Swift",
+            Self::Ruby => "Ruby",
+            Self::PowerShell => "PowerShell",
+            Self::Dart => "Dart",
         }
     }
 
@@ -62,6 +91,19 @@ impl Lang {
             Self::Java => "java",
             Self::CSharp => "csharp",
             Self::Php => "php",
+            Self::Kotlin => "kotlin",
+            Self::Swift => "swift",
+            Self::Ruby => "ruby",
+            Self::PowerShell => "powershell",
+            Self::Dart => "dart",
+        }
+    }
+
+    /// How a line comment starts.
+    fn comment(self) -> &'static str {
+        match self {
+            Self::Curl | Self::Python | Self::Ruby | Self::PowerShell => "#",
+            _ => "//",
         }
     }
 }
@@ -200,19 +242,25 @@ pub fn generate(lang: Lang, parts: &Parts) -> String {
         Lang::Java => java(&request),
         Lang::CSharp => csharp(&request),
         Lang::Php => php(&request),
+        Lang::Kotlin => kotlin(&request),
+        Lang::Swift => swift(&request),
+        Lang::Ruby => ruby(&request),
+        Lang::PowerShell => powershell(&request),
+        Lang::Dart => dart(&request),
     };
+    let c = lang.comment();
     match lang {
         Lang::Curl => code,
         // Signed when sent, so a signature written here would expire.
         _ if request.aws.is_some() => format!(
-            "// This request is signed with AWS Signature V4, which this snippet leaves out: sign it\n\
-             // with the AWS SDK for this language, or copy it as cURL, which signs it itself.\n{code}"
+            "{c} This request is signed with AWS Signature V4, which this snippet leaves out: sign it\n\
+             {c} with the AWS SDK for this language, or copy it as cURL, which signs it itself.\n{code}"
         ),
-        Lang::Python | Lang::Php => code,
+        Lang::Python | Lang::Php | Lang::PowerShell => code,
         // No built-in Digest support to write out.
         _ if request.digest.is_some() => format!(
-            "// This request uses Digest auth, which this snippet leaves out: answer the server's\n\
-             // 401 challenge with a Digest library for this language.\n{code}"
+            "{c} This request uses Digest auth, which this snippet leaves out: answer the server's\n\
+             {c} 401 challenge with a Digest library for this language.\n{code}"
         ),
         _ => code,
     }
@@ -865,6 +913,339 @@ fn php(r: &Request) -> String {
     out
 }
 
+/// A double-quoted Kotlin string: `$` would start a template.
+fn kotlin_lit(text: &str) -> String {
+    lit(text).replace('$', "\\$")
+}
+
+fn kotlin(r: &Request) -> String {
+    let media =
+        |t: Option<&str>| t.map(|t| format!("{}.toMediaType()", kotlin_lit(t))).unwrap_or_else(|| "null".into());
+    let body = match &r.body {
+        Body::None if matches!(r.method, HttpMethod::Post | HttpMethod::Put | HttpMethod::Patch) => {
+            // OkHttp won't send these methods without a body.
+            "ByteArray(0).toRequestBody()".to_owned()
+        }
+        Body::None => "null".to_owned(),
+        Body::Text(text) => format!("{}.toRequestBody({})", kotlin_lit(text), media(content_type(r))),
+        Body::File(source) => format!("File({}).asRequestBody({})", kotlin_lit(&source.path), media(content_type(r))),
+        Body::Multipart(fields) => {
+            let mut b = String::from("MultipartBody.Builder()\n    .setType(MultipartBody.FORM)");
+            for (name, part) in fields {
+                b.push_str(&match part {
+                    Part::Text(value) => format!("\n    .addFormDataPart({}, {})", kotlin_lit(name), kotlin_lit(value)),
+                    Part::File { source, content_type } => format!(
+                        "\n    .addFormDataPart({}, {}, File({}).asRequestBody({}))",
+                        kotlin_lit(name),
+                        kotlin_lit(&source.name),
+                        kotlin_lit(&source.path),
+                        media(content_type.as_deref())
+                    ),
+                });
+            }
+            b.push_str("\n    .build()");
+            b
+        }
+    };
+    let mut out = String::from(
+        "import java.io.File\nimport java.util.concurrent.TimeUnit\nimport okhttp3.*\n\
+         import okhttp3.MediaType.Companion.toMediaType\nimport okhttp3.RequestBody.Companion.asRequestBody\n\
+         import okhttp3.RequestBody.Companion.toRequestBody\n\nfun main() {\n",
+    );
+    out.push_str("    val client = OkHttpClient.Builder()\n");
+    if !r.follow_redirects {
+        out.push_str("        .followRedirects(false)\n");
+    }
+    if r.timeout_ms > 0 {
+        out.push_str(&format!("        .callTimeout({}, TimeUnit.MILLISECONDS)\n", r.timeout_ms));
+    }
+    match r.http_version {
+        HttpVersion::Auto => {}
+        HttpVersion::Http1 => out.push_str("        .protocols(listOf(Protocol.HTTP_1_1))\n"),
+        HttpVersion::Http2 if r.url.starts_with("http://") => {
+            out.push_str("        .protocols(listOf(Protocol.H2_PRIOR_KNOWLEDGE))\n")
+        }
+        HttpVersion::Http2 => out.push_str("        .protocols(listOf(Protocol.HTTP_2, Protocol.HTTP_1_1))\n"),
+    }
+    out.push_str("        .build()\n\n");
+    out.push_str(&format!("    val body = {}\n", indent(&body, "    ")));
+    out.push_str(&format!(
+        "    val request = Request.Builder()\n        .url({})\n        .method({}, body)\n",
+        kotlin_lit(&r.url),
+        kotlin_lit(r.method.as_str())
+    ));
+    for (k, v) in &r.headers {
+        out.push_str(&format!("        .addHeader({}, {})\n", kotlin_lit(k), kotlin_lit(v)));
+    }
+    out.push_str("        .build()\n\n");
+    out.push_str("    client.newCall(request).execute().use { response ->\n");
+    out.push_str("        println(response.code)\n        println(response.body?.string())\n    }\n}\n");
+    out
+}
+
+fn swift(r: &Request) -> String {
+    let mut out = String::from("import Foundation\n\n");
+    let session = if r.follow_redirects {
+        "URLSession.shared".to_owned()
+    } else {
+        out.push_str(
+            "final class NoRedirects: NSObject, URLSessionTaskDelegate {\n    func urlSession(\n        \
+             _ session: URLSession, task: URLSessionTask,\n        willPerformHTTPRedirection response: \
+             HTTPURLResponse, newRequest request: URLRequest\n    ) async -> URLRequest? { nil }\n}\n\n",
+        );
+        "URLSession(configuration: .default, delegate: NoRedirects(), delegateQueue: nil)".to_owned()
+    };
+    if !r.verify_tls {
+        out.push_str(
+            "// Reqlo sends this without checking the certificate. URLSession checks it unless a\n\
+             // delegate answers the server-trust challenge.\n",
+        );
+    }
+    out.push_str(&format!("var request = URLRequest(url: URL(string: {})!)\n", rust_lit(&r.url)));
+    out.push_str(&format!("request.httpMethod = {}\n", rust_lit(r.method.as_str())));
+    if r.timeout_ms > 0 {
+        out.push_str(&format!("request.timeoutInterval = {}\n", seconds(r.timeout_ms)));
+    }
+    for (k, v) in &r.headers {
+        out.push_str(&format!("request.addValue({}, forHTTPHeaderField: {})\n", rust_lit(v), rust_lit(k)));
+    }
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => out.push_str(&format!("request.httpBody = Data({}.utf8)\n", rust_lit(text))),
+        Body::File(source) => out.push_str(&format!(
+            "request.httpBody = try Data(contentsOf: URL(fileURLWithPath: {}))\n",
+            rust_lit(&source.path)
+        )),
+        Body::Multipart(fields) => {
+            out.push_str(
+                "\nlet boundary = \"Boundary-\\(UUID().uuidString)\"\n\
+                 request.setValue(\"multipart/form-data; boundary=\\(boundary)\", forHTTPHeaderField: \"Content-Type\")\n\
+                 var body = Data()\n\
+                 func part(_ headers: String, _ content: Data) {\n    \
+                 body.append(Data(\"--\\(boundary)\\r\\n\\(headers)\\r\\n\\r\\n\".utf8))\n    \
+                 body.append(content)\n    body.append(Data(\"\\r\\n\".utf8))\n}\n",
+            );
+            for (name, part) in fields {
+                let quoted = |text: &str| text.replace('"', "%22").replace(['\r', '\n'], " ");
+                out.push_str(&match part {
+                    Part::Text(value) => format!(
+                        "part({}, Data({}.utf8))\n",
+                        rust_lit(&format!("Content-Disposition: form-data; name=\"{}\"", quoted(name))),
+                        rust_lit(value)
+                    ),
+                    Part::File { source, content_type } => format!(
+                        "part({}, try Data(contentsOf: URL(fileURLWithPath: {})))\n",
+                        rust_lit(&format!(
+                            "Content-Disposition: form-data; name=\"{}\"; filename=\"{}\"\r\nContent-Type: {}",
+                            quoted(name),
+                            quoted(&source.name),
+                            content_type.as_deref().unwrap_or("application/octet-stream")
+                        )),
+                        rust_lit(&source.path)
+                    ),
+                });
+            }
+            out.push_str("body.append(Data(\"--\\(boundary)--\\r\\n\".utf8))\nrequest.httpBody = body\n");
+        }
+    }
+    out.push_str(&format!("\nlet (data, response) = try await {session}.data(for: request)\n"));
+    out.push_str("print((response as! HTTPURLResponse).statusCode)\nprint(String(decoding: data, as: UTF8.self))\n");
+    out
+}
+
+fn ruby(r: &Request) -> String {
+    let mut out = String::from("require \"net/http\"\n\n");
+    out.push_str(&format!("uri = URI({})\n", php_lit(&r.url)));
+    out.push_str("http = Net::HTTP.new(uri.host, uri.port)\nhttp.use_ssl = uri.scheme == \"https\"\n");
+    if !r.verify_tls {
+        out.push_str("http.verify_mode = OpenSSL::SSL::VERIFY_NONE\n");
+    }
+    if r.timeout_ms > 0 {
+        let s = seconds(r.timeout_ms);
+        out.push_str(&format!("http.open_timeout = {s}\nhttp.read_timeout = {s}\n"));
+    }
+    let method = r.method.as_str();
+    let class = format!("{}{}", &method[..1], method[1..].to_lowercase());
+    out.push_str(&format!("\nrequest = Net::HTTP::{class}.new(uri)\n"));
+    for (k, v) in &r.headers {
+        out.push_str(&format!("request.add_field({}, {})\n", php_lit(k), php_lit(v)));
+    }
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => out.push_str(&format!("request.body = {}\n", php_lit(text))),
+        Body::File(source) => out.push_str(&format!("request.body = File.binread({})\n", php_lit(&source.path))),
+        Body::Multipart(fields) => {
+            let lines: Vec<_> = fields
+                .iter()
+                .map(|(name, part)| match part {
+                    Part::Text(value) => format!("  [{}, {}],", php_lit(name), php_lit(value)),
+                    Part::File { source, content_type } => format!(
+                        "  [{}, File.open({}), {{ filename: {}{} }}],",
+                        php_lit(name),
+                        php_lit(&source.path),
+                        php_lit(&source.name),
+                        content_type.as_deref().map(|t| format!(", content_type: {}", php_lit(t))).unwrap_or_default()
+                    ),
+                })
+                .collect();
+            out.push_str(&format!("request.set_form([\n{}\n], \"multipart/form-data\")\n", lines.join("\n")));
+        }
+    }
+    out.push_str("\nresponse = http.request(request)\n");
+    if r.follow_redirects {
+        out.push_str(
+            "# Net::HTTP doesn't follow redirects: a 3xx response names the next URL in response[\"location\"].\n",
+        );
+    }
+    out.push_str("puts response.code\nputs response.body\n");
+    out
+}
+
+/// A single-quoted PowerShell string, which only doubles its quotes.
+fn ps_lit(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "''"))
+}
+
+fn powershell(r: &Request) -> String {
+    let mut params = vec![format!("Uri = {}", ps_lit(&r.url))];
+    params.push(format!("Method = {}", ps_lit(r.method.as_str())));
+    // Content-Type is a parameter of its own; set as a header it can clash with the body.
+    let headers: Vec<_> = r.headers.iter().filter(|(k, _)| !k.eq_ignore_ascii_case("content-type")).collect();
+    if !headers.is_empty() {
+        let lines: Vec<_> = headers.iter().map(|(k, v)| format!("        {} = {}", ps_lit(k), ps_lit(v))).collect();
+        params.push(format!("Headers = @{{\n{}\n    }}", lines.join("\n")));
+    }
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => params.push(format!("Body = {}", ps_lit(text))),
+        Body::File(source) => params.push(format!("InFile = {}", ps_lit(&source.path))),
+        Body::Multipart(fields) => {
+            // A hashtable: a name used twice keeps only its last value.
+            let lines: Vec<_> = fields
+                .iter()
+                .map(|(name, part)| match part {
+                    Part::Text(value) => format!("        {} = {}", ps_lit(name), ps_lit(value)),
+                    Part::File { source, .. } => {
+                        format!("        {} = Get-Item -LiteralPath {}", ps_lit(name), ps_lit(&source.path))
+                    }
+                })
+                .collect();
+            params.push(format!("Form = @{{\n{}\n    }}", lines.join("\n")));
+        }
+    }
+    if let (Some(t), false) = (content_type(r), matches!(r.body, Body::Multipart(_))) {
+        params.push(format!("ContentType = {}", ps_lit(t)));
+    }
+    if !r.follow_redirects {
+        params.push("MaximumRedirection = 0".into());
+    }
+    if r.timeout_ms > 0 {
+        params.push(format!("TimeoutSec = {}", r.timeout_ms.div_ceil(1000)));
+    }
+    if !r.verify_tls {
+        params.push("SkipCertificateCheck = $true".into());
+    }
+    match r.http_version {
+        HttpVersion::Auto => {}
+        HttpVersion::Http1 => params.push("HttpVersion = '1.1'".into()),
+        HttpVersion::Http2 => params.push("HttpVersion = '2.0'".into()),
+    }
+    let mut out = String::new();
+    if let Some((user, password)) = &r.digest {
+        out.push_str(&format!(
+            "$password = ConvertTo-SecureString {} -AsPlainText -Force\n\
+             $credential = [PSCredential]::new({}, $password)\n\n",
+            ps_lit(password),
+            ps_lit(user)
+        ));
+        params.push("Credential = $credential".into());
+        if r.url.starts_with("http://") {
+            params.push("AllowUnencryptedAuthentication = $true".into());
+        }
+    }
+    params.push("SkipHttpErrorCheck = $true".into());
+    out.push_str("$params = @{\n");
+    for param in params {
+        out.push_str(&format!("    {param}\n"));
+    }
+    out.push_str("}\n\n$response = Invoke-WebRequest @params\n$response.StatusCode\n$response.Content\n");
+    out
+}
+
+/// A double-quoted Dart string: `$` would start interpolation.
+fn dart_lit(text: &str) -> String {
+    rust_lit(text).replace('$', "\\$")
+}
+
+fn dart(r: &Request) -> String {
+    let multipart = matches!(r.body, Body::Multipart(_));
+    let mut imports = Vec::new();
+    if matches!(r.body, Body::File(_)) || !r.verify_tls {
+        imports.push("import 'dart:io';");
+    }
+    if let Body::Multipart(fields) = &r.body
+        && fields.iter().any(|(_, p)| matches!(p, Part::File { content_type: Some(_), .. }))
+    {
+        imports.push("import 'package:http_parser/http_parser.dart';");
+    }
+    imports.push("import 'package:http/http.dart' as http;");
+    if !r.verify_tls {
+        imports.push("import 'package:http/io_client.dart';");
+    }
+    let mut out = format!("{}\n\nvoid main() async {{\n", imports.join("\n"));
+    let kind = if multipart { "http.MultipartRequest" } else { "http.Request" };
+    out.push_str(&format!(
+        "  final request = {kind}({}, Uri.parse({}));\n",
+        dart_lit(r.method.as_str()),
+        dart_lit(&r.url)
+    ));
+    for (k, v) in &r.headers {
+        out.push_str(&format!("  request.headers[{}] = {};\n", dart_lit(k), dart_lit(v)));
+    }
+    match &r.body {
+        Body::None => {}
+        Body::Text(text) => out.push_str(&format!("  request.body = {};\n", dart_lit(text))),
+        Body::File(source) => {
+            out.push_str(&format!("  request.bodyBytes = await File({}).readAsBytes();\n", dart_lit(&source.path)))
+        }
+        Body::Multipart(fields) => {
+            for (name, part) in fields {
+                out.push_str(&match part {
+                    // A map: a name used twice keeps only its last value.
+                    Part::Text(value) => format!("  request.fields[{}] = {};\n", dart_lit(name), dart_lit(value)),
+                    Part::File { source, content_type } => format!(
+                        "  request.files.add(await http.MultipartFile.fromPath({}, {}, filename: {}{}));\n",
+                        dart_lit(name),
+                        dart_lit(&source.path),
+                        dart_lit(&source.name),
+                        content_type
+                            .as_deref()
+                            .map(|t| format!(", contentType: MediaType.parse({})", dart_lit(t)))
+                            .unwrap_or_default()
+                    ),
+                });
+            }
+        }
+    }
+    if !r.follow_redirects {
+        out.push_str("  request.followRedirects = false;\n");
+    }
+    out.push('\n');
+    if r.verify_tls {
+        out.push_str("  final client = http.Client();\n");
+    } else {
+        out.push_str("  final client = IOClient(HttpClient()..badCertificateCallback = (_, __, ___) => true);\n");
+    }
+    let send = if r.timeout_ms > 0 {
+        format!("client.send(request).timeout(const Duration(milliseconds: {}))", r.timeout_ms)
+    } else {
+        "client.send(request)".to_owned()
+    };
+    out.push_str(&format!("  final response = await http.Response.fromStream(await {send});\n"));
+    out.push_str("  print(response.statusCode);\n  print(response.body);\n  client.close();\n}\n");
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -911,7 +1292,8 @@ mod tests {
         let curl = generate(Lang::Curl, &p);
         assert!(curl.contains("--aws-sigv4 'aws:amz:us-east-1:s3'") && curl.contains("-u 'AK:SK'"), "{curl}");
         assert!(curl.contains("X-Amz-Security-Token: tok"), "{curl}");
-        assert!(generate(Lang::Python, &p).starts_with("// This request is signed with AWS Signature V4"));
+        assert!(generate(Lang::Python, &p).starts_with("# This request is signed with AWS Signature V4"));
+        assert!(generate(Lang::Go, &p).starts_with("// This request is signed with AWS Signature V4"));
     }
 
     #[test]
@@ -1018,6 +1400,94 @@ print(response.status_code, response.text)
         assert!(
             cs.contains("request.Content.Headers.TryAddWithoutValidation(\"Content-Type\", \"application/json\");")
         );
+    }
+
+    #[test]
+    fn the_newer_languages_quote_their_own_way() {
+        let mut request = json_post();
+        request.headers.push(Kv::new("X-Price", "$5"));
+        let p = parts(&request);
+        let kt = generate(Lang::Kotlin, &p);
+        assert!(kt.contains(r#".addHeader("X-Price", "\$5")"#), "{kt}");
+        assert!(kt.contains(r#".toRequestBody("application/json".toMediaType())"#), "{kt}");
+        let swift = generate(Lang::Swift, &p);
+        assert!(swift.contains("request.httpMethod = \"POST\"\n"), "{swift}");
+        assert!(swift.contains(r#"request.httpBody = Data("{\"name\": \"Ann\"}".utf8)"#), "{swift}");
+        let rb = generate(Lang::Ruby, &p);
+        assert!(rb.contains("request = Net::HTTP::Post.new(uri)\n"), "{rb}");
+        assert!(rb.contains(r"request.add_field('X-Note', 'it\'s')"), "{rb}");
+        let ps = generate(Lang::PowerShell, &p);
+        assert!(ps.contains("        'X-Note' = 'it''s'\n"), "{ps}");
+        assert!(ps.contains("    ContentType = 'application/json'\n") && !ps.contains("'Content-Type'"), "{ps}");
+        let dart = generate(Lang::Dart, &p);
+        assert!(dart.contains(r#"request.headers["X-Price"] = "\$5";"#), "{dart}");
+        assert!(dart.starts_with("import 'package:http/http.dart' as http;\n"), "{dart}");
+
+        request.follow_redirects = Some(false);
+        request.timeout_ms = 2500;
+        request.verify_tls = Some(false);
+        let p = parts(&request);
+        let kt = generate(Lang::Kotlin, &p);
+        assert!(kt.contains(".followRedirects(false)") && kt.contains(".callTimeout(2500, TimeUnit.MILLISECONDS)"));
+        assert!(generate(Lang::Swift, &p).contains("delegate: NoRedirects()"));
+        let rb = generate(Lang::Ruby, &p);
+        assert!(rb.contains("http.read_timeout = 2.5") && rb.contains("VERIFY_NONE") && !rb.contains("location"));
+        let ps = generate(Lang::PowerShell, &p);
+        assert!(ps.contains("MaximumRedirection = 0") && ps.contains("TimeoutSec = 3"), "{ps}");
+        assert!(ps.contains("SkipCertificateCheck = $true"), "{ps}");
+        let dart = generate(Lang::Dart, &p);
+        assert!(dart.contains("request.followRedirects = false;") && dart.contains("badCertificateCallback"));
+        assert!(dart.contains(".timeout(const Duration(milliseconds: 2500))"));
+    }
+
+    #[test]
+    fn the_newer_languages_send_forms_and_digest() {
+        let file = StoredFile {
+            name: "me.png".into(),
+            mime_type: "image/png".into(),
+            path: Some("/tmp/me.png".into()),
+            ..StoredFile::default()
+        };
+        let mut request = ApiRequest {
+            method: HttpMethod::Post,
+            url: "http://x.test/up".into(),
+            body_type: BodyType::FormData,
+            auth: Auth {
+                kind: AuthType::Digest,
+                username: Some("ann".into()),
+                password: Some("pw".into()),
+                ..Auth::default()
+            },
+            ..ApiRequest::default()
+        };
+        request.body_drafts.form_data = vec![
+            FormDataRow { key: "note".into(), value: "hi".into(), ..FormDataRow::default() },
+            FormDataRow { key: "pic".into(), kind: FormDataKind::File, files: vec![file], ..FormDataRow::default() },
+        ];
+        let p = parts(&request);
+        let ps = generate(Lang::PowerShell, &p);
+        assert!(ps.contains("        'pic' = Get-Item -LiteralPath '/tmp/me.png'\n"), "{ps}");
+        assert!(ps.contains("Credential = $credential") && ps.contains("AllowUnencryptedAuthentication"), "{ps}");
+        let rb = generate(Lang::Ruby, &p);
+        assert!(rb.starts_with("# This request uses Digest auth"), "{rb}");
+        assert!(
+            rb.contains("  ['pic', File.open('/tmp/me.png'), { filename: 'me.png', content_type: 'image/png' }],"),
+            "{rb}"
+        );
+        let kt = generate(Lang::Kotlin, &p);
+        assert!(kt.starts_with("// This request uses Digest auth"));
+        assert!(
+            kt.contains(
+                r#".addFormDataPart("pic", "me.png", File("/tmp/me.png").asRequestBody("image/png".toMediaType()))"#
+            ),
+            "{kt}"
+        );
+        let swift = generate(Lang::Swift, &p);
+        assert!(swift.contains(r#"filename=\"me.png\"\r\nContent-Type: image/png"#), "{swift}");
+        let dart = generate(Lang::Dart, &p);
+        assert!(dart.contains(r#"http.MultipartRequest("POST""#), "{dart}");
+        assert!(dart.contains("import 'package:http_parser/http_parser.dart';"));
+        assert!(dart.contains(r#"contentType: MediaType.parse("image/png")"#));
     }
 
     #[test]
