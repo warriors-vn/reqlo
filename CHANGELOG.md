@@ -8,6 +8,40 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 This changelog starts at v1.5.2. For earlier releases, see the git history.
 Releases before 2.0.0 are the TypeScript web app.
 
+## [2.1.0]
+
+Leaving Postman loses nothing: its scripts run as written, its whole data
+export imports in one go, and responses are checked against their schema.
+
+### Added
+
+- **Postman scripts run as written**: `pm.test`, `pm.expect` with the chai
+  chains, `pm.response`, `pm.request.headers`, every variable scope, and
+  the older `postman.*`, `tests[...]` and `responseBody`. Imported Postman
+  collections keep their scripts on; collection and folder scripts run
+  ahead of each request's own, and a script calling something Reqlo can't
+  run yet (`pm.sendRequest`, ...) comes in off, with the import naming it.
+- **Import a whole Postman data export**: the zip from *Export data*, or
+  the folder it unpacks to: every collection, environment and the globals,
+  with one summary.
+- **JSON Schema tests**: check the body, or the part at a path, against a
+  schema and see each field that's off. OpenAPI imports add one per
+  operation from its success response, and spec sync keeps it current.
+- Collections: find and replace (with undo), sync to a folder, sync with
+  an OpenAPI spec, import a Git folder export back, Bruno and Hoppscotch
+  import, Markdown docs and an HTML docs page.
+- Runs: data files (CSV or JSON), iterations, retries, a schedule, JSON,
+  JUnit and HTML reports, what newly fails since the last run, the last
+  20 runs kept, and `reqlo run` / `reqlo send` on the command line.
+- Requests: gRPC, Socket.IO, HTTP version per request, Digest, AWS SigV4,
+  JWT auth, client certificates, a proxy, a cookie jar, a load test,
+  timing details, a response trend chart, JSON filter and table views,
+  several example responses with mocks served on localhost.
+- Workspace: search everything, compare environments, `.env` and Postman
+  environment files, secrets encrypted with the key in the OS keyring,
+  password-protected export, more than one window, a new-version notice.
+- Languages: English and Vietnamese.
+
 ## [2.0.0]
 
 Reqlo is now a native desktop app written in Rust, on GPUI. It replaces the
