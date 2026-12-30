@@ -895,6 +895,10 @@ pub struct ApiRequest {
     /// Notes in Markdown.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub docs: String,
+    /// A request sent before this one on every send, such as a login whose
+    /// extract rules or script set the token this one uses.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub run_first: Option<String>,
     pub created_at: Millis,
     pub updated_at: Millis,
 }
@@ -931,6 +935,7 @@ impl Default for ApiRequest {
             http_version: HttpVersion::Auto,
             favorite: None,
             docs: String::new(),
+            run_first: None,
             created_at: now,
             updated_at: now,
         }

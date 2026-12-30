@@ -83,17 +83,22 @@ pub fn collection(
             ..f.clone()
         })
         .collect();
-    let new_requests = requests
-        .iter()
-        .filter(|r| r.collection_id.as_deref() == Some(id))
-        .map(|r| {
-            let mut c = fresh_request(r);
-            c.favorite = r.favorite;
-            c.collection_id = Some(copy.id.clone());
-            c.folder_id = r.folder_id.as_deref().and_then(|f| ids.get(f).cloned());
-            c
-        })
-        .collect();
+    let mut new_requests: Vec<ApiRequest> = Vec::new();
+    let mut request_ids: HashMap<&str, String> = HashMap::new();
+    for r in requests.iter().filter(|r| r.collection_id.as_deref() == Some(id)) {
+        let mut c = fresh_request(r);
+        c.favorite = r.favorite;
+        c.collection_id = Some(copy.id.clone());
+        c.folder_id = r.folder_id.as_deref().and_then(|f| ids.get(f).cloned());
+        request_ids.insert(r.id.as_str(), c.id.clone());
+        new_requests.push(c);
+    }
+    // A request sent first from the same collection is its copy's too.
+    for c in &mut new_requests {
+        if let Some(new) = c.run_first.as_deref().and_then(|f| request_ids.get(f)) {
+            c.run_first = Some(new.clone());
+        }
+    }
     Some((copy, new_folders, new_requests))
 }
 
@@ -137,14 +142,22 @@ mod tests {
         let sub = Folder { collection_id: c.id.clone(), parent_folder_id: Some(top.id.clone()), ..Default::default() };
         let r = ApiRequest { collection_id: Some(c.id.clone()), folder_id: Some(sub.id.clone()), ..Default::default() };
         let stray = ApiRequest::default();
+        let then =
+            ApiRequest { collection_id: Some(c.id.clone()), run_first: Some(r.id.clone()), ..Default::default() };
+        let outside =
+            ApiRequest { collection_id: Some(c.id.clone()), run_first: Some(stray.id.clone()), ..Default::default() };
+        let all = [r.clone(), stray.clone(), then, outside];
         let (copy, folders, requests) =
-            collection(std::slice::from_ref(&c), &[top.clone(), sub.clone()], &[r.clone(), stray], &c.id).unwrap();
+            collection(std::slice::from_ref(&c), &[top.clone(), sub.clone()], &all, &c.id).unwrap();
         assert_eq!((copy.name.as_str(), copy.position), ("API (copy)", 1.0));
         assert_eq!(folders.len(), 2);
         assert!(folders.iter().all(|f| f.collection_id == copy.id && f.id != top.id && f.id != sub.id));
         assert_eq!(folders[1].parent_folder_id.as_ref(), Some(&folders[0].id));
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), 3);
         assert_eq!(requests[0].folder_id.as_ref(), Some(&folders[1].id));
+        // Send-first follows the copy within it, and stays put outside it.
+        assert_eq!(requests[1].run_first.as_ref(), Some(&requests[0].id));
+        assert_eq!(requests[2].run_first.as_ref(), Some(&stray.id));
         assert_eq!(requests[0].collection_id.as_ref(), Some(&copy.id));
     }
 }

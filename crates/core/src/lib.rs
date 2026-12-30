@@ -7,6 +7,7 @@ pub mod check;
 pub mod compare;
 pub mod cookies;
 pub mod curl;
+pub mod depends;
 pub mod docs_html;
 pub mod dotenv;
 pub mod duplicate;

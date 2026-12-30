@@ -8,6 +8,7 @@ use gpui_kit::component::{
     checkbox::Checkbox,
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState},
+    menu::{DropdownMenu as _, PopupMenuItem},
     notification::Notification,
     popover::Popover,
     select::{SearchableVec, Select, SelectEvent, SelectState},
@@ -137,6 +138,8 @@ pub struct RequestEditor {
     timeout: Entity<InputState>,
     ws_drafts: Entity<KvEditor>,
     ws_status: WsStatus,
+    /// The requests this one may send first, as (id, label).
+    send_first: Vec<(String, String)>,
     grpc_message: Entity<EditorState>,
     grpc_method: Entity<Choice>,
     /// What the request's .proto files offer, or why they don't compile.
@@ -491,6 +494,7 @@ impl RequestEditor {
             timeout,
             ws_drafts,
             ws_status: WsStatus::Idle,
+            send_first: Vec::new(),
             grpc_message,
             grpc_method,
             grpc_methods: Ok(Vec::new()),
@@ -1025,6 +1029,62 @@ impl RequestEditor {
                 this.request.http_version = version.next();
                 this.changed(cx);
             }))
+            .into_any_element()
+    }
+
+    pub fn set_send_first_choices(&mut self, choices: Vec<(String, String)>) {
+        self.send_first = choices;
+    }
+
+    /// Send first: a request sent before this one on every send. Only a
+    /// chosen one is labelled.
+    fn render_send_first(&self, cx: &mut Context<Self>) -> AnyElement {
+        let current = self.request.run_first.clone();
+        let chosen = current.as_ref().and_then(|id| self.send_first.iter().find(|(c, _)| c == id));
+        let label = chosen.map(|(_, name)| {
+            let name = name.rsplit(" / ").next().unwrap_or(name);
+            if name.chars().count() > 24 {
+                format!("{}…", name.chars().take(23).collect::<String>())
+            } else {
+                name.to_owned()
+            }
+        });
+        let tooltip = match chosen {
+            Some((_, name)) => t!("request.send_first_on", name = name).into_owned(),
+            None => t!("request.send_first_hint").into_owned(),
+        };
+        let current = chosen.map(|(id, _)| id.clone());
+        let choices = self.send_first.clone();
+        let view = cx.entity().downgrade();
+        Button::new("send-first")
+            .small()
+            .icon(IconName::Network)
+            .map(|b| match label {
+                Some(label) => b.outline().label(label),
+                None => b.ghost(),
+            })
+            .tooltip(tooltip)
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let item = |label: String, id: Option<String>| {
+                    let view = view.clone();
+                    PopupMenuItem::new(label).checked(current == id).on_click(move |_, _, cx| {
+                        let id = id.clone();
+                        let _ = view.update(cx, |this, cx| {
+                            this.request.run_first = id;
+                            this.changed(cx);
+                        });
+                    })
+                };
+                let mut menu = menu
+                    .scrollable(true)
+                    .max_h(px(360.))
+                    .label(t!("request.send_first").into_owned())
+                    .item(item(t!("request.send_first_none").into_owned(), None));
+                for (id, name) in &choices {
+                    menu = menu.item(item(name.clone(), Some(id.clone())));
+                }
+                menu
+            })
             .into_any_element()
     }
 
@@ -1849,7 +1909,8 @@ impl Render for RequestEditor {
         let net_controls = if is_ws {
             None
         } else {
-            let redirects = (!is_grpc).then(|| [self.render_redirects(cx), self.render_version(cx)]);
+            let redirects =
+                (!is_grpc).then(|| [self.render_send_first(cx), self.render_redirects(cx), self.render_version(cx)]);
             Some((self.render_timeout(cx), redirects, self.render_tls(cx)))
         };
         let theme = cx.theme();

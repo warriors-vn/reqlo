@@ -634,6 +634,7 @@ impl Store {
             r.workspace_id = ws_id.clone();
             r.collection_id = r.collection_id.as_deref().map(&mut remap);
             r.folder_id = r.folder_id.as_deref().map(&mut remap);
+            r.run_first = r.run_first.as_deref().map(&mut remap);
             self.put(&r)?;
         }
         for mut env in environments {

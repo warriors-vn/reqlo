@@ -4,6 +4,7 @@
 pub(crate) mod certs;
 mod compare_example;
 pub(crate) mod cookies;
+mod depends;
 mod env_compare;
 mod env_files;
 pub mod keys;
@@ -112,6 +113,8 @@ pub struct Workbench {
     /// Collections and folders run on a timer while the app is open: every
     /// so many minutes, and when next.
     schedules: HashMap<String, (u32, std::time::Instant)>,
+    /// The request whose send-first requests just went, so it goes itself.
+    sent_first: Option<String>,
     /// The requests open as tabs, in order.
     tabs: Vec<String>,
     /// The tab strip's scroll position: opening a tab brings it into view.
@@ -263,6 +266,7 @@ impl Workbench {
             run_flight: None,
             last_run_target: None,
             schedules: HashMap::new(),
+            sent_first: None,
             tabs: Vec::new(),
             tab_scroll: ScrollHandle::new(),
             last_request: None,
@@ -448,7 +452,11 @@ impl Workbench {
                 self.last_request = Some(id.clone());
                 let ancestors = self.ancestors_of(&request);
                 let auth_from = inherit::resolve_auth(&request.auth, &ancestors).1;
-                self.editor.update(cx, |e, cx| e.load(&request, ancestors.contributions(), auth_from, window, cx));
+                let choices = self.send_first_choices(id);
+                self.editor.update(cx, |e, cx| {
+                    e.set_send_first_choices(choices);
+                    e.load(&request, ancestors.contributions(), auth_from, window, cx)
+                });
                 let response = self.responses.get(id).cloned();
                 let sending = self.in_flight.as_ref().is_some_and(|(rid, _)| rid == id);
                 self.editor.update(cx, |e, cx| e.set_last_response(response.as_ref(), cx));
@@ -625,6 +633,9 @@ impl Workbench {
         let vars = resolve::variables(Some(&self.data.workspace), &ancestors, self.active_environment());
         // A mock answers without the network, so it needs no token.
         if !request.mock.enabled && self.renew_token_then(&request, &ancestors, &vars, Self::send, window, cx) {
+            return;
+        }
+        if self.send_first_then(&request, window, cx) {
             return;
         }
         let pre = &request.pre_request_script;
