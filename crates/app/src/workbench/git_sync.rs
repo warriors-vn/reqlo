@@ -68,7 +68,10 @@ impl Workbench {
                 continue;
             }
             match reqlo_core::git_sync::apply(std::path::Path::new(&dir), &id, &files) {
-                Ok(_) => {
+                Ok(changes) => {
+                    if (changes.written > 0 || changes.removed > 0) && self.main == Main::Collection(id.clone()) {
+                        self.git_panel.update(cx, |g, cx| g.refresh(cx));
+                    }
                     self.git_synced.insert(id, (hash, None));
                 }
                 Err(e) => {
@@ -120,6 +123,9 @@ impl Workbench {
         window.push_notification(Notification::success(message), cx);
         if dir.is_some() {
             self.git_sync_due(window, cx);
+        }
+        if self.main == Main::Collection(id.to_owned()) {
+            self.git_panel.update(cx, |g, cx| g.set_dir(dir, cx));
         }
         cx.notify();
     }

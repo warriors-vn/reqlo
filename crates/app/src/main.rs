@@ -9,6 +9,7 @@ mod curl_import;
 mod docs_view;
 mod files;
 mod form_editor;
+mod git_panel;
 mod gql_complete;
 mod history_view;
 mod i18n;

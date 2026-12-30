@@ -178,6 +178,7 @@ pub struct Workbench {
     default_auth: Entity<AuthEditor>,
     /// A collection's or folder's notes.
     docs: Entity<DocsView>,
+    git_panel: Entity<crate::git_panel::GitPanel>,
     loading_settings: bool,
     sidebar_hidden: bool,
     request_collapsed: bool,
@@ -225,6 +226,7 @@ impl Workbench {
             cx.new(|cx| KvEditor::new("default-headers", &[], &t!("words.header"), &t!("words.value"), window, cx));
         let default_auth = cx.new(|cx| AuthEditor::new(false, window, cx));
         let docs = cx.new(|cx| DocsView::new(window, cx));
+        let git_panel = cx.new(|cx| crate::git_panel::GitPanel::new(window, cx));
 
         let subs = vec![
             cx.subscribe_in(&editor, window, Self::on_request_event),
@@ -263,6 +265,9 @@ impl Workbench {
             }),
             cx.subscribe_in(&default_auth, window, Self::on_auth_event),
             cx.subscribe_in(&docs, window, |this, _, _: &DocsEvent, window, cx| this.save_settings(window, cx)),
+            cx.subscribe_in(&git_panel, window, |this, _, crate::git_panel::Pulled(dir), window, cx| {
+                this.import_dir(dir, window, cx)
+            }),
         ];
 
         let mut this = Self {
@@ -313,6 +318,7 @@ impl Workbench {
             default_headers,
             default_auth,
             docs,
+            git_panel,
             loading_settings: false,
             sidebar_hidden: false,
             request_collapsed: false,
@@ -497,6 +503,8 @@ impl Workbench {
             Main::Collection(id) => {
                 if let Some(c) = self.data.collections.iter().find(|c| &c.id == id).cloned() {
                     self.load_settings(&c.name, &c.defaults.variables, Some((&c.defaults, &c.docs)), window, cx);
+                    let dir = c.git_sync.as_ref().map(std::path::PathBuf::from);
+                    self.git_panel.update(cx, |g, cx| g.set_dir(dir, cx));
                 }
             }
             Main::Folder(id) => {
@@ -2834,6 +2842,7 @@ impl Workbench {
         };
         let target = self.main.clone();
         let deletable = matches!(target, Main::Collection(_) | Main::Folder(_) | Main::Environment(_));
+        let git = matches!(target, Main::Collection(_)) && self.git_panel.read(cx).dir().is_some();
         v_flex()
             .id("settings")
             .size_full()
@@ -2963,6 +2972,7 @@ impl Workbench {
                     }),
             )
             .child(div().pt_1().text_sm().text_color(muted).child(hint))
+            .when(git, |el| el.child(section(t!("git.section"))).child(self.git_panel.clone()))
             .child(section(t!("page.variables")))
             .child(self.variables.clone())
             .when(container, |el| {
