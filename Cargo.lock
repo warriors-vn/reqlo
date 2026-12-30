@@ -6812,7 +6812,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "reqlo"
-version = "2.2.0"
+version = "2.1.0"
 dependencies = [
  "anyhow",
  "bytes",
@@ -6834,7 +6834,7 @@ dependencies = [
 
 [[package]]
 name = "reqlo-core"
-version = "2.2.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "form_urlencoded",
@@ -6860,7 +6860,7 @@ dependencies = [
 
 [[package]]
 name = "reqlo-http"
-version = "2.2.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "bytes",
@@ -6886,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "reqlo-store"
-version = "2.2.0"
+version = "2.1.0"
 dependencies = [
  "base64 0.23.1",
  "chacha20poly1305",

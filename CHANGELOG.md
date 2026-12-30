@@ -8,28 +8,6 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 This changelog starts at v1.5.2. For earlier releases, see the git history.
 Releases before 2.0.0 are the TypeScript web app.
 
-## [2.2.0]
-
-Git is home: a collection synced to a folder in a repository is committed,
-pulled and pushed from Reqlo, with each request's changes and past in view.
-
-### Added
-
-- **Git section on a synced collection's page**: the folder's branch, how
-  far it is from its remote and the files changed since the last commit.
-  Commit just that folder with a message, push (the first push sets its
-  upstream), and pull, fast-forward only, after which the collection
-  takes what was pulled. Git runs without a terminal prompt, and its own
-  errors are shown as it says them.
-- **See a request's changes before committing**: click a changed file
-  for its changes field by field (`url`, `headers[0].value`, the body by
-  line) instead of raw JSON lines; a request renamed since is matched to
-  its old file.
-- **A request's Git history**: right-click a request for the commits that
-  changed it, followed through renames, what bringing each back would
-  change, and a button that does it, keeping the request's place and the
-  secrets the files leave out.
-
 ## [2.1.0]
 
 Leaving Postman loses nothing: its scripts run as written, its whole data
