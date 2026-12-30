@@ -42,6 +42,9 @@ impl Redactor {
             self.blank(&mut aws.secret_key);
             self.blank_opt(&mut aws.session_token);
         }
+        if let Some(jwt) = &mut auth.jwt {
+            self.blank(&mut jwt.secret);
+        }
         if let Some(o) = &mut auth.oauth2 {
             self.blank_opt(&mut o.client_secret);
             if o.cached_token.take().is_some() {
@@ -144,6 +147,9 @@ pub mod restore {
             fill(&mut a.secret_key, &b.secret_key);
             fill_opt(&mut a.session_token, &b.session_token);
         }
+        if let (Some(a), Some(b)) = (&mut incoming.jwt, &existing.jwt) {
+            fill(&mut a.secret, &b.secret);
+        }
         if let (Some(a), Some(b)) = (&mut incoming.oauth2, &existing.oauth2) {
             fill_opt(&mut a.client_secret, &b.client_secret);
             if a.cached_token.is_none() {
@@ -189,6 +195,23 @@ pub mod restore {
 mod tests {
     use super::*;
     use crate::model::{AuthType, Environment, OAuth2CachedToken, OAuth2Config, Workspace};
+
+    #[test]
+    fn blanks_a_jwt_secret_and_puts_it_back() {
+        let jwt = |secret: &str| Auth {
+            jwt: Some(crate::model::JwtAuth { secret: secret.into(), payload: "{}".into(), ..Default::default() }),
+            ..Auth::of(AuthType::Jwt)
+        };
+        let mut auth = jwt("-----BEGIN PRIVATE KEY-----");
+        let mut r = Redactor::default();
+        r.auth(&mut auth);
+        assert_eq!((auth.jwt.as_ref().unwrap().secret.as_str(), r.left_out), ("", 1));
+        restore::auth(&mut auth, &jwt("kept"));
+        assert_eq!(auth.jwt.unwrap().secret, "kept");
+        let mut pointer = jwt("{{jwtKey}}");
+        Redactor::default().auth(&mut pointer);
+        assert_eq!(pointer.jwt.unwrap().secret, "{{jwtKey}}");
+    }
 
     #[test]
     fn blanks_literal_secrets_and_keeps_pointers() {

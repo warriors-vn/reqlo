@@ -294,6 +294,8 @@ export:
   git: Git folder
   git_hint: A folder with one JSON file per request, to commit and review as diffs. Import the folder to bring edits back.
   secrets_left_out: "Passwords, tokens and secret variables are left out; {{variables}} stay."
+  html: Docs page (HTML)
+  html_hint: One page to read or share, with every request, example responses and a search box. Works offline.
   done: Exported to %{path}.
   files_done: Exported %{n} files to %{path}.
 history:

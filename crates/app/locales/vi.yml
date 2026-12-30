@@ -293,6 +293,8 @@ export:
   git: Thư mục Git
   git_hint: Một thư mục, mỗi request một file JSON, để commit và review dạng diff. Import lại thư mục để nạp các chỗ đã sửa.
   secrets_left_out: "Mật khẩu, token và biến bí mật được bỏ ra; {{variables}} vẫn giữ."
+  html: Trang tài liệu (HTML)
+  html_hint: Một trang để đọc hoặc chia sẻ, có mọi request, response ví dụ và ô tìm kiếm. Không cần mạng.
   done: Đã xuất ra %{path}.
   files_done: Đã xuất %{n} file ra %{path}.
 history:

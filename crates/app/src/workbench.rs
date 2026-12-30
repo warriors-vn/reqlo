@@ -1975,6 +1975,11 @@ impl Workbench {
                     ))
                     .child(option(ExportFormat::OpenApi, "OpenAPI 3.1".into(), t!("export.openapi").into_owned()))
                     .child(option(ExportFormat::Git, t!("export.git").into_owned(), t!("export.git_hint").into_owned()))
+                    .child(option(
+                        ExportFormat::Html,
+                        t!("export.html").into_owned(),
+                        t!("export.html_hint").into_owned(),
+                    ))
                     .child(div().text_xs().text_color(muted).child(t!("export.secrets_left_out").into_owned())),
             )
         });
@@ -1989,6 +1994,10 @@ impl Workbench {
             let files = reqlo_core::git_export::files(&export);
             return self.save_folder(base, files, redact::summary(redactor.left_out), window, cx);
         }
+        if let ExportFormat::Html = format {
+            let html = reqlo_core::docs_html::build(&export);
+            return self.save_export(format!("{base}.html"), Ok(html), redact::summary(redactor.left_out), window, cx);
+        }
         let (name, json, warnings) = match format {
             ExportFormat::Reqlo => (format!("{base}.reqlo.json"), serde_json::to_string_pretty(&export), Vec::new()),
             ExportFormat::Postman => {
@@ -1999,7 +2008,7 @@ impl Workbench {
                 let (doc, warnings) = reqlo_core::openapi_export::build(&export);
                 (format!("{base}.openapi.json"), serde_json::to_string_pretty(&doc), warnings)
             }
-            ExportFormat::Git => unreachable!("written as a folder above"),
+            ExportFormat::Git | ExportFormat::Html => unreachable!("written above"),
         };
         if !warnings.is_empty() {
             notify_warnings(&warnings, window, cx);
@@ -2994,6 +3003,7 @@ enum ExportFormat {
     Postman,
     OpenApi,
     Git,
+    Html,
 }
 
 impl ExportFormat {
@@ -3003,6 +3013,7 @@ impl ExportFormat {
             Self::Postman => "export-postman",
             Self::OpenApi => "export-openapi",
             Self::Git => "export-git",
+            Self::Html => "export-html",
         }
     }
 }

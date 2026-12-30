@@ -6818,6 +6818,7 @@ dependencies = [
  "base64 0.23.1",
  "form_urlencoded",
  "hmac 0.13.0",
+ "markdown",
  "md-5",
  "percent-encoding",
  "prost",
