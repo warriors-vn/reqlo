@@ -744,3 +744,11 @@ sealed:
   mismatch: "Hai mật khẩu không khớp"
   wrong: "Sai mật khẩu"
   kept: "Có mật khẩu: đã giữ lại các bí mật."
+git_sync:
+  button: "Đồng bộ ra thư mục"
+  hint: "Giữ collection này trong một thư mục (ví dụ trong repo Git), mỗi request một file JSON, ghi lại sau mỗi lần sửa. Không ghi secret."
+  stop: "Ngừng đồng bộ thư mục"
+  syncing: "Đang đồng bộ với %{path}. Bấm để ngừng."
+  on: "“%{name}” giờ được giữ trong %{path}."
+  off: "“%{name}” không còn đồng bộ ra thư mục."
+  failed: "Không đồng bộ được “%{name}” ra thư mục: %{error}"

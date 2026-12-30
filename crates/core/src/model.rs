@@ -807,6 +807,9 @@ pub struct Collection {
     /// The OpenAPI file it was made from, read again to sync with it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub spec_source: Option<String>,
+    /// A folder on this machine kept in step with it, as Git-friendly files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_sync: Option<String>,
     pub created_at: Millis,
 }
 
@@ -820,6 +823,7 @@ impl Default for Collection {
             defaults: RequestDefaults::default(),
             docs: String::new(),
             spec_source: None,
+            git_sync: None,
             created_at: now_ms(),
         }
     }

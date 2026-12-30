@@ -472,6 +472,9 @@ impl Store {
         if c.spec_source.is_none() {
             c.spec_source.clone_from(&existing.spec_source);
         }
+        if c.git_sync.is_none() {
+            c.git_sync.clone_from(&existing.git_sync);
+        }
         if *c != *existing {
             self.put(c)?;
         }

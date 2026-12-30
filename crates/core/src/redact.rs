@@ -94,6 +94,7 @@ impl Redactor {
     pub fn collection_export(&mut self, e: &mut CollectionExport) {
         // A path on this machine, of no use elsewhere.
         e.collection.spec_source = None;
+        e.collection.git_sync = None;
         self.defaults(&mut e.collection.defaults);
         e.folders.iter_mut().for_each(|f| self.defaults(&mut f.defaults));
         e.requests.iter_mut().for_each(|r| self.request(r));
@@ -103,6 +104,7 @@ impl Redactor {
         self.variables(&mut e.workspace.globals);
         e.collections.iter_mut().for_each(|c| {
             c.spec_source = None;
+            c.git_sync = None;
             self.defaults(&mut c.defaults)
         });
         e.folders.iter_mut().for_each(|f| self.defaults(&mut f.defaults));

@@ -745,3 +745,11 @@ sealed:
   mismatch: "The passwords don't match"
   wrong: "Wrong password"
   kept: "Protected with a password: secrets were kept."
+git_sync:
+  button: "Sync to a folder"
+  hint: "Keep this collection in a folder, such as one in a Git repo, as one JSON file per request, written again on each change. Secrets are left out."
+  stop: "Stop folder sync"
+  syncing: "Kept in step with %{path}. Click to stop."
+  on: "“%{name}” is now kept in %{path}."
+  off: "“%{name}” is no longer synced to a folder."
+  failed: "Couldn't sync “%{name}” to its folder: %{error}"

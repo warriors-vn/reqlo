@@ -7,6 +7,7 @@ pub(crate) mod cookies;
 mod depends;
 mod env_compare;
 mod env_files;
+mod git_sync;
 pub mod keys;
 mod load;
 mod menu;
@@ -116,6 +117,9 @@ pub struct Workbench {
     /// Collections and folders run on a timer while the app is open: every
     /// so many minutes, and when next.
     schedules: HashMap<String, (u32, std::time::Instant)>,
+    /// Per synced collection: a hash of what was last written, and the error
+    /// if that write failed.
+    git_synced: HashMap<String, (u64, Option<String>)>,
     /// The request whose send-first requests just went, so it goes itself.
     sent_first: Option<String>,
     /// The requests open as tabs, in order.
@@ -269,6 +273,7 @@ impl Workbench {
             run_flight: None,
             last_run_target: None,
             schedules: HashMap::new(),
+            git_synced: HashMap::new(),
             sent_first: None,
             tabs: Vec::new(),
             tab_scroll: ScrollHandle::new(),
@@ -314,6 +319,7 @@ impl Workbench {
         this._subscriptions.push(cx.observe_window_appearance(window, Self::on_system_appearance));
         this.refresh_env_select(window, cx);
         this.restore_runner_options(window, cx);
+        this.start_git_sync(window, cx);
         this.restore_tabs();
         this.prune_tabs();
         this.focus.focus(window, cx);
@@ -2810,6 +2816,26 @@ impl Workbench {
                                     cx.listener(move |this, _, window, cx| this.start_run(target.clone(), window, cx)),
                                 ),
                         )
+                    })
+                    .when_some(self.git_sync_of(&target), |el, (id, dir)| {
+                        el.child(match dir {
+                            None => Button::new("settings-git-sync")
+                                .small()
+                                .icon(IconName::Folder)
+                                .label(t!("git_sync.button").into_owned())
+                                .tooltip(t!("git_sync.hint").into_owned())
+                                .on_click(
+                                    cx.listener(move |this, _, window, cx| this.choose_git_sync(&id, window, cx)),
+                                ),
+                            Some(dir) => Button::new("settings-git-sync")
+                                .small()
+                                .icon(IconName::Folder)
+                                .label(t!("git_sync.stop").into_owned())
+                                .tooltip(t!("git_sync.syncing", path = dir).into_owned())
+                                .on_click(
+                                    cx.listener(move |this, _, window, cx| this.set_git_sync(&id, None, window, cx)),
+                                ),
+                        })
                     })
                     .when_some(self.spec_of(&target), |el, (id, path)| {
                         el.child(
