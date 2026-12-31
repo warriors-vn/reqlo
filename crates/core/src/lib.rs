@@ -66,6 +66,7 @@ pub mod update_check;
 pub mod url_query;
 pub mod visual;
 pub mod ws;
+pub mod wsdl;
 pub mod xml_path;
 
 pub use inherit::Ancestors;

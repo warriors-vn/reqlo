@@ -1993,6 +1993,7 @@ impl Workbench {
             (Export::Collection(c), Source::Hoppscotch) => {
                 (t!("import.hoppscotch", name = c.collection.name).into_owned(), false)
             }
+            (Export::Collection(c), Source::Wsdl) => (t!("import.wsdl", name = c.collection.name).into_owned(), false),
         };
         let count = match &imported.export {
             Export::Collection(c) => format!(" ({})", plural("sidebar.found", c.requests.len())),

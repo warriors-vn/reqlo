@@ -311,6 +311,7 @@ import:
   api: API “%{name}”
   bruno: collection Bruno “%{name}”
   hoppscotch: collection Hoppscotch “%{name}”
+  wsdl: service SOAP “%{name}”
   with_envs: " cùng %{envs}"
   not_bruno: "%{path} không có file .bru hay _collection.json, nên không phải collection Bruno hay thư mục Git của Reqlo."
   git_new: "Đã import collection “%{name}” từ thư mục Git (%{count})."

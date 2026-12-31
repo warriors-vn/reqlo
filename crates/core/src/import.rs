@@ -1,12 +1,12 @@
 //! Reading a file someone wants to bring in: a Reqlo export, a Postman,
-//! Insomnia, Bruno or Hoppscotch collection, a HAR file or an OpenAPI 3
-//! spec, told apart by their contents.
+//! Insomnia, Bruno or Hoppscotch collection, a HAR file, an OpenAPI 3
+//! spec or a WSDL, told apart by their contents.
 
 use serde_json::Value;
 
 use crate::export::{self, CollectionExport, Export, SCHEMA_VERSION};
 use crate::model::{ApiRequest, Collection, Environment, Folder, Kv, now_ms};
-use crate::{bruno, har, hoppscotch, insomnia, openapi, postman};
+use crate::{bruno, har, hoppscotch, insomnia, openapi, postman, wsdl};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -17,6 +17,7 @@ pub enum Source {
     OpenApi,
     Bruno,
     Hoppscotch,
+    Wsdl,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -37,6 +38,10 @@ impl Imported {
 
 /// Recognizes and converts the file. The error is a sentence for the user.
 pub fn parse(text: &str) -> Result<Imported, String> {
+    if wsdl::looks_like(text) {
+        let (export, warnings) = wsdl::parse(text)?;
+        return Ok(Imported::new(Source::Wsdl, export, warnings));
+    }
     let value = match serde_json::from_str::<Value>(text) {
         Ok(v) => v,
         // Specs are often YAML; nothing else this reads is.
@@ -83,7 +88,7 @@ pub fn parse(text: &str) -> Result<Imported, String> {
                     Editor's Edit → Convert to OpenAPI 3, or the swagger2openapi tool), then import the result."
             .into());
     }
-    Err("This file isn't a Reqlo export, a Postman collection (v2.1), an Insomnia, Bruno or Hoppscotch export, a HAR file or an OpenAPI 3 spec.".into())
+    Err("This file isn't a Reqlo export, a Postman collection (v2.1), an Insomnia, Bruno or Hoppscotch export, a HAR file, an OpenAPI 3 spec or a WSDL.".into())
 }
 
 /// The parts every converter builds, packed as a collection export; the

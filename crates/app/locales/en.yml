@@ -312,6 +312,7 @@ import:
   api: API “%{name}”
   bruno: Bruno collection “%{name}”
   hoppscotch: Hoppscotch collection “%{name}”
+  wsdl: SOAP service “%{name}”
   with_envs: " and %{envs}"
   not_bruno: "%{path} has no .bru files and no _collection.json, so it isn't a Bruno collection or a Reqlo Git folder."
   git_new: "Imported the collection “%{name}” from its Git folder (%{count})."
