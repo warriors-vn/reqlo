@@ -8,6 +8,56 @@ and this project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.ht
 This changelog starts at v1.5.2. For earlier releases, see the git history.
 Releases before 2.0.0 are the TypeScript web app.
 
+## [2.1.0]
+
+Leaving Postman loses nothing, and Reqlo goes past it: Postman scripts run
+as written, collections live in Git, and gRPC, MQTT, Socket.IO and SOAP
+sit beside HTTP.
+
+### Added
+
+- **Postman scripts run as written**: `pm.test`, `pm.expect` with the chai
+  chains, `pm.response`, `pm.request.headers`, every variable scope, and
+  the older `postman.*`, `tests[...]` and `responseBody`. Imported Postman
+  collections keep their scripts on; collection and folder scripts run
+  ahead of each request's own.
+- **Import a whole Postman data export**, the zip or its folder, plus
+  Bruno, Hoppscotch and WSDL (one SOAP request per operation with a sample
+  envelope). Files and folders can be dropped on the window.
+- **Git**: keep a collection synced to a folder, then commit, pull and push
+  it from the collection page, see a request's changes field by field, and
+  bring back an old version from its history.
+- **Protocols**: gRPC from `.proto` files, Socket.IO, MQTT 3.1.1 (subscribe
+  with QoS, publish, retain), GraphQL subscriptions over WebSocket, and the
+  HTTP version per request.
+- **Auth and network**: Digest, AWS Signature V4 and JWT auth, client
+  certificates, a proxy (WebSockets included), turning the certificate
+  check off per request, a cookie jar you can edit, and simulated Fast 3G,
+  Slow 3G or offline.
+- **Secrets**: encrypted with the key in the OS keyring, or read from
+  1Password, Bitwarden or Vault.
+- **Tests**: JSON Schema and OpenAPI response checks, comparing a response
+  with a saved example, crypto helpers and Faker-style dynamic variables
+  in scripts, and Visualize to draw a response as a table or chart.
+- **Runs**: data files (CSV or JSON), iterations, retries, a schedule, a
+  simple load test, JSON, JUnit and HTML reports, what newly fails since
+  the last run, and the last 20 runs kept.
+- **Command line**: `reqlo run` and `reqlo send`, which take a folder or
+  file from a repository, with a Docker image and a GitHub Action.
+- **Mocks**: several example responses per request, served on localhost,
+  recorded from the real API or from calls through a local proxy.
+- **Responses**: a 100 MB body opens whole and stays smooth, JSON filter
+  and table views, XML indenting with XPath, timing details and a trend
+  chart.
+- **Collections**: find and replace with undo, sync with an OpenAPI spec,
+  Markdown docs and an HTML docs page.
+- **Workspace**: search everything, compare environments, `.env` and
+  Postman environment files, password-protected export, a daily backup
+  (7 kept), more than one window, picking several requests at once.
+- **App**: English and Vietnamese, larger or smaller text, an accent
+  colour, keyboard navigation in the sidebar and history, and a check for
+  new versions that can download and install them.
+
 ## [2.0.0]
 
 Reqlo is now a native desktop app written in Rust, on GPUI. It replaces the
