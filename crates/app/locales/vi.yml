@@ -17,6 +17,8 @@ common:
 settings:
   title: Cài đặt
   appearance: Giao diện
+  text_size: Cỡ chữ
+  text_size_default: Mặc định
   light: Sáng
   dark: Tối
   system: Theo hệ thống
@@ -498,6 +500,9 @@ keys:
   new_environment: "Environment mới"
   open_settings: "Cài đặt"
   toggle_theme: "Đổi sáng và tối"
+  zoom_in: "Phóng to chữ"
+  zoom_out: "Thu nhỏ chữ"
+  zoom_reset: "Cỡ chữ mặc định"
   import_curl: "Import một lệnh cURL"
   import_file: "Import một file"
   import_folder: "Import thư mục (Bruno, hoặc Reqlo cho Git)…"

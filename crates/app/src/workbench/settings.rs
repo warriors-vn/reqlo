@@ -11,7 +11,9 @@ use gpui_kit::component::button::{Button, ButtonGroup, ButtonVariant, ButtonVari
 use gpui_kit::component::notification::Notification;
 use gpui_kit::component::switch::Switch;
 use gpui_kit::component::theme::{Theme, ThemeMode};
-use gpui_kit::component::{ActiveTheme as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit::component::{
+    ActiveTheme as _, Disableable as _, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 use gpui_kit::{prelude::*, *};
 use reqlo_core::export::{self, Export};
 use reqlo_core::model::Workspace;
@@ -20,6 +22,10 @@ use reqlo_store::{SecretStorage, Store};
 use super::Workbench;
 
 const THEME_SETTING: &str = "theme";
+const FONT_SETTING: &str = "fontSize";
+/// The text sizes zooming steps through; the theme's own is 16.
+const FONT_SIZES: [f32; 10] = [12., 13., 14., 15., 16., 17., 18., 20., 22., 24.];
+pub(super) const DEFAULT_FONT_SIZE: f32 = 16.;
 /// "<kept copy id>><restored id>" after a restore, until it is undone or
 /// another restore replaces it.
 const UNDO_RESTORE: &str = "restoreUndo";
@@ -72,11 +78,55 @@ impl Appearance {
     }
 }
 
+/// The stored text size; the default when there is none.
+pub(super) fn load_font_size(store: &Store) -> f32 {
+    store
+        .setting(FONT_SETTING)
+        .ok()
+        .flatten()
+        .and_then(|s| s.parse::<f32>().ok())
+        .filter(|s| FONT_SIZES.contains(s))
+        .unwrap_or(DEFAULT_FONT_SIZE)
+}
+
+/// Sizes the whole interface's text, and the spacing measured in it.
+fn apply_font_size(size: f32, window: &mut Window, cx: &mut App) {
+    Theme::update(cx, |theme| {
+        theme.font_size = px(size);
+        theme.mono_font_size = px((size * 13. / 16.).round());
+    });
+    window.refresh();
+}
+
 impl Workbench {
+    /// Light or dark, and the text size, as chosen.
+    pub(super) fn apply_look(&self, window: &mut Window, cx: &mut App) {
+        self.appearance.apply(window, cx);
+        apply_font_size(self.font_size, window, cx);
+    }
+
+    /// Steps the text size up (`1`) or down (`-1`), or back to the
+    /// default (`0`).
+    pub(super) fn zoom(&mut self, step: i32, window: &mut Window, cx: &mut Context<Self>) {
+        let at = FONT_SIZES.iter().position(|s| *s == self.font_size).unwrap_or(4) as i32;
+        let size = match step {
+            0 => DEFAULT_FONT_SIZE,
+            _ => FONT_SIZES[(at + step).clamp(0, FONT_SIZES.len() as i32 - 1) as usize],
+        };
+        if size == self.font_size {
+            return;
+        }
+        self.font_size = size;
+        let stored = (size != DEFAULT_FONT_SIZE).then(|| size.to_string());
+        let _ = self.store.set_setting(FONT_SETTING, stored.as_deref());
+        apply_font_size(size, window, cx);
+        cx.notify();
+    }
+
     pub(super) fn set_appearance(&mut self, appearance: Appearance, window: &mut Window, cx: &mut Context<Self>) {
         self.appearance = appearance;
         let _ = self.store.set_setting(THEME_SETTING, Some(appearance.as_str()));
-        appearance.apply(window, cx);
+        self.apply_look(window, cx);
         cx.notify();
     }
 
@@ -89,7 +139,7 @@ impl Workbench {
     /// Follows the system's light or dark when the choice is System.
     pub(super) fn on_system_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.appearance == Appearance::System {
-            Appearance::System.apply(window, cx);
+            self.apply_look(window, cx);
         }
     }
 
@@ -217,8 +267,10 @@ impl Workbench {
     }
 
     fn reset_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let fresh =
-            self.store.reset(&[THEME_SETTING, crate::i18n::SETTING]).and_then(|_| self.store.ensure_workspace());
+        let fresh = self
+            .store
+            .reset(&[THEME_SETTING, FONT_SETTING, crate::i18n::SETTING])
+            .and_then(|_| self.store.ensure_workspace());
         match fresh {
             Ok(ws) => {
                 self.onboarding = super::onboarding::Onboarding::load(&self.store, &ws.id);
@@ -245,6 +297,7 @@ impl Workbench {
             let net_speed = wb.read(cx).net_speed();
             let auto_backup = wb.read(cx).auto_backup_on();
             let backups = wb.read(cx).backups_dir().map(|d| super::backup::list(&d)).unwrap_or_default();
+            let font_size = wb.read(cx).font_size;
             let (appearance, can_undo, name, collections, requests, environments, proxy, certs) = {
                 let wb = wb.read(cx);
                 (
@@ -335,10 +388,35 @@ impl Workbench {
                     }
                 });
 
+            let zoom = |id: &'static str, label: SharedString, step: i32, disabled: bool| {
+                let wb = wb.downgrade();
+                Button::new(id).outline().xsmall().label(label).disabled(disabled).on_click(move |_, window, cx| {
+                    let _ = wb.update(cx, |wb, cx| wb.zoom(step, window, cx));
+                })
+            };
+            let text_size = h_flex()
+                .justify_between()
+                .gap_4()
+                .text_sm()
+                .child(div().text_color(muted).child(t!("settings.text_size").into_owned()))
+                .child(
+                    h_flex()
+                        .gap_1()
+                        .child(zoom("text-smaller", "A−".into(), -1, font_size <= FONT_SIZES[0]))
+                        .child(div().w(px(36.)).text_center().child(format!("{}", font_size as u32)))
+                        .child(zoom("text-larger", "A+".into(), 1, font_size >= FONT_SIZES[FONT_SIZES.len() - 1]))
+                        .child(zoom(
+                            "text-default",
+                            t!("settings.text_size_default").into_owned().into(),
+                            0,
+                            font_size == DEFAULT_FONT_SIZE,
+                        )),
+                );
+
             dialog.title(t!("settings.title").into_owned()).w(px(480.)).child(
                 v_flex()
                     .gap_5()
-                    .child(section(t!("settings.appearance")).child(picker.w_full()))
+                    .child(section(t!("settings.appearance")).child(picker.w_full()).child(text_size))
                     .child(
                         section(t!("settings.language"))
                             .child(languages.w_full())

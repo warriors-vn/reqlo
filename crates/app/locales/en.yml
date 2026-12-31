@@ -18,6 +18,8 @@ common:
 settings:
   title: Settings
   appearance: Appearance
+  text_size: Text size
+  text_size_default: Default
   light: Light
   dark: Dark
   system: System
@@ -499,6 +501,9 @@ keys:
   new_environment: "New environment"
   open_settings: "Settings"
   toggle_theme: "Switch light and dark"
+  zoom_in: "Larger text"
+  zoom_out: "Smaller text"
+  zoom_reset: "Default text size"
   import_curl: "Import a cURL command"
   import_file: "Import a file"
   import_folder: "Import a folder (Bruno, or Reqlo for Git)…"

@@ -145,6 +145,8 @@ pub struct Workbench {
     /// workbench.
     focus: FocusHandle,
     appearance: settings::Appearance,
+    /// The interface's text size, which zooming changes.
+    font_size: f32,
     onboarding: onboarding::Onboarding,
     /// The request being sent; no handle yet while its pre-request script runs.
     in_flight: Option<(String, Option<InFlight>)>,
@@ -303,6 +305,7 @@ impl Workbench {
             last_request: None,
             focus: cx.focus_handle(),
             appearance: settings::Appearance::System,
+            font_size: settings::DEFAULT_FONT_SIZE,
             onboarding: onboarding::Onboarding::default(),
             in_flight: None,
             token_job: None,
@@ -340,7 +343,8 @@ impl Workbench {
         this._subscriptions.push(cx.subscribe_in(&request_auth, window, Self::on_auth_event));
         this.appearance = settings::Appearance::load(&this.store);
         this.onboarding = onboarding::Onboarding::load(&this.store, &this.data.workspace.id);
-        this.appearance.apply(window, cx);
+        this.font_size = settings::load_font_size(&this.store);
+        this.apply_look(window, cx);
         this._subscriptions.push(cx.observe_window_appearance(window, Self::on_system_appearance));
         this.refresh_env_select(window, cx);
         this.restore_runner_options(window, cx);

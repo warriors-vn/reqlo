@@ -54,6 +54,9 @@ actions!(
         SwitchEnvironment,
         SearchWorkspace,
         NewWindow,
+        ZoomIn,
+        ZoomOut,
+        ZoomReset,
     ]
 );
 
@@ -95,6 +98,9 @@ const GROUPS: &[(&str, &[Entry])] = &[
             (&OpenSettings, "keys.open_settings"),
             (&ToggleTheme, "keys.toggle_theme"),
             (&NewWindow, "keys.new_window"),
+            (&ZoomIn, "keys.zoom_in"),
+            (&ZoomOut, "keys.zoom_out"),
+            (&ZoomReset, "keys.zoom_reset"),
         ],
     ),
     (
@@ -179,6 +185,10 @@ pub fn init(cx: &mut App) {
         bind!("secondary-shift-e", SwitchEnvironment),
         bind!("secondary-alt-f", SearchWorkspace),
         bind!("secondary-alt-n", NewWindow),
+        bind!("secondary-+", ZoomIn),
+        bind!("secondary-=", ZoomIn),
+        bind!("secondary--", ZoomOut),
+        bind!("secondary-0", ZoomReset),
     ];
     cx.bind_keys(bindings);
     let tree = KeyBindingContextPredicate::parse(TREE_CONTEXT).ok().map(std::rc::Rc::new);
@@ -223,6 +233,9 @@ impl Workbench {
             .on_action(cx.listener(|this, _: &OpenHistory, window, cx| this.open(Main::History, window, cx)))
             .on_action(cx.listener(|this, _: &SearchWorkspace, window, cx| this.show_search(window, cx)))
             .on_action(cx.listener(|this, _: &NewWindow, window, cx| this.new_window(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom(1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom(-1, window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, window, cx| this.zoom(0, window, cx)))
             .on_action(cx.listener(|this, _: &NewEnvironment, window, cx| this.add_environment(window, cx)))
             .on_action(cx.listener(|this, _: &ImportCurl, window, cx| this.open_curl_import(window, cx)))
             .on_action(cx.listener(|this, _: &ImportFile, window, cx| this.import(window, cx)))
