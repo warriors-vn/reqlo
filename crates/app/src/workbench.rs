@@ -1805,6 +1805,18 @@ impl Workbench {
         .detach();
     }
 
+    /// Imports files (or folders) dragged in from the desktop, each the way
+    /// Import would.
+    fn import_dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
+        for path in paths.paths() {
+            if path.is_dir() {
+                self.import_dir(path, window, cx);
+            } else {
+                self.import_file(path, window, cx);
+            }
+        }
+    }
+
     fn import_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let paths = crate::files::pick_folder(cx);
         cx.spawn_in(window, async move |this, cx| {
@@ -3327,7 +3339,14 @@ impl Render for Workbench {
         };
         let tabs = self.render_tabs(cx);
         let main = v_flex().size_full().children(tabs).child(div().flex_1().min_h_0().child(main));
-        let root = self.on_actions(div().track_focus(&self.focus), cx);
+        let drop_edge = cx.theme().primary;
+        let root = self
+            .on_actions(div().track_focus(&self.focus), cx)
+            // Files dropped anywhere a field doesn't take them are imported.
+            .border_2()
+            .border_color(gpui::transparent_black())
+            .drag_over::<ExternalPaths>(move |style, _, _, _| style.border_color(drop_edge))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.import_dropped(paths, window, cx)));
         // Linux only draws it when the window is decorated by the app: a window
         // manager that decorates it already has its own.
         let title_bar = (!cfg!(target_os = "linux")
