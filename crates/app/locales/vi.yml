@@ -730,6 +730,17 @@ sio:
   listen_hint: "Cách nhau bằng dấu phẩy, để trống là hiện mọi event"
   saved: "Các dòng hay gửi, như join {\"room\":\"1\"}. Khi đã kết nối, chúng hiện thành nút phía trên ô soạn."
   compose: "Tên event, rồi dữ liệu dạng JSON: chat {\"text\":\"hi\"}"
+mqtt:
+  title: "MQTT"
+  detail: "URL là địa chỉ broker: mqtt://host:1883, hoặc mqtts://host:8883 qua TLS. Username và password lấy từ Basic auth (hoặc từ URL). Reqlo tự giữ kết nối."
+  client_id: "Client ID (để trống thì tự tạo)"
+  topics: "Các topic cần subscribe"
+  topics_hint: "Cách nhau bằng dấu phẩy, dùng được wildcard: home/+/temp, alerts/#:1"
+  qos: "QoS"
+  qos_hint: "0 tối đa một lần · 1 ít nhất một lần · 2 đúng một lần. Dùng khi publish và khi subscribe (trừ topic tự ghi QoS riêng)."
+  retain: "Retain message khi publish"
+  saved: "Các message hay publish, như home/lamp on. Khi đã kết nối, chúng hiện thành nút phía trên ô soạn."
+  compose: "Topic, rồi nội dung: home/kitchen/temp 21.5"
 load:
   menu: "Load test…"
   title: "Load test: %{name}"

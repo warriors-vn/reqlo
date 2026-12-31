@@ -573,6 +573,29 @@ pub struct WebSocketConfig {
     /// Speak Socket.IO over the connection rather than raw frames.
     #[serde(skip_serializing_if = "SocketIoConfig::is_off")]
     pub socket_io: SocketIoConfig,
+    /// Talk to an MQTT broker rather than a WebSocket server.
+    #[serde(skip_serializing_if = "MqttConfig::is_off")]
+    pub mqtt: MqttConfig,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct MqttConfig {
+    pub enabled: bool,
+    /// Empty: one is made up on each connection.
+    pub client_id: String,
+    /// Subscribed to once connected; `topic:qos` picks a QoS.
+    pub topics: Vec<String>,
+    /// What messages are published (and topics subscribed) with: 0, 1 or 2.
+    pub qos: u8,
+    /// Published messages are kept by the broker for later subscribers.
+    pub retain: bool,
+}
+
+impl MqttConfig {
+    pub fn is_off(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

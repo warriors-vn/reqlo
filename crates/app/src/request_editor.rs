@@ -84,6 +84,8 @@ const GRPC_CHOICE: &str = "gRPC";
 /// A WebSocket that speaks Socket.IO.
 const SIO_CHOICE: &str = "Socket.IO";
 const SIO_URL_HINT: &str = "http://localhost:3000/chat or {{sioUrl}}";
+const MQTT_CHOICE: &str = "MQTT";
+const MQTT_URL_HINT: &str = "mqtt://localhost:1883 or {{broker}}";
 
 /// A call has a message instead of a body, and metadata for headers.
 const GRPC_TABS: [TabKind; 4] = [TabKind::Grpc, TabKind::Headers, TabKind::Auth, TabKind::Docs];
@@ -153,6 +155,8 @@ pub struct RequestEditor {
     sio_path: Entity<InputState>,
     sio_auth: Entity<InputState>,
     sio_listen: Entity<InputState>,
+    mqtt_client_id: Entity<InputState>,
+    mqtt_topics: Entity<InputState>,
     mock_status: Entity<InputState>,
     mock_content_type: Entity<InputState>,
     mock_delay: Entity<InputState>,
@@ -310,6 +314,7 @@ impl RequestEditor {
         methods.push(WS_CHOICE.into());
         methods.push(GRPC_CHOICE.into());
         methods.push(SIO_CHOICE.into());
+        methods.push(MQTT_CHOICE.into());
         let method = cx.new(|cx| SelectState::new(SearchableVec::new(methods), Some(IndexPath::new(0)), window, cx));
         let body_types: Vec<SharedString> = BodyType::ALL.iter().map(|b| b.label().into()).collect();
         let body_type =
@@ -321,6 +326,8 @@ impl RequestEditor {
         let sio_path = cx.new(|cx| InputState::new(window, cx).placeholder("/socket.io/"));
         let sio_auth = cx.new(|cx| InputState::new(window, cx).placeholder("{\"token\": \"{{token}}\"}"));
         let sio_listen = cx.new(|cx| InputState::new(window, cx).placeholder(t!("sio.listen_hint").into_owned()));
+        let mqtt_client_id = cx.new(|cx| InputState::new(window, cx).placeholder("reqlo-1"));
+        let mqtt_topics = cx.new(|cx| InputState::new(window, cx).placeholder(t!("mqtt.topics_hint").into_owned()));
         let mock_status = cx.new(|cx| InputState::new(window, cx).placeholder("200"));
         let mock_content_type = cx.new(|cx| InputState::new(window, cx).placeholder("application/json"));
         let mock_delay = cx.new(|cx| InputState::new(window, cx).placeholder("0"));
@@ -387,9 +394,10 @@ impl RequestEditor {
                 window,
                 |this, _, event: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
                     let SelectEvent::Confirm(Some(label)) = event else { return };
-                    if label.as_ref() == WS_CHOICE || label.as_ref() == SIO_CHOICE {
+                    if [WS_CHOICE, SIO_CHOICE, MQTT_CHOICE].contains(&label.as_ref()) {
                         this.request.protocol = Protocol::Websocket;
                         this.request.websocket.socket_io.enabled = label.as_ref() == SIO_CHOICE;
+                        this.request.websocket.mqtt.enabled = label.as_ref() == MQTT_CHOICE;
                     } else if label.as_ref() == GRPC_CHOICE {
                         if this.request.protocol != Protocol::Grpc {
                             this.sync_body_from_fields(cx);
@@ -445,6 +453,8 @@ impl RequestEditor {
             &sio_path,
             &sio_auth,
             &sio_listen,
+            &mqtt_client_id,
+            &mqtt_topics,
             &mock_status,
             &mock_content_type,
             &mock_delay,
@@ -519,6 +529,8 @@ impl RequestEditor {
             sio_path,
             sio_auth,
             sio_listen,
+            mqtt_client_id,
+            mqtt_topics,
             mock_status,
             mock_content_type,
             mock_delay,
@@ -609,6 +621,7 @@ impl RequestEditor {
         self.request.query_params = params.clone();
         self.url.update(cx, |s, cx| s.set_value(shown, window, cx));
         let m = match request.protocol {
+            Protocol::Websocket if request.websocket.mqtt.enabled => Some(HttpMethod::ALL.len() + 3),
             Protocol::Websocket if request.websocket.socket_io.enabled => Some(HttpMethod::ALL.len() + 2),
             Protocol::Websocket => Some(HttpMethod::ALL.len()),
             Protocol::Grpc => Some(HttpMethod::ALL.len() + 1),
@@ -654,6 +667,9 @@ impl RequestEditor {
         self.sio_path.update(cx, |s, cx| s.set_value(sio.path, window, cx));
         self.sio_auth.update(cx, |s, cx| s.set_value(sio.auth, window, cx));
         self.sio_listen.update(cx, |s, cx| s.set_value(sio.listen.join(", "), window, cx));
+        let mqtt = request.websocket.mqtt.clone();
+        self.mqtt_client_id.update(cx, |s, cx| s.set_value(mqtt.client_id, window, cx));
+        self.mqtt_topics.update(cx, |s, cx| s.set_value(mqtt.topics.join(", "), window, cx));
         let drafts: Vec<Kv> = request
             .websocket
             .message_drafts
@@ -832,6 +848,13 @@ impl RequestEditor {
             self.method.update(cx, |s, cx| s.set_selected_index(Some(ix), window, cx));
             self.load_grpc(window, cx);
             self.sync_url_hint(window, cx);
+        } else if ["mqtt://", "mqtts://"].iter().any(|s| url.starts_with(s)) {
+            self.request.protocol = Protocol::Websocket;
+            self.request.websocket.socket_io.enabled = false;
+            self.request.websocket.mqtt.enabled = true;
+            let ix = IndexPath::new(HttpMethod::ALL.len() + 3);
+            self.method.update(cx, |s, cx| s.set_selected_index(Some(ix), window, cx));
+            self.sync_url_hint(window, cx);
         } else if url.starts_with("ws://") || url.starts_with("wss://") {
             self.request.protocol = Protocol::Websocket;
             let ix = IndexPath::new(HttpMethod::ALL.len());
@@ -842,6 +865,7 @@ impl RequestEditor {
 
     fn sync_url_hint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let hint = match self.request.protocol {
+            Protocol::Websocket if self.request.websocket.mqtt.enabled => MQTT_URL_HINT,
             Protocol::Websocket if self.request.websocket.socket_io.enabled => SIO_URL_HINT,
             Protocol::Websocket => WS_URL_HINT,
             Protocol::Grpc => GRPC_URL_HINT,
@@ -952,6 +976,16 @@ impl RequestEditor {
             .split(',')
             .map(|e| e.trim().to_owned())
             .filter(|e| !e.is_empty())
+            .collect();
+        let mqtt = &mut r.websocket.mqtt;
+        mqtt.client_id = self.mqtt_client_id.read(cx).value().trim().to_owned();
+        mqtt.topics = self
+            .mqtt_topics
+            .read(cx)
+            .value()
+            .split(',')
+            .map(|t| t.trim().to_owned())
+            .filter(|t| !t.is_empty())
             .collect();
         let previous = std::mem::take(&mut r.websocket.message_drafts);
         r.websocket.message_drafts = self
@@ -1699,7 +1733,7 @@ impl RequestEditor {
             .into_any_element()
     }
 
-    fn render_message(&self, cx: &App) -> AnyElement {
+    fn render_message(&self, cx: &mut Context<Self>) -> AnyElement {
         let muted = cx.theme().muted_foreground;
         let heading = |title: String, detail: String| {
             v_flex()
@@ -1708,6 +1742,8 @@ impl RequestEditor {
                 .child(div().text_xs().text_color(muted).child(detail))
         };
         let socket_io = self.request.websocket.socket_io.enabled;
+        let mqtt = self.request.websocket.mqtt.enabled;
+        let mqtt_fields = mqtt.then(|| self.render_mqtt(cx));
         let sio_fields = socket_io.then(|| {
             v_flex()
                 .gap_3()
@@ -1734,7 +1770,8 @@ impl RequestEditor {
         v_flex()
             .gap_4()
             .children(sio_fields)
-            .when(!socket_io, |el| {
+            .children(mqtt_fields)
+            .when(!socket_io && !mqtt, |el| {
                 el.child(
                     v_flex()
                         .gap_2()
@@ -1752,7 +1789,9 @@ impl RequestEditor {
                     .gap_2()
                     .child(heading(
                         "Saved messages".into(),
-                        if socket_io {
+                        if mqtt {
+                            t!("mqtt.saved").into_owned()
+                        } else if socket_io {
                             t!("sio.saved").into_owned()
                         } else {
                             "Messages you send often, like a subscribe frame or a ping. Once connected they appear \
@@ -1762,9 +1801,52 @@ impl RequestEditor {
                     ))
                     .child(self.ws_drafts.clone()),
             )
-            .child(div().text_xs().text_color(muted).child(
-                "Unlike a browser, Reqlo sends the Headers and Auth tabs on the handshake, so a server that wants \
-                 a token in a header gets one.",
+            .when(!mqtt, |el| {
+                el.child(div().text_xs().text_color(muted).child(
+                    "Unlike a browser, Reqlo sends the Headers and Auth tabs on the handshake, so a server that \
+                     wants a token in a header gets one.",
+                ))
+            })
+            .into_any_element()
+    }
+
+    /// The broker connection's settings: client id, topics, QoS, retain.
+    fn render_mqtt(&self, cx: &mut Context<Self>) -> AnyElement {
+        let muted = cx.theme().muted_foreground;
+        let m = &self.request.websocket.mqtt;
+        let field = |label: String, input: &Entity<InputState>| {
+            v_flex().gap_1().child(div().text_xs().text_color(muted).child(label)).child(Input::new(input).small())
+        };
+        let qos = h_flex().gap_1().children((0u8..=2).map(|q| {
+            Button::new(("mqtt-qos", q as usize)).small().outline().label(q.to_string()).selected(m.qos == q).on_click(
+                cx.listener(move |this, _, _, cx| {
+                    this.request.websocket.mqtt.qos = q;
+                    this.changed(cx);
+                }),
+            )
+        }));
+        v_flex()
+            .gap_3()
+            .child(
+                v_flex()
+                    .gap_0p5()
+                    .child(div().text_sm().font_weight(FontWeight::SEMIBOLD).child(t!("mqtt.title").into_owned()))
+                    .child(div().text_xs().text_color(muted).child(t!("mqtt.detail").into_owned())),
+            )
+            .child(field(t!("mqtt.client_id").into_owned(), &self.mqtt_client_id))
+            .child(field(t!("mqtt.topics").into_owned(), &self.mqtt_topics))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_xs().text_color(muted).child(t!("mqtt.qos").into_owned()))
+                    .child(qos)
+                    .child(div().text_xs().text_color(muted).child(t!("mqtt.qos_hint").into_owned())),
+            )
+            .child(Checkbox::new("mqtt-retain").checked(m.retain).label(t!("mqtt.retain").into_owned()).on_click(
+                cx.listener(|this, checked: &bool, _, cx| {
+                    this.request.websocket.mqtt.retain = *checked;
+                    this.changed(cx);
+                }),
             ))
             .into_any_element()
     }

@@ -114,8 +114,9 @@ pub struct WsConsole {
     sessions: HashMap<String, Session>,
     current: Option<String>,
     has_url: bool,
-    /// The request speaks Socket.IO: messages are `event data` lines.
-    socket_io: bool,
+    /// How a message is written, when it isn't a raw frame (Socket.IO's
+    /// `event data`, MQTT's `topic payload`).
+    compose_hint: Option<String>,
     drafts: Vec<WsMessageDraft>,
     filter: Filter,
     search: Entity<InputState>,
@@ -150,7 +151,7 @@ impl WsConsole {
             sessions: HashMap::new(),
             current: None,
             has_url: false,
-            socket_io: false,
+            compose_hint: None,
             drafts: Vec::new(),
             filter: Filter::All,
             search,
@@ -166,11 +167,11 @@ impl WsConsole {
         &mut self,
         id: &str,
         has_url: bool,
-        socket_io: bool,
+        compose_hint: Option<String>,
         drafts: &[WsMessageDraft],
         cx: &mut Context<Self>,
     ) {
-        self.socket_io = socket_io;
+        self.compose_hint = compose_hint;
         if self.current.as_deref() != Some(id) {
             self.current = Some(id.to_owned());
             self.scroll.scroll_to_bottom();
@@ -549,9 +550,7 @@ impl Render for WsConsole {
                 v_flex()
                     .flex_1()
                     .gap_1()
-                    .when(self.socket_io, |el| {
-                        el.child(div().text_xs().text_color(muted).child(t!("sio.compose").into_owned()))
-                    })
+                    .children(self.compose_hint.clone().map(|hint| div().text_xs().text_color(muted).child(hint)))
                     .child(Textarea::new(&self.composer).disabled(!is_open)),
             )
             .child(

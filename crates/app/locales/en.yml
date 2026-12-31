@@ -731,6 +731,17 @@ sio:
   listen_hint: "Comma-separated, blank shows every event"
   saved: "Lines you send often, like join {\"room\":\"1\"}. Once connected they appear as buttons above the composer."
   compose: "Event name, then its data as JSON: chat {\"text\":\"hi\"}"
+mqtt:
+  title: "MQTT"
+  detail: "The URL is the broker's: mqtt://host:1883, or mqtts://host:8883 over TLS. A username and password come from Basic auth (or the URL). Reqlo keeps the connection alive itself."
+  client_id: "Client ID (blank makes one up)"
+  topics: "Topics to subscribe to"
+  topics_hint: "Comma-separated, wildcards allowed: home/+/temp, alerts/#:1"
+  qos: "QoS"
+  qos_hint: "0 at most once · 1 at least once · 2 exactly once. Used to publish and, unless a topic names its own, to subscribe."
+  retain: "Retain published messages"
+  saved: "Messages you publish often, like home/lamp on. Once connected they appear as buttons above the composer."
+  compose: "Topic, then the message: home/kitchen/temp 21.5"
 load:
   menu: "Load test…"
   title: "Load test: %{name}"

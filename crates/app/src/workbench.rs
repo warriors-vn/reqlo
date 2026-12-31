@@ -1017,7 +1017,13 @@ impl Workbench {
         }
         let has_url = !request.url.trim().is_empty();
         let status = self.ws_console.update(cx, |c, cx| {
-            c.show(&request.id, has_url, request.websocket.socket_io.enabled, &request.websocket.message_drafts, cx);
+            let ws = &request.websocket;
+            let hint = if ws.mqtt.enabled {
+                Some(t!("mqtt.compose").into_owned())
+            } else {
+                ws.socket_io.enabled.then(|| t!("sio.compose").into_owned())
+            };
+            c.show(&request.id, has_url, hint, &ws.message_drafts, cx);
             c.status(&request.id)
         });
         self.editor.update(cx, |e, cx| e.set_ws_status(status, cx));
@@ -1045,6 +1051,20 @@ impl Workbench {
         };
         if !prepared.missing_host.is_empty() {
             return self.notify_error(self.missing_host_message(&prepared.missing_host), window, cx);
+        }
+        if let Some(m) = prepared.mqtt {
+            let options = reqlo_http::mqtt::MqttOptions {
+                url: prepared.url.clone(),
+                client_id: m.client_id,
+                username: m.username,
+                password: m.password,
+                topics: reqlo_http::mqtt::parse_topics(&m.topics, m.qos),
+                qos: m.qos,
+                retain: m.retain,
+            };
+            let connection = self.net.connect_mqtt(options);
+            self.ws_console.update(cx, |c, cx| c.attach(&request.id, prepared.url, connection, window, cx));
+            return;
         }
         if !prepared.url.starts_with("ws://") && !prepared.url.starts_with("wss://") {
             let message = format!("{} has no host to connect to. Start it with ws:// or wss://.", prepared.url);

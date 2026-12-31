@@ -700,6 +700,18 @@ impl Net {
         };
         WsConnection { commands, events: Some(events), abort: task.abort_handle() }
     }
+
+    /// Connects to an MQTT broker; messages come and go through the same
+    /// connection as a WebSocket's, as `topic payload` lines.
+    pub fn connect_mqtt(&self, options: reqlo_http::mqtt::MqttOptions) -> WsConnection {
+        let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (event_tx, events) = futures_channel::mpsc::unbounded();
+        let emit = move |event| {
+            let _ = event_tx.unbounded_send(event);
+        };
+        let task = self.runtime.spawn(reqlo_http::mqtt::run(options, command_rx, emit));
+        WsConnection { commands, events: Some(events), abort: task.abort_handle() }
+    }
 }
 
 /// A load test going on; dropping it stops every worker.

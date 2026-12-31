@@ -61,6 +61,7 @@ Features
 * **Streaming responses**: `text/event-stream` renders live, event by event.
 * **WebSocket client**: a two-way message console with direction and size per frame, a filter, and saved drafts. Headers and auth go on the handshake.
 * **Socket.IO client**: join a namespace with an auth payload, emit events as `event {json}` lines, and show only the events you pick. Pings are answered for you.
+* **MQTT client**: connect to a broker over `mqtt://` or `mqtts://` (with Basic auth as the username and password), subscribe to topics with wildcards, and publish `topic message` lines at QoS 0, 1 or 2, retained if you like. What arrives shows in the same message log as a WebSocket.
 * **HTTP version**: each request can speak HTTP/1.1 only, HTTP/2 only (prior knowledge over plain http) or pick automatically. The response shows which one it came over, and curl import and export carry the choice.
 * **Load test**: right-click a request and choose Load test to send it many times, some at once. While it runs you see requests per second, p50/p95/p99, failures by status and a latency histogram.
 * **gRPC requests**: pick .proto files, choose a service method, write the message as JSON (a sample is filled in) and get the reply decoded back to JSON, with the status, metadata and trailers. Plain or TLS, unary calls for now.
@@ -166,7 +167,7 @@ The workspace has four crates:
 | --- | --- |
 | `crates/app` | the GPUI desktop app |
 | `crates/core` | the request model, importers and exporters, templating, scripting, runner |
-| `crates/http` | sending HTTP, WebSocket, Socket.IO and gRPC requests |
+| `crates/http` | sending HTTP, WebSocket, Socket.IO, MQTT and gRPC requests |
 | `crates/store` | the SQLite store |
 
 Testing
