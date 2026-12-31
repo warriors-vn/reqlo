@@ -23,6 +23,19 @@ use super::Workbench;
 
 const THEME_SETTING: &str = "theme";
 const FONT_SETTING: &str = "fontSize";
+const ACCENT_SETTING: &str = "accentColor";
+/// Accent colours to pick from, by name and hue; the theme's own (black
+/// on light, white on dark) when none is picked.
+pub(super) const ACCENTS: [(&str, f32); 8] = [
+    ("blue", 217.),
+    ("indigo", 239.),
+    ("violet", 262.),
+    ("pink", 330.),
+    ("red", 0.),
+    ("orange", 25.),
+    ("green", 142.),
+    ("teal", 173.),
+];
 /// The text sizes zooming steps through; the theme's own is 16.
 const FONT_SIZES: [f32; 10] = [12., 13., 14., 15., 16., 17., 18., 20., 22., 24.];
 pub(super) const DEFAULT_FONT_SIZE: f32 = 16.;
@@ -89,6 +102,50 @@ pub(super) fn load_font_size(store: &Store) -> f32 {
         .unwrap_or(DEFAULT_FONT_SIZE)
 }
 
+/// The stored accent colour's name, when it is one Reqlo knows.
+pub(super) fn load_accent(store: &Store) -> Option<&'static str> {
+    let name = store.setting(ACCENT_SETTING).ok().flatten()?;
+    ACCENTS.iter().find(|(n, _)| *n == name).map(|(n, _)| *n)
+}
+
+/// The accent's colour in a light or dark theme, as a swatch shows it.
+pub(super) fn accent_color(hue: f32, dark: bool) -> Hsla {
+    let (s, l) = if dark { (0.75, 0.62) } else { (0.7, 0.42) };
+    hsla(hue / 360., s, l, 1.)
+}
+
+/// Colours buttons, links, focus rings, the caret and selected rows with
+/// the accent. Run after the mode is set, which resets them.
+fn apply_accent(accent: Option<&str>, window: &mut Window, cx: &mut App) {
+    let Some(&(_, hue)) = accent.and_then(|a| ACCENTS.iter().find(|(n, _)| *n == a)) else { return };
+    Theme::update(cx, |t| {
+        let dark = t.mode.is_dark();
+        let c = accent_color(hue, dark);
+        let shade = |dl: f32| Hsla { l: (c.l + dl).clamp(0., 1.), ..c };
+        t.primary = c;
+        t.primary_hover = shade(if dark { 0.06 } else { -0.06 });
+        t.primary_active = shade(if dark { 0.1 } else { -0.1 });
+        t.primary_foreground = if dark { hsla(hue / 360., 0.4, 0.08, 1.) } else { hsla(0., 0., 1., 1.) };
+        t.button_primary = t.primary;
+        t.button_primary_hover = t.primary_hover;
+        t.button_primary_active = t.primary_active;
+        t.button_primary_foreground = t.primary_foreground;
+        t.ring = c;
+        t.link = c;
+        t.link_hover = t.primary_hover;
+        t.link_active = t.primary_active;
+        t.caret = c;
+        t.selection = c.opacity(0.28);
+        t.switch = c;
+        t.slider_bar = c;
+        t.progress_bar = c;
+        t.drag_border = c;
+        t.list_active = c.opacity(0.12);
+        t.list_active_border = c;
+    });
+    window.refresh();
+}
+
 /// Sizes the whole interface's text, and the spacing measured in it.
 fn apply_font_size(size: f32, window: &mut Window, cx: &mut App) {
     Theme::update(cx, |theme| {
@@ -102,6 +159,7 @@ impl Workbench {
     /// Light or dark, and the text size, as chosen.
     pub(super) fn apply_look(&self, window: &mut Window, cx: &mut App) {
         self.appearance.apply(window, cx);
+        apply_accent(self.accent, window, cx);
         apply_font_size(self.font_size, window, cx);
     }
 
@@ -120,6 +178,14 @@ impl Workbench {
         let stored = (size != DEFAULT_FONT_SIZE).then(|| size.to_string());
         let _ = self.store.set_setting(FONT_SETTING, stored.as_deref());
         apply_font_size(size, window, cx);
+        cx.notify();
+    }
+
+    /// Picks an accent colour (`None`: the theme's own).
+    pub(super) fn set_accent(&mut self, accent: Option<&'static str>, window: &mut Window, cx: &mut Context<Self>) {
+        self.accent = accent;
+        let _ = self.store.set_setting(ACCENT_SETTING, accent);
+        self.apply_look(window, cx);
         cx.notify();
     }
 
@@ -269,7 +335,7 @@ impl Workbench {
     fn reset_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let fresh = self
             .store
-            .reset(&[THEME_SETTING, FONT_SETTING, crate::i18n::SETTING])
+            .reset(&[THEME_SETTING, FONT_SETTING, ACCENT_SETTING, crate::i18n::SETTING])
             .and_then(|_| self.store.ensure_workspace());
         match fresh {
             Ok(ws) => {
@@ -298,6 +364,7 @@ impl Workbench {
             let auto_backup = wb.read(cx).auto_backup_on();
             let backups = wb.read(cx).backups_dir().map(|d| super::backup::list(&d)).unwrap_or_default();
             let font_size = wb.read(cx).font_size;
+            let accent = wb.read(cx).accent;
             let (appearance, can_undo, name, collections, requests, environments, proxy, certs) = {
                 let wb = wb.read(cx);
                 (
@@ -413,10 +480,40 @@ impl Workbench {
                         )),
                 );
 
+            let dark = cx.theme().mode.is_dark();
+            let (foreground, background) = (cx.theme().foreground, cx.theme().background);
+            let swatch = |id: &'static str, color: Hsla, picked: Option<&'static str>| {
+                let wb = wb.downgrade();
+                let selected = accent == picked;
+                div()
+                    .id(id)
+                    .size(px(24.))
+                    .flex_none()
+                    .rounded_full()
+                    .border_2()
+                    .border_color(if selected { foreground } else { background })
+                    .p(px(2.))
+                    .cursor_pointer()
+                    .child(div().size_full().rounded_full().bg(color))
+                    .on_click(move |_, window, cx| {
+                        let _ = wb.update(cx, |wb, cx| wb.set_accent(picked, window, cx));
+                    })
+            };
+            let default_color = if dark { hsla(0., 0., 0.98, 1.) } else { hsla(0., 0., 0.09, 1.) };
+            let accents =
+                h_flex()
+                    .justify_between()
+                    .gap_4()
+                    .text_sm()
+                    .child(div().text_color(muted).child(t!("settings.accent").into_owned()))
+                    .child(h_flex().gap_1().child(swatch("accent-default", default_color, None)).children(
+                        ACCENTS.iter().map(|(name, hue)| swatch(name, accent_color(*hue, dark), Some(*name))),
+                    ));
+
             dialog.title(t!("settings.title").into_owned()).w(px(480.)).child(
                 v_flex()
                     .gap_5()
-                    .child(section(t!("settings.appearance")).child(picker.w_full()).child(text_size))
+                    .child(section(t!("settings.appearance")).child(picker.w_full()).child(accents).child(text_size))
                     .child(
                         section(t!("settings.language"))
                             .child(languages.w_full())

@@ -17,6 +17,7 @@ common:
 settings:
   title: Cài đặt
   appearance: Giao diện
+  accent: Màu chủ đạo
   text_size: Cỡ chữ
   text_size_default: Mặc định
   light: Sáng

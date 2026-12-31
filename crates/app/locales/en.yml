@@ -18,6 +18,7 @@ common:
 settings:
   title: Settings
   appearance: Appearance
+  accent: Accent colour
   text_size: Text size
   text_size_default: Default
   light: Light
