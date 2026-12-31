@@ -54,7 +54,7 @@ impl Response {
     }
 
     pub fn is_ok(&self) -> bool {
-        self.error.is_none() && (200..400).contains(&self.status)
+        self.error.is_none() && (self.status == 101 || (200..400).contains(&self.status))
     }
 }
 
@@ -157,6 +157,8 @@ pub struct InFlight {
 /// The response so far, while its body is still arriving.
 #[derive(Default)]
 pub struct Live {
+    pub status: u16,
+    pub status_text: String,
     pub content_type: String,
     /// The body kept so far (up to `MAX_LIVE`), and all of its size.
     pub body: Vec<u8>,
@@ -172,6 +174,21 @@ pub const MAX_LIVE: usize = 1024 * 1024;
 impl InFlight {
     pub fn cancel(&self) {
         self.abort.abort();
+    }
+
+    /// What a stream had brought when it was stopped, kept as its response;
+    /// `None` when nothing had arrived yet.
+    pub fn received(&self) -> Option<Response> {
+        let live = self.live.as_ref()?.lock().unwrap();
+        (live.size > 0).then(|| Response {
+            status: live.status,
+            status_text: live.status_text.clone(),
+            headers: vec![("Content-Type".into(), live.content_type.clone())],
+            body: live.body.clone(),
+            size: live.size,
+            truncated: live.size > live.body.len(),
+            ..Response::default()
+        })
     }
 }
 
@@ -253,9 +270,13 @@ impl Net {
             let send = client.send(
                 request,
                 |h| {
+                    let mut live = live_writer.lock().unwrap();
+                    live.status = h.status;
+                    live.status_text = h.status_text.clone();
                     if let Some((_, ct)) = h.headers.iter().find(|(k, _)| k.eq_ignore_ascii_case("content-type")) {
-                        live_writer.lock().unwrap().content_type = ct.clone();
+                        live.content_type = ct.clone();
                     }
+                    drop(live);
                     head = Some(h);
                 },
                 |chunk| {
@@ -288,6 +309,150 @@ impl Net {
                 Ok(timing) => response.timing = Some(timing),
                 Err(e) => response.error = Some(e),
             }
+            response.truncated = size > body.len();
+            response.size = size;
+            response.body = body;
+            response.duration = started.elapsed();
+            let _ = tx.send(response);
+        });
+        (InFlight { abort: task.abort_handle(), live: Some(live) }, rx)
+    }
+
+    /// Starts a GraphQL subscription over a WebSocket: each result arrives
+    /// as a server-sent event in the live body, until the server completes
+    /// it or the send is cancelled (which tells the server to stop).
+    pub fn subscribe(&self, prepared: Prepared) -> (InFlight, oneshot::Receiver<Response>) {
+        use reqlo_core::graphql_ws::{self, Incoming, Protocol};
+        let (tx, rx) = oneshot::channel();
+        let live = Arc::new(Mutex::new(Live { content_type: "text/event-stream".into(), ..Live::default() }));
+        let live_writer = live.clone();
+        let proxy = self.proxy.clone();
+        let runtime = self.runtime.handle().clone();
+        let task = self.runtime.spawn(async move {
+            let started = Instant::now();
+            let mut response = Response {
+                url: prepared.url.clone(),
+                headers: vec![("Content-Type".into(), "text/event-stream".into())],
+                ..Response::default()
+            };
+            let url = match reqlo_core::ws::websocket_url(&prepared.url) {
+                Ok(u) => u,
+                Err(e) => {
+                    response.error = Some(e);
+                    let _ = tx.send(response);
+                    return;
+                }
+            };
+            let payload: serde_json::Value =
+                prepared.body.as_deref().and_then(|b| serde_json::from_slice(b).ok()).unwrap_or_default();
+            let headers: Vec<_> = prepared
+                .headers
+                .iter()
+                .filter(|(k, _)| !k.eq_ignore_ascii_case("content-type") && !k.eq_ignore_ascii_case("content-length"))
+                .cloned()
+                .collect();
+            let target = WsTarget {
+                url,
+                headers: headers.clone(),
+                protocols: graphql_ws::PROTOCOLS.iter().map(|p| p.to_string()).collect(),
+                proxy,
+            };
+            let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (event_tx, mut events) = tokio::sync::mpsc::unbounded_channel();
+            let socket = runtime.spawn(reqlo_http::ws::run(target, command_rx, move |e| {
+                let _ = event_tx.send(e);
+            }));
+            /// Stops the subscription however this task ends, cancelled too.
+            struct Stop {
+                commands: tokio::sync::mpsc::UnboundedSender<WsCommand>,
+                protocol: Option<Protocol>,
+                socket: tokio::task::JoinHandle<()>,
+                runtime: tokio::runtime::Handle,
+            }
+            impl Drop for Stop {
+                fn drop(&mut self) {
+                    if let Some(p) = self.protocol {
+                        let _ = self.commands.send(WsCommand::Text(graphql_ws::complete(p)));
+                    }
+                    let _ = self.commands.send(WsCommand::Close);
+                    // Gives the closing handshake a moment, then lets go.
+                    let socket = self.socket.abort_handle();
+                    self.runtime.spawn(async move {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        socket.abort();
+                    });
+                }
+            }
+            let mut stop = Stop { commands: commands.clone(), protocol: None, socket, runtime: runtime.clone() };
+            let mut body = Vec::new();
+            let push = |text: String, body: &mut Vec<u8>| {
+                let room = MAX_BODY.saturating_sub(body.len());
+                body.extend_from_slice(&text.as_bytes()[..text.len().min(room)]);
+                let mut live = live_writer.lock().unwrap();
+                let room = MAX_LIVE.saturating_sub(live.body.len());
+                live.body.extend_from_slice(&text.as_bytes()[..text.len().min(room)]);
+                live.size += text.len();
+                live.version += 1;
+            };
+            let mut protocol = Protocol::Modern;
+            let mut size = 0usize;
+            while let Some(event) = events.recv().await {
+                match event {
+                    WsEvent::Open { protocol: picked } => {
+                        protocol = Protocol::picked(picked.as_deref());
+                        response.status = 101;
+                        response.status_text = "Switching Protocols".into();
+                        let mut live = live_writer.lock().unwrap();
+                        live.status = 101;
+                        live.status_text = response.status_text.clone();
+                        drop(live);
+                        if let Some(p) = picked {
+                            response.headers.push(("Sec-WebSocket-Protocol".into(), p));
+                        }
+                        let _ = commands.send(WsCommand::Text(graphql_ws::init(&headers)));
+                    }
+                    WsEvent::Text(text) => match graphql_ws::read(&text) {
+                        Incoming::Ack => {
+                            stop.protocol = Some(protocol);
+                            let _ = commands.send(WsCommand::Text(graphql_ws::subscribe(protocol, &payload)));
+                        }
+                        Incoming::Next(data) => {
+                            let text = graphql_ws::event("next", &data);
+                            size += text.len();
+                            push(text, &mut body);
+                        }
+                        Incoming::Error(data) => {
+                            let text = graphql_ws::event("error", &data);
+                            size += text.len();
+                            push(text, &mut body);
+                            response.error = Some(format!("The server ended the subscription with an error: {data}"));
+                            break;
+                        }
+                        Incoming::Complete => {
+                            stop.protocol = None;
+                            break;
+                        }
+                        Incoming::Ping => {
+                            let _ = commands.send(WsCommand::Text(graphql_ws::pong()));
+                        }
+                        Incoming::Other => {}
+                    },
+                    WsEvent::Binary(_) => {}
+                    WsEvent::Error(e) => {
+                        response.error = Some(e);
+                    }
+                    WsEvent::Closed { code, reason } => {
+                        stop.protocol = None;
+                        let code = code.unwrap_or(1005);
+                        if response.error.is_none() && (response.status == 0 || code >= 4000) {
+                            response.error =
+                                Some(format!("The server closed the subscription ({code}) {reason}").trim().to_owned());
+                        }
+                        break;
+                    }
+                }
+            }
+            drop(stop);
             response.truncated = size > body.len();
             response.size = size;
             response.body = body;

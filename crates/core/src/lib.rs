@@ -20,6 +20,7 @@ pub mod git_diff;
 pub mod git_export;
 pub mod git_sync;
 pub mod graphql_schema;
+pub mod graphql_ws;
 pub mod grpc;
 pub mod har;
 pub mod har_export;

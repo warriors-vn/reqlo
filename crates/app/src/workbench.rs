@@ -651,11 +651,15 @@ impl Workbench {
             RequestEvent::Collapse(on) => self.collapse_request(*on, cx),
             RequestEvent::Cancel => {
                 if let Some((id, flight)) = self.in_flight.take() {
-                    if let Some(flight) = flight {
-                        flight.cancel();
-                    }
-                    let cancelled =
-                        Response { error: Some(t!("workbench.cancelled").into_owned()), ..Response::default() };
+                    // A stream stopped by hand keeps what it had received.
+                    let received = flight.as_ref().and_then(|f| {
+                        f.cancel();
+                        f.received()
+                    });
+                    let cancelled = received.unwrap_or_else(|| Response {
+                        error: Some(t!("workbench.cancelled").into_owned()),
+                        ..Response::default()
+                    });
                     self.finish(id, cancelled, window, cx);
                 }
             }
@@ -1290,8 +1294,13 @@ impl Workbench {
         request: &ApiRequest,
         prepared: &resolve::Prepared,
     ) -> (crate::net::InFlight, futures_channel::oneshot::Receiver<Response>) {
+        let graphql = &request.body_drafts.graphql;
         if request.mock.enabled {
             self.net.mock(&request.mock, prepared.url.clone())
+        } else if request.body_type == reqlo_core::model::BodyType::Graphql
+            && reqlo_core::graphql_ws::is_subscription(&graphql.query, &graphql.operation_name)
+        {
+            self.net.subscribe(prepared.clone())
         } else {
             self.net.send(prepared.clone())
         }

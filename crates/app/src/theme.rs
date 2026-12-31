@@ -31,7 +31,7 @@ pub fn status_color(status: u16, cx: &App) -> Hsla {
     let t = cx.theme();
     match status {
         200..=299 => t.green,
-        300..=399 => t.blue,
+        101 | 300..=399 => t.blue,
         400..=499 => t.yellow,
         _ => t.red,
     }
